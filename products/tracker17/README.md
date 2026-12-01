@@ -2,7 +2,7 @@
 
 This is tracker17, a small task tracker you run on your own machine and use in your browser, built entirely by kensaiapp. It exists so someone curious about kensaiapp can read and run a whole product kensaiapp built. They can also judge what it takes to set up. It is also kensaiapp's own testing ground: building tracker17 is how problems in kensaiapp are found and fixed.
 
-It is published before it is done, so each release shows how far its development has come. The record of how each change was made ships with it, in `system/projects/tracker17`.
+Its finish line was reached on 2026-11-16, and nothing is left to build. It keeps shipping with each release of kensaiapp. The record of how each change was made ships with it, in `system/projects/tracker17`.
 
 Each change to what you install, run, type or read in `products/tracker17` is recorded in `CHANGELOG.md`. What is left to build is listed in `docs/what_left.md`.
 
