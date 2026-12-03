@@ -60,6 +60,9 @@ _CORE_DIR = _LAUNCHERS_DIR.parent
 _REPO = _CORE_DIR.parent
 _TOBIISHI_OPEN_LAUNCHER_MD = _REPO / "skills" / "pm" / ".claude" / "skills" / "tobiishi-open" / "launcher.md"
 _SEED_PICK_LAUNCHER_MD = _REPO / "skills" / "pm" / ".claude" / "skills" / "seed-pick" / "launcher.md"
+_STATIONS_FROM_SEED_LAUNCHER_MD = (
+    _REPO / "skills" / "pm" / ".claude" / "skills" / "stations-from-seed" / "launcher.md"
+)
 _NEMAWASHI_UNPICK_LAUNCHER_MD = _REPO / "skills" / "pm" / ".claude" / "skills" / "nemawashi-unpick" / "launcher.md"
 _SHUKUBA_RETIRE_LAUNCHER_MD = (
     _REPO / "skills" / "scrum-master" / ".claude" / "skills" / "shukuba-retire" / "launcher.md"
@@ -80,15 +83,18 @@ _DEVELOPMENT_IMPLEMENTATION_LAUNCHER_MD = (
     _REPO / "skills" / "developer" / ".claude" / "skills" / "development-implementation" / "launcher.md"
 )
 
+# A provider stub writes its argv beside the record and renames it on, as WATCHER_STUB does: the run
+# is detached, the poll reads the record the moment it holds text, and a long argv written straight
+# into it can be read half-written under a loaded suite (2026-12-02: a model with no effort).
 CLAUDE_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG"
+printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG.partial" && mv -f "$CLAUDE_ARGV_LOG.partial" "$CLAUDE_ARGV_LOG"
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
 """
 
 from kensaiapp_launchers_conftest import CODEX_STUB
 
 GEMINI_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$@" > "$GEMINI_ARGV_LOG"
+printf '%s\\n' "$@" > "$GEMINI_ARGV_LOG.partial" && mv -f "$GEMINI_ARGV_LOG.partial" "$GEMINI_ARGV_LOG"
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
 """
 
@@ -96,8 +102,12 @@ WATCHER_STUB = """import sys
 if "--list-ids" in sys.argv:
     print("pre1,pre2")
 else:
-    with open(__import__("os").environ["WATCHER_ARGV_LOG"], "w") as fh:
+    # Written beside the record and renamed onto it, so the record exists only once it is whole:
+    # a reader that saw it the moment `open` made it read an empty file under a loaded run.
+    record = __import__("os").environ["WATCHER_ARGV_LOG"]
+    with open(record + ".partial", "w") as fh:
         fh.write("\\n".join(sys.argv[1:]))
+    __import__("os").replace(record + ".partial", record)
     # Held only for a case that asserts keep-awake PRESENCE. The watcher's exit is what releases
     # caffeinate, so a watcher that exits before the caffeinate stub has recorded makes that record
     # depend on a race. The hold ends on the record or at the case's teardown, never on a clock.
@@ -114,13 +124,10 @@ NOTIFIER_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$NOTIFIER_ARGV_LOG"
 """
 
-# The keep-awake bind is detached, so its caffeinate lands after the launcher returns. Under a
-# loaded parallel run (`-n 32`, `core/pytest.ini`) the stub's first exec queues behind every other
-# first exec on the machine — `warm_executables` (`core/launchers/conftest.py`) takes that out of
-# the window — and a presence case also holds its watcher until the record exists. A presence
-# check waits this long; an absence check passes `wait=2.5`, since it always waits its whole
-# budget out.
-_KEEPAWAKE_WAIT = 10.0
+# The keep-awake bind is detached, so its caffeinate lands after the launcher returns. A presence
+# check waits for the record with no deadline of this file's own — the suite's per-test timeout
+# (`core/pytest.ini`) bounds it — because under a loaded parallel run the stub's first exec can queue
+# for longer than any fixed budget. An absence check passes `wait=2.5`, a short settle.
 
 CAFFEINATE_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$CAFFEINATE_ARGV_LOG"
@@ -167,10 +174,10 @@ def _md(
 
 
 # The run is a detached process: its stub records after the launcher returns, and under the
-# suite's parallel load its first exec can queue behind other workers — the same ten-second budget
-# the Codex cases use. A launch that was refused, or only dry-run, spawned nothing and never will,
-# so its absence is read after a short settle rather than the whole budget.
-_DETACHED_WAIT = 10.0
+# suite's parallel load its first exec can queue behind other workers for longer than any fixed
+# budget. So a presence check waits with no deadline of this file's own, and the suite's per-test
+# timeout bounds it. A launch that was refused, or only dry-run, spawned nothing and never will, so
+# its absence is read after `_ABSENT_WAIT`, a short settle.
 _ABSENT_WAIT = 0.5
 
 
@@ -240,7 +247,8 @@ def run(tmp_path, warm_executables, _session_pin):
     env.pop("KENSAIAPP_NOTIFIER", None)
     # The telemetry helper reaches the package command only through the case's own HOME, and the
     # settings and cap it reads come from the case, never from the session that runs the suite.
-    for name in ("INSTRUMENT_RUN_SETTINGS", "KENSAIAPP_CONTEXT_CAP", FIXTURE_MODE_VARIABLE):
+    for name in ("INSTRUMENT_RUN_SETTINGS", "KENSAIAPP_CONTEXT_CAP", "KENSAIAPP_SERVED_SKILLS",
+                 FIXTURE_MODE_VARIABLE):
         env.pop(name, None)
     install_telemetry_command(home, env)
 
@@ -275,21 +283,34 @@ def run(tmp_path, warm_executables, _session_pin):
     def _hold_watcher_until_kept_awake():
         env["WATCHER_STUB_HOLD_UNTIL"] = str(caffeinate_log)
 
-    def _launched_argv(wait=_DETACHED_WAIT):
+    def _launched_argv(wait=None):
         # The run is a detached process, so what its stub recorded lands after the launcher returns.
         return _poll(argv_log, wait)
 
-    def _codex_argv(wait=_DETACHED_WAIT):
+    def _codex_argv(wait=None):
         return _poll(codex_argv_log, wait)
 
-    def _gemini_argv(wait=_DETACHED_WAIT):
+    def _gemini_argv(wait=None):
         return _poll(gemini_argv_log, wait)
 
-    def _poll(log, wait=2.5):
-        for _ in range(int(wait / 0.05)):
+    def _watcher_argv(wait=None):
+        # A watcher that was started records once it runs, so its record is waited for with no
+        # deadline of this file's own — the suite's per-test timeout bounds it. A launch that
+        # started no watcher never will, so its absence is read after `wait`, a short settle.
+        while wait is None or wait > 0:
+            if watcher_log.exists():
+                return watcher_log.read_text().splitlines()
+            time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
+        return []
+
+    def _poll(log, wait=None):
+        # `wait=None` waits until the record exists; a number is an absence check's settle.
+        while wait is None or wait > 0:
             if log.exists() and log.read_text():
                 return log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
     _run.root = tmp_path
@@ -304,8 +325,8 @@ def run(tmp_path, warm_executables, _session_pin):
     _run.launched_prompt = lambda: _prompt_of(_launched_argv())
     _run.codex_argv = _codex_argv
     _run.gemini_argv = _gemini_argv
-    _run.watcher_argv = lambda: _poll(watcher_log)
-    _run.caffeinate_argv = lambda wait=_KEEPAWAKE_WAIT: _poll(caffeinate_log, wait)
+    _run.watcher_argv = _watcher_argv
+    _run.caffeinate_argv = lambda wait=None: _poll(caffeinate_log, wait)
     yield _run
     watcher_release.touch()
 
@@ -357,7 +378,7 @@ def _isolated_core(tmp_path_factory, *tools):
     copied.chmod(0o755)
     tools_dir = core_root / "tools"
     tools_dir.mkdir()
-    always = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "codex_skill_run.py", "model_assignment.py", "task_context.py",
+    always = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "codex_skill_run.py", "model_assignment.py", "task_context.py", "seat.py",
               "hook_wiring.py",
               "env_file.py", "detached_run.sh", "intelligence.py", "run_intelligence.py",
               "providers.py")
@@ -575,6 +596,9 @@ def test_an_after_that_is_path_shaped_is_refused(run):
 _DEVELOPMENT_SPECS_DIR = (
     _REPO / "skills" / "product-owner" / ".claude" / "skills" / "development-specs"
 )
+_CHANGE_BLIND_REVIEW_DIR = (
+    _REPO / "skills" / "product-owner" / ".claude" / "skills" / "change-blind-review"
+)
 
 
 def test_a_shipped_declaration_launches_on_its_intelligence(run):
@@ -599,6 +623,62 @@ def test_a_shipped_declaration_launches_on_its_intelligence(run):
     assert argv.count("--effort") == 1 and argv[argv.index("--effort") + 1] == "high"
 
 
+def _place_shipped_spec_skill(run):
+    """The real `development-specs` declaration under the shipped group, with its agent and a
+    project, as the intelligence test above places it."""
+    shutil.copy(_group_agent("product-owner"), run.root / ".claude" / "agents" / "product-owner.md")
+    skill_dir = run.skill("development-specs", (_DEVELOPMENT_SPECS_DIR / "launcher.md").read_text(),
+                          group="product-owner")
+    (skill_dir / "intelligence").mkdir()
+    shutil.copy(_DEVELOPMENT_SPECS_DIR / "intelligence" / "claude.md",
+                skill_dir / "intelligence" / "claude.md")
+    run.project("some-project")
+
+
+def test_the_shipped_spec_launcher_accepts_a_key_and_names_it(run):
+    _place_shipped_spec_skill(run)
+
+    result = run("development-specs", "some-project", "2026-11-20_some-change")
+
+    assert result.returncode == 0, result.stderr
+    assert "2026-11-20_some-change" in run.launched_prompt()
+    assert run.launched_prompt().startswith(
+        "invoke the development-specs skill for the some-project project")
+
+
+def test_the_shipped_spec_launcher_keyless_prompt_is_unchanged(run):
+    _place_shipped_spec_skill(run)
+
+    result = run("development-specs", "some-project")
+
+    assert result.returncode == 0, result.stderr
+    prompt = run.launched_prompt()
+    assert prompt.startswith("invoke the development-specs skill for the some-project project.")
+    assert "change key" not in prompt
+
+
+def test_the_shipped_review_declaration_launches_on_the_spec_skills_intelligence(run):
+    # The real declaration and the real intelligence file, placed as the test above places the
+    # spec skill's: the review runs on the spec skill's model and effort, and names the key.
+    shutil.copy(_group_agent("product-owner"), run.root / ".claude" / "agents" / "product-owner.md")
+    skill_dir = run.skill("change-blind-review",
+                          (_CHANGE_BLIND_REVIEW_DIR / "launcher.md").read_text(),
+                          group="product-owner")
+    (skill_dir / "intelligence").mkdir()
+    shutil.copy(_CHANGE_BLIND_REVIEW_DIR / "intelligence" / "claude.md",
+                skill_dir / "intelligence" / "claude.md")
+    run.project("some-project")
+
+    result = run("change-blind-review", "some-project", "2026-11-20_some-change")
+
+    assert result.returncode == 0, result.stderr
+    argv = run.launched_argv()
+    assert argv[argv.index("--agent") + 1] == "product-owner"
+    assert argv.count("--model") == 1 and argv[argv.index("--model") + 1] == "claude-opus-5-5"
+    assert argv.count("--effort") == 1 and argv[argv.index("--effort") + 1] == "high"
+    assert "2026-11-20_some-change" in run.launched_prompt()
+
+
 def test_the_shipped_seed_pick_declaration_launches_under_pm_with_its_fixed_prompt(run):
     run.skill("seed-pick", _SEED_PICK_LAUNCHER_MD.read_text())
     run.project("some-project")
@@ -614,6 +694,43 @@ def test_the_shipped_seed_pick_declaration_launches_under_pm_with_its_fixed_prom
     assert "--model" not in argv
     assert argv[argv.index("--permission-mode") + 1] == "auto"
     assert "--dangerously-skip-permissions" not in argv
+
+
+def test_the_shipped_stations_from_seed_declaration_without_a_review_launches_todays_prompt(run):
+    run.skill("stations-from-seed", _STATIONS_FROM_SEED_LAUNCHER_MD.read_text(), group="pm")
+    run.project("some-project")
+
+    result = run("stations-from-seed", "some-project")
+
+    assert result.returncode == 0, result.stderr
+    argv = run.launched_argv()
+    assert _prompt_of(argv) == "invoke the stations-from-seed skill for the some-project project."
+    assert argv[argv.index("--agent") + 1] == "pm"
+
+
+def test_the_shipped_stations_from_seed_declaration_names_the_review_it_is_handed(run):
+    run.skill("stations-from-seed", _STATIONS_FROM_SEED_LAUNCHER_MD.read_text(), group="pm")
+    run.project("some-project")
+    review = run.root / "a-seed_review.md"
+    review.write_text("# Blind review\n")
+
+    result = run("stations-from-seed", "some-project", str(review))
+
+    assert result.returncode == 0, result.stderr
+    assert _prompt_of(run.launched_argv()) == (
+        "invoke the stations-from-seed skill for the some-project project, "
+        f"folding the seed's blind review at {review}.")
+
+
+def test_the_shipped_stations_from_seed_declaration_refuses_a_review_that_does_not_exist(run):
+    run.skill("stations-from-seed", _STATIONS_FROM_SEED_LAUNCHER_MD.read_text(), group="pm")
+    run.project("some-project")
+
+    result = run("stations-from-seed", "some-project", str(run.root / "no-such_review.md"))
+
+    assert result.returncode != 0
+    assert "does not exist" in result.stderr
+    assert run.launched_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_the_shipped_nemawashi_unpick_declaration_quotes_the_reason_and_is_granted_its_group(run):
@@ -699,16 +816,32 @@ def test_every_shipped_declaration_of_a_reporter_names_a_registered_one_and_what
             assert _field(md.read_text(), "Reads") in ("product", "project", "instance"), md
 
 
-_FOLLOWED_PROMPT = re.compile(r"Follow\s+`<CORE>/prompts/([a-z0-9_]+)\.md`")
+_FOLLOWED_PATH = re.compile(r"Follow\s+`([^`\s]+\.md)`")
+_CORE_HEAD = "<CORE>/"
+
+
+def _followed_prompts(skill_md):
+    # The prompts a SKILL.md says to "Follow": a `<CORE>/prompts/<name>.md`, or a `prompts/` file
+    # named from the SKILL.md's own folder (`prompts/plan.md`,
+    # `../development-plan/prompts/plan.md`).
+    # Only a path whose last folder is `prompts/` is a prompt; a followed reference or template may
+    # quote another seat's actor.
+    followed = []
+    for named in sorted(set(_FOLLOWED_PATH.findall(skill_md.read_text()))):
+        if Path(named).parent.name != "prompts":
+            continue
+        base = _CORE_DIR if named.startswith(_CORE_HEAD) else skill_md.parent
+        followed.append((base / named.removeprefix(_CORE_HEAD)).resolve())
+    return followed
 
 
 def _named_actors(skill_md):
-    # A skill's work can live in a shared `<CORE>/prompts/<name>.md` its SKILL.md says to
-    # "Follow" (`development-plan` does), so the actor it names is read there too. A prompt
-    # a SKILL.md only mentions is another skill's body, and the actor it names is not this one's.
+    # A skill's work can live in a prompt its SKILL.md says to "Follow" (`development-plan` does),
+    # so the actor it names is read there too. A prompt a SKILL.md only mentions is another skill's
+    # body, and the actor it names is not this one's.
     text = skill_md.read_text()
-    for prompt in sorted(set(_FOLLOWED_PROMPT.findall(text))):
-        text += "\n" + (_CORE_DIR / "prompts" / f"{prompt}.md").read_text()
+    for prompt in _followed_prompts(skill_md):
+        text += "\n" + prompt.read_text()
     return set(re.findall(r"--actor[ \t]+[`\"]?([a-z][a-z-]*)", text))
 
 
@@ -750,6 +883,62 @@ def test_every_seed_cut_commits_as_the_principal_pm():
 def test_test_driven_development_commits_as_the_developer():
     tdd = _REPO / "skills" / "developer" / ".claude" / "skills" / "test-driven-development" / "SKILL.md"
     assert _named_actors(tdd) == {"developer"}
+
+
+def _skill_folder(root, name, skill_text, prompts=None):
+    # A throwaway skill: a SKILL.md and, under `prompts/`, the files named in `prompts`.
+    folder = root / name
+    (folder / "prompts").mkdir(parents=True)
+    (folder / "SKILL.md").write_text(skill_text)
+    for prompt_name, prompt_text in (prompts or {}).items():
+        (folder / "prompts" / prompt_name).write_text(prompt_text)
+    return folder
+
+
+def test_a_followed_prompt_named_in_its_own_folder_is_read(tmp_path):
+    skill = _skill_folder(
+        tmp_path,
+        "plan-skill",
+        "Follow `prompts/plan.md` from its first section.\n",
+        {"plan.md": "commit with `--actor tech-lead`\n"},
+    )
+
+    assert _named_actors(skill / "SKILL.md") == {"tech-lead"}
+
+
+def test_a_followed_prompt_named_in_a_sibling_skill_is_read(tmp_path):
+    _skill_folder(tmp_path, "other", "", {"plan.md": "commit with `--actor tech-lead`\n"})
+    skill = _skill_folder(
+        tmp_path, "this", "Follow `../other/prompts/plan.md` from its first section.\n"
+    )
+
+    assert _named_actors(skill / "SKILL.md") == {"tech-lead"}
+
+
+def test_a_followed_prompt_under_core_still_resolves_under_the_core_dir(tmp_path):
+    skill = _skill_folder(
+        tmp_path,
+        "cutting-skill",
+        "Follow `<CORE>/prompts/principal_pm_cut_seeds_run.md` from the top.\n",
+    )
+
+    assert _named_actors(skill / "SKILL.md") == {"principal-pm"}
+
+
+def test_both_plan_skills_follow_exactly_the_moved_prompt():
+    skills = _REPO / "skills" / "tech-lead" / ".claude" / "skills"
+    moved = (skills / "development-plan" / "prompts" / "plan.md").resolve()
+
+    for name in ("development-plan", "ad-hoc-plan"):
+        assert _followed_prompts(skills / name / "SKILL.md") == [moved], name
+
+
+def test_a_followed_reference_is_not_read(tmp_path):
+    skill = _skill_folder(tmp_path, "reading-skill", "Follow `references/x.md` for the shape.\n")
+    (skill / "references").mkdir()
+    (skill / "references" / "x.md").write_text("commit with `--actor developer`\n")
+
+    assert _named_actors(skill / "SKILL.md") == set()
 
 
 def test_the_shipped_project_finish_line_declaration_is_watched_by_finish_line_reading_the_project(run):
@@ -874,7 +1063,7 @@ def test_the_shipped_product_sdd_dry_run_launches_nothing(run):
     assert argv[argv.index("--agent") + 1] == "cto"
     assert _PRODUCT_SDD_PROMPT in argv
     _nothing_spawned(run)
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_product_sdd_stack_is_complete_and_has_no_live_seat_instructions():
@@ -954,7 +1143,7 @@ def test_dry_run_prints_exactly_the_command_a_real_launch_spawns(demo):
     assert dry.returncode == 0, dry.stderr
     printed = _dry_run_argv(dry.stdout)
     assert demo.launched_argv(wait=_ABSENT_WAIT) == []
-    assert demo.watcher_argv() == []
+    assert demo.watcher_argv(wait=_ABSENT_WAIT) == []
 
     real = demo("demo", "some-project")
     assert real.returncode == 0, real.stderr
@@ -1089,6 +1278,8 @@ def test_codex_provider_refuses_unsupported_or_malformed_calls(demo, cli, expect
 
 
 def test_codex_keep_awake_is_bound_to_the_process_observer(demo):
+    demo.hold_watcher_until_kept_awake()
+
     result = demo("demo", "some-project", "--provider", "codex", "--keep-awake")
 
     assert result.returncode == 0, result.stderr
@@ -1220,7 +1411,7 @@ def test_a_refused_call_spawns_nothing_and_watches_nothing(demo, cli, expected):
     assert result.returncode != 0
     assert expected in result.stderr, result.stderr
     assert demo.launched_argv(wait=_ABSENT_WAIT) == []
-    assert demo.watcher_argv() == []
+    assert demo.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_a_skill_without_a_launcher_md_is_refused_naming_where_it_looked(run):
@@ -2070,8 +2261,8 @@ def test_a_required_program_missing_from_path_refuses_the_launch_naming_it(run, 
     assert result.returncode != 0
     assert "kensaiapp-no-such-program not found on PATH" in result.stderr, result.stderr
     assert "Telemetry:" not in result.stdout
-    assert run.launched_argv() == []
-    assert run.watcher_argv() == []
+    assert run.launched_argv(wait=_ABSENT_WAIT) == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_required_programs_on_path_let_the_launch_go_on(run):
@@ -2103,7 +2294,7 @@ def test_the_dry_run_names_the_reporter_and_watches_nothing(run):
 
     assert result.returncode == 0, result.stderr
     assert f"Reporter:  finish-line reads {run.root / 'system' / 'projects' / 'some-project'}" in result.stdout
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 @pytest.mark.parametrize(
@@ -2348,7 +2539,7 @@ def test_bogus_tier_is_refused_naming_the_four_tiers(demo, mode):
     for tier in _TIER_VOCABULARY:
         assert tier in lines[0]
     _nothing_spawned(demo)
-    assert demo.watcher_argv() == []
+    assert demo.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 @pytest.mark.parametrize("mode", _MODES)
@@ -2654,7 +2845,7 @@ def test_hf_with_no_token_is_refused_before_anything_spawns(demo, mode, token):
     assert result.returncode != 0
     assert "HF_TOKEN" in result.stderr
     _nothing_spawned(demo)
-    assert demo.watcher_argv() == []
+    assert demo.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_the_hf_token_leaks_nowhere(demo):
@@ -2902,7 +3093,7 @@ def test_ollama_with_no_server_is_refused_before_anything_spawns(demo, mode):
     assert result.returncode != 0
     assert _NO_SERVER.format(address=demo.env["KENSAIAPP_OLLAMA_URL"]) in result.stderr
     _nothing_spawned(demo)
-    assert demo.watcher_argv() == []
+    assert demo.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 @pytest.mark.parametrize("mode", _MODES)
@@ -3065,7 +3256,7 @@ def test_launcher_uses_the_real_helper_once_before_either_launch_mode(demo, mode
         "source": "default",
     }
     assert _the_telemetry_line(result.stdout)
-    assert bool(demo.launched_argv(wait=_ABSENT_WAIT if mode == "dry-run" else _DETACHED_WAIT)) == (
+    assert bool(demo.launched_argv(wait=_ABSENT_WAIT if mode == "dry-run" else None)) == (
         mode == "real"
     )
 
@@ -3234,7 +3425,7 @@ def test_parent_settings_never_reach_valid_failed_or_missing_helper_launches(
 
 
 _ENV_RECORDING_CLAUDE_STUB = """#!/usr/bin/env bash
-printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG"
+printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG.partial" && mv -f "$CLAUDE_ARGV_LOG.partial" "$CLAUDE_ARGV_LOG"
 python3 - "$CLAUDE_ENV_LOG" <<'EOF'
 import json, os, sys
 
@@ -3363,7 +3554,7 @@ _ENVIRONMENT_RECORDING_CLAUDE = """#!/usr/bin/env bash
   printf 'UV=%s\\n' "${UV-<unset>}"
   printf 'UV_RUN_RECURSION_DEPTH=%s\\n' "${UV_RUN_RECURSION_DEPTH-<unset>}"
 } > "$CLAUDE_ENV_LOG"
-printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG"
+printf '%s\\n' "$@" > "$CLAUDE_ARGV_LOG.partial" && mv -f "$CLAUDE_ARGV_LOG.partial" "$CLAUDE_ARGV_LOG"
 printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
 """
 
@@ -3397,3 +3588,190 @@ def test_the_agent_a_launch_starts_gets_the_environment_the_launcher_was_given(r
         "UV=<unset>",
         "UV_RUN_RECURSION_DEPTH=<unset>",
     ]
+
+
+# --- the plan step's served skills: KENSAIAPP_SERVED_SKILLS --------------------------------------
+
+_SERVED_VARIABLE = "KENSAIAPP_SERVED_SKILLS"
+_SERVED_NAMES = ("development-plan", "ad-hoc-plan")
+
+
+@pytest.fixture
+def plan(run):
+    """A `development-plan` skill in the instance's `tech-lead` group and a project to plan for,
+    with the system's temporary directory a folder of the case's own, where a served run's copy
+    lands."""
+    run.skill("development-plan", _md(), group="tech-lead")
+    run.project("some-project")
+    run.temporary = run.root / "temporary"
+    run.temporary.mkdir()
+    run.env["TMPDIR"] = str(run.temporary)
+    return run
+
+
+def _plan_dry_run(plan, provider, served):
+    """The provider argv a dry run of the plan skill prints, the variable holding `served`, or
+    unset for None."""
+    if served is None:
+        plan.env.pop(_SERVED_VARIABLE, None)
+    else:
+        plan.env[_SERVED_VARIABLE] = served
+    result = plan("development-plan", "some-project", "--provider", provider, "--dry-run")
+    assert result.returncode == 0, result.stderr
+    return _dry_run_argv(result.stdout)
+
+
+def _is_a_served_copy(plan, copy):
+    return (
+        copy.name == "copy"
+        and copy.parent.name.startswith("kensaiapp-served-skills-")
+        and copy.parent.parent == plan.temporary.resolve()
+        and all((copy / name / "SKILL.md").is_file() for name in _SERVED_NAMES)
+    )
+
+
+@pytest.mark.parametrize("provider", ["claude", "hf", "ollama"])
+def test_a_served_claude_launch_is_handed_the_written_copy(plan, request, provider):
+    if provider == "hf":
+        _give_hf_token(plan)
+    if provider == "ollama":
+        _point_at(plan, request.getfixturevalue("ollama_server"))
+
+    argv = _plan_dry_run(plan, provider, "1")
+
+    plugin = Path(argv[argv.index("--plugin-dir") + 1])
+    copy = plugin.parent / "copy"
+    assert plugin.name == "plugin"
+    assert _is_a_served_copy(plan, copy)
+    for name in _SERVED_NAMES:
+        assert (plugin / "skills" / name).resolve() == copy / name
+    assert _granted_dirs(argv) == [str(plan.pin_root), str(plugin.parent)]
+
+
+def test_a_served_codex_launch_selects_the_copy_and_grants_no_group_folder(plan):
+    product = plan.root / "external-product"
+    product.mkdir()
+    (plan.root / "system" / "projects" / "some-project" / "project.md").write_text(
+        f"**Product path:** {product}\n"
+    )
+
+    argv = _plan_dry_run(plan, "codex", "1")
+
+    copy = Path(argv[argv.index("--served-root") + 1])
+    assert _is_a_served_copy(plan, copy)
+    assert argv[argv.index("--skill-name") + 1] == "development-plan"
+    assert argv[argv.index("--skill-path") + 1] == str(copy / "development-plan" / "SKILL.md")
+    assert argv.count("--skill-path") == 1
+    assert _granted_dirs(argv) == [str(product)]
+
+
+def test_served_skills_leave_the_gemini_command_unchanged(plan):
+    assert _plan_dry_run(plan, "gemini", "1") == _plan_dry_run(plan, "gemini", None)
+    assert list(plan.temporary.glob("kensaiapp-served-skills-*")) == []
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex"])
+def test_an_empty_served_skills_value_launches_as_unset(plan, provider):
+    empty = _plan_dry_run(plan, provider, "")
+    unset = _plan_dry_run(plan, provider, None)
+
+    assert _without_session_id(empty) == _without_session_id(unset)
+    assert list(plan.temporary.glob("kensaiapp-served-skills-*")) == []
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "gemini"])
+@pytest.mark.parametrize("value", ["0", "true", "11", " "])
+def test_a_served_skills_value_other_than_1_is_refused_naming_the_variable(plan, value, provider):
+    plan.env[_SERVED_VARIABLE] = value
+
+    result = plan("development-plan", "some-project", "--provider", provider)
+
+    assert result.returncode == 1
+    assert result.stderr == (
+        f"skill: KENSAIAPP_SERVED_SKILLS is '{value}', and only 1 or empty is accepted — the "
+        "change chain sets it to 1 on its plan step's launch\n"
+    )
+    assert plan.launched_argv(wait=_ABSENT_WAIT) == []
+    assert plan.codex_argv(wait=_ABSENT_WAIT) == []
+    assert plan.gemini_argv(wait=_ABSENT_WAIT) == []
+    assert plan.watcher_argv(wait=_ABSENT_WAIT) == []
+
+
+# Each stub writes its record beside the target and renames it into place, so the record exists
+# only once it is whole.
+_NAMES_RECORDING_CLAUDE = """#!/usr/bin/env bash
+env > "$CLAUDE_ENV_LOG.partial"
+mv "$CLAUDE_ENV_LOG.partial" "$CLAUDE_ENV_LOG"
+printf '%s\\n' '{"type":"result","subtype":"success","is_error":false,"result":"ok"}'
+"""
+
+_ENVIRONMENT_RECORDING_WATCHER = """import json, os
+record = os.environ["WATCHER_ENV_LOG"]
+with open(record + ".partial", "w") as fh:
+    json.dump(dict(os.environ), fh)
+os.replace(record + ".partial", record)
+"""
+
+
+def _once_written(path):
+    """The record's text, waited for with no deadline of this file's own."""
+    while not path.exists():
+        time.sleep(0.05)
+    return path.read_text()
+
+
+def test_the_served_skills_variable_reaches_nothing_the_launcher_starts(plan):
+    stub_dir = plan.root / "recording-claude-bin"
+    stub_dir.mkdir()
+    stub = stub_dir / "claude"
+    stub.write_text(_NAMES_RECORDING_CLAUDE)
+    stub.chmod(0o755)
+    watcher = plan.root / "recording_watcher.py"
+    watcher.write_text(_ENVIRONMENT_RECORDING_WATCHER)
+    run_log, watcher_log = plan.root / "run.env", plan.root / "watcher.env"
+    plan.env.update({
+        "PATH": f"{stub_dir}{os.pathsep}{plan.env['PATH']}",
+        "LAUNCH_SKILL_WATCHER": str(watcher),
+        "CLAUDE_ENV_LOG": str(run_log),
+        "WATCHER_ENV_LOG": str(watcher_log),
+        _SERVED_VARIABLE: "1",
+    })
+
+    result = plan("development-plan", "some-project")
+
+    assert result.returncode == 0, result.stderr
+    run_names = [line.partition("=")[0] for line in _once_written(run_log).splitlines()]
+    watcher_names = json.loads(_once_written(watcher_log))
+    for names in (run_names, watcher_names):
+        assert "WATCHER_ENV_LOG" in names
+        assert _SERVED_VARIABLE not in names
+    # The run was a served one, so the variable was read before it was removed.
+    assert len(list(plan.temporary.glob("kensaiapp-served-skills-*/copy/development-plan"))) == 1
+
+
+def test_a_served_codex_run_registers_no_root_holding_a_served_name(plan):
+    plan.env[_SERVED_VARIABLE] = "1"
+
+    result = plan("development-plan", "some-project", "--provider", "codex")
+
+    assert result.returncode == 0, result.stderr
+    run_log = Path(re.search(r"Launched\. Run log: (.+)", result.stdout).group(1))
+    # The stub writes both its records before it answers the turn, so the finished turn means
+    # they are whole. Waited for with no deadline of this file's own.
+    while not (run_log.exists() and "turn.completed" in run_log.read_text()):
+        time.sleep(0.05)
+    argv = plan.codex_argv()
+    selected = Path(argv[argv.index("--skill-path") + 1])
+    copy = selected.parents[1]
+    assert _is_a_served_copy(plan, copy)
+    assert selected == copy / "development-plan" / "SKILL.md"
+    log = Path(plan.env["CODEX_ARGV_LOG"]).with_suffix(".requests.json")
+    roots = [Path(root) for root in json.loads(log.read_text())["roots"]]
+    assert copy in roots
+    others = [root for root in roots if root != copy]
+    for root in others:
+        assert set(_SERVED_NAMES).isdisjoint(entry.name for entry in root.iterdir()), root
+    host = plan.pin_root.resolve() / "skills"
+    assert host / "pm" / ".claude" / "skills" in others
+    assert host / "tech-lead" / ".claude" / "skills" not in roots
+    assert str(plan.root / "skills" / "tech-lead") not in _granted_dirs(argv)

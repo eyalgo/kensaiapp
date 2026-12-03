@@ -14,9 +14,9 @@ WHY THIS EXISTS
 
 WHAT IT IS GIVEN, AND WHY THAT IS THE DESIGN
     Every collaborator this engine uses is handed to it: the SPINE it walks, the document
-    REGISTRY it reads a document's shape from, and the four ports — `files`, `processes`,
-    `reports`, `notifier` — plus the environment it launches into and the engine path its
-    shim pins. `main()` is the only function in this file that constructs a concrete
+    REGISTRY it reads a document's shape from, and the five ports — `files`, `processes`,
+    `reports`, `notifier` and `setup_seed` — plus the environment it launches into and the
+    engine path its shim pins. `main()` is the only function in this file that constructs a concrete
     implementation, per `<CORE>/doctrine/engineering/arch_defaults.md` § Composition Root.
 
     This is not decoration. The engine that preceded this one built its own collaborators,
@@ -26,6 +26,25 @@ WHAT IT IS GIVEN, AND WHY THAT IS THE DESIGN
     did not exist), and a shim that read `__file__` (so editing this file killed a chain in
     flight). A module that constructs its own dependencies cannot be varied and cannot be
     tested at its seams.
+
+THE SETUP SEED'S CHECKLIST FOLLOWS THE DISK
+    A project's setup seed lists the definition documents, one line each, and nothing else
+    ticks those boxes. The chain does: `_recheck_setup_seed` hands the `setup_seed` port which
+    skills are settled, and the port sets every recognized box from that, writes the seed
+    byte-exact and commits it when only its boxes changed. A skill is settled when the chain
+    would launch nothing for every document it produces: the same `locate` and `cycle_entry`
+    that `_run_document` decides a document by, so a ticked line and the chain's own decision
+    to pass a document never disagree. It runs at two places only: the first statement of
+    `_launch` and the first statement of `_halt`. Every move of a walk ends in one of them,
+    and neither falls between a launch and the reading of its end. It is best-effort: it
+    tells the owner what it could not do, and the walk goes on as without it.
+
+    The chain also starts the Scrum Master's `nemawashi-retire` for the project, once, when a walk
+    ends and the setup seed reads every line ticked (the design-run line not counted) and
+    committed (`SetupSeed.finished`). It decides inside the transaction that writes `ended`, after
+    the end is written, and starts the launcher after the lock is released and before the on-end
+    command. The chain only starts that run: it moves, renames, retires and drops no seed, and a
+    re-check during a walk starts nothing.
 
 THE SPINE AND THE OWED SET ARE TWO DIFFERENT THINGS
     The SPINE is what a chain walks on its own initiative — an ordered tuple of documents,
@@ -42,7 +61,8 @@ THE CYCLE
     present -> launch `companion-self-answer`; neither -> classify without launching anything.
     A stamped placeholder is absent, not present — `DocumentSpec.placeholder_marker`.
     A self-answer's own report says what happens next: its `## Launchers owed` section is the
-    owed set — the document it answered plus every companion it opened — and that set drains,
+    owed set — the document it answered when its companion gives the producer something to
+    fold, plus every companion it opened — and that set drains,
     upstream first, before the spine moves past the documents it names. The card is the one
     item that does not take its document's place in that order: a command that validates to
     the `product-card` launcher is a card item, and it launches after every other item the
@@ -121,12 +141,14 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import traceback
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from dataclasses import dataclass, field
@@ -138,11 +160,12 @@ import pin
 import product_checkout
 import providers
 import reporters
+import setup_seed
 import walk_stop
 from providers import ProviderFiles, ProvidersRefused
 from run_intelligence import PROVIDERS
 
-__version__ = "5.14.1"
+__version__ = "5.20.0"
 
 # The state file's own shape. `StateStore.load` refuses anything else by name rather than
 # raising out of the completion hook, because the hook's traceback is what killed a live
@@ -196,6 +219,11 @@ class Shape(str, Enum):
 # inherit the one its own process was started under, which is only the previous run's.
 
 PROVIDER_VARIABLE = "KENSAIAPP_AGENT_PROVIDER"
+
+# What a walk's launch carries that the retire it starts at the walk's end must not: the shim that
+# reports a document run's end, and the walk's identity in telemetry.
+RETIRE_DROPPED_VARIABLES = ("DETACH_WATCHER_ON_COMPLETE", "INSTRUMENT_RUN_WALK_ID",
+                            "INSTRUMENT_RUN_CHAIN")
 
 
 def with_provider(env: dict, provider: str) -> dict:
@@ -396,6 +424,14 @@ class Files:
     def make_executable(self, path: str) -> None:
         os.chmod(path, 0o755)
 
+    def scratch_dir(self, parent: str, prefix: str) -> str:
+        """A new empty folder under `parent`, named from `prefix`; the caller removes it."""
+        return tempfile.mkdtemp(prefix=prefix, dir=parent)
+
+    def remove_tree(self, path: str) -> None:
+        """Delete the folder `path` and everything in it; what cannot be deleted is left."""
+        shutil.rmtree(path, ignore_errors=True)
+
     def replace(self, source: str, destination: str) -> None:
         os.replace(source, destination)
 
@@ -415,8 +451,22 @@ class Files:
             pass
 
 
+@dataclass(frozen=True)
+class LaunchAttempt:
+    """What starting one command came to: the exit status it ended with, or, when it could not
+    be started at all, no status and the text of the error that stopped the start."""
+
+    exit_code: int | None
+    start_error: str
+
+
 class Processes:
-    """Every process this engine starts."""
+    """Every process this engine starts. `temporary_file` makes the file a launch's stderr is
+    kept in; it is handed in so a test can refuse it without touching the `tempfile` module
+    every other caller shares."""
+
+    def __init__(self, temporary_file=tempfile.TemporaryFile):
+        self.temporary_file = temporary_file
 
     def run(self, argv, *, cwd=None, env=None, capture=False, timeout=None) -> int:
         """The command's exit status. `-1` when it could not be started at all — the caller
@@ -429,29 +479,73 @@ class Processes:
             return -1
         return result.returncode
 
+    def attempt(self, argv, *, cwd=None, env=None) -> LaunchAttempt:
+        """Run the command to its exit, as `run` does, and write nothing of its output down.
+        Never raises. `run` cannot tell a command that could not be started from one a signal
+        killed, since it answers `-1` for both and keeps no text; here the first has no status
+        and the error's text, and the second has its status."""
+        try:
+            result = subprocess.run(argv, cwd=cwd, env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            return LaunchAttempt(exit_code=None, start_error=str(error) or type(error).__name__)
+        return LaunchAttempt(exit_code=result.returncode, start_error="")
+
+    def run_keeping_errors(self, argv, *, cwd=None, env=None) -> tuple[int, str]:
+        """The command's exit status and what it wrote to stderr before it exited. That text is
+        then written through to this process's own stderr, so the log that held it before still
+        holds it, after the command's stdout rather than beside it.
+
+        Its stderr goes to a temporary file, never a pipe, so that the wait is on the command
+        alone. A launcher returns once it has started its run, or once a run it holds in the
+        foreground has ended, and today every run it leaves behind writes to a log of its own. A run that inherited a pipe instead would hold it open
+        for its whole life, and reading the pipe would wait on the run rather than the launcher.
+        The file cannot make that wait, and what such a run writes after the launcher exits is
+        neither kept nor written through.
+
+        `-1` and no text when the command could not be started at all. When no temporary file
+        can be made, the command still runs, as `run` runs it, and no text is kept."""
+        try:
+            errors = self.temporary_file(mode="w+", encoding="utf-8", errors="replace")
+        except OSError:
+            return self.run(argv, cwd=cwd, env=env), ""
+        with errors:
+            try:
+                result = subprocess.run(argv, cwd=cwd, env=env, stderr=errors)
+            except (OSError, subprocess.SubprocessError):
+                return -1, ""
+            errors.seek(0)
+            text = errors.read()
+        sys.stderr.write(text)
+        sys.stderr.flush()
+        return result.returncode, text
+
 
 class Reports:
     """The self-answer report reader — `reporters.py` for everything it already parses, plus
     this module's own `owed_set` for the one field it reads differently."""
 
-    def __init__(self, files: Files):
+    def __init__(self, files: Files, report_files: reporters.Files):
         self.files = files
+        # The disk `reporters.py` finds and lists self-answer reports through.
+        self.report_files = report_files
 
     def present(self, search_root: str, trail_stem: str) -> tuple[str, ...]:
         """Every self-answer report on disk for this trail, right now — the launch-time
         reading `_launch` takes and persists on `state.reports_before`, so `.find` below
         can tell a report this round wrote from one that predates it."""
-        return reporters.self_answer_reports_present(search_root, trail_stem)
+        return reporters.self_answer_reports_present(self.report_files, search_root, trail_stem)
 
     def find(self, search_root: str, trail_stem: str,
               reports_before: list | None = None) -> str | None:
-        return reporters.find_self_answer_report(search_root, trail_stem, reports_before)
+        return reporters.find_self_answer_report(self.report_files, search_root, trail_stem,
+                                                 reports_before)
 
     def find_round(self, search_root: str, trail_stem: str,
                     reports_before: list | None = None) -> tuple[str, ...]:
         """Every report this launch wrote, ascending by report number. A companion answered
         seat by seat leaves one per run, and the round is read whole."""
-        return reporters.new_self_answer_reports(search_root, trail_stem, reports_before)
+        return reporters.new_self_answer_reports(self.report_files, search_root, trail_stem,
+                                                 reports_before)
 
     def read(self, path: str) -> SelfAnswerReport | None:
         text = self.files.read_text(path)
@@ -730,6 +824,38 @@ def cycle_entry(location: DocumentLocation) -> CycleEntry:
     return CycleEntry.NONE
 
 
+class SettledOnDisk(Mapping):
+    """Each document skill, mapped to whether the chain would launch nothing for every document
+    it produces — read from the disk only when the setup seed's re-check asks for that skill.
+
+    Read when asked, not when built: the engine builds one before it knows whether a setup seed
+    exists. Read eagerly, a folder the engine cannot list would raise in the engine itself, for
+    a seed that is not there or a document no line of it names, and fail a walk the re-check
+    must never fail. Asked inside the re-check, the same read fails that re-check alone. A key
+    is a member without being read, and each answer is read once."""
+
+    def __init__(self, skills: Iterable[str], is_settled: Callable[[str], bool]):
+        self._skills = tuple(dict.fromkeys(skills))
+        self._is_settled = is_settled
+        self._answers: dict[str, bool] = {}
+
+    def __getitem__(self, skill: str) -> bool:
+        if skill not in self._skills:
+            raise KeyError(skill)
+        if skill not in self._answers:
+            self._answers[skill] = self._is_settled(skill)
+        return self._answers[skill]
+
+    def __contains__(self, skill: object) -> bool:
+        return skill in self._skills
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._skills)
+
+    def __len__(self) -> int:
+        return len(self._skills)
+
+
 # --- The cycle's seven ends, and the round that changed nothing ----------------------------
 
 
@@ -944,6 +1070,15 @@ def next_round_end(previous_signature, report: SelfAnswerReport, round_number: i
     if round_number >= cap:
         return CycleEnd.CAP
     return None
+
+
+def _left_wholly_for_the_owner(report: SelfAnswerReport) -> bool:
+    """Whether a round left every item it worked for the owner and owes no run: at least one
+    item left, no other verdict, nothing raised, and an empty `## Launchers owed`."""
+    left = report.counts.get("left for the owner", 0)
+    others = sum(count for verdict, count in report.counts.items()
+                 if verdict != "left for the owner")
+    return bool(left) and not others and not report.raised and not report.owed
 
 
 def _companion_paths(report: SelfAnswerReport) -> list[str]:
@@ -1388,7 +1523,8 @@ class Chain:
     self-answer reader, `notifier` the owner's channel, `id_source` what mints a walk's own id,
     `environ` the environment a launch inherits, `providers` the port that hands an unforced
     launch the provider file of the instance it is for, `checkout` the port that reads the
-    product checkout, `lock` the state lock the entry points hold, and `engine_path` what this
+    product checkout, `setup_seed` the port that keeps the setup seed's checklist true to the
+    disk, `lock` the state lock the entry points hold, and `engine_path` what this
     chain's shim will run — pinned at start, so an edit to the engine cannot change what a walk
     already in flight runs.
 
@@ -1401,7 +1537,7 @@ class Chain:
                  reports: Reports, notifier: Notifier, id_source: IdSource, environ: dict,
                  providers: ProviderFiles, engine_path: str, process_table: walk_stop.ProcessTable,
                  checkout: product_checkout.Checkout, lock: FileLock,
-                 cycle_cap: int = DEFAULT_CYCLE_CAP):
+                 setup_seed: setup_seed.SetupSeed, cycle_cap: int = DEFAULT_CYCLE_CAP):
         self.store = store
         self.lock = lock
         # What this thread's entry point holds while it runs: the end command it recorded and the
@@ -1417,6 +1553,7 @@ class Chain:
         self.providers = providers
         self.engine_path = engine_path
         self.checkout = checkout
+        self.setup_seed = setup_seed
         self.cycle_cap = cycle_cap
 
     # -- the two entrypoints ---------------------------------------------------------------
@@ -1433,6 +1570,7 @@ class Chain:
                 notifier_command=notifier_command, keep_awake=keep_awake,
                 chain_name=chain_name, started_at=started_at, on_end=on_end,
                 forced_provider=forced_provider)
+        self._run_due_retire()
         self._run_due_end_hook()
         return result
 
@@ -1480,6 +1618,7 @@ class Chain:
         held lock is kept where `_launch` can let go of it around a foreground run."""
         with self.lock.hold(self.store.path) as held:
             self._call.held = held
+            self._call.retire = None
             try:
                 yield
             finally:
@@ -1509,6 +1648,7 @@ class Chain:
         runs once it is released."""
         with self._transaction():
             message = self._stop(stopped_at)
+        self._run_due_retire()
         self._run_due_end_hook()
         return message
 
@@ -1529,6 +1669,7 @@ class Chain:
         message = f"{self._hook_headline(state)} — {state.ended_reason}"
         self.notifier.send(message)
         self._run_end_hook(state, walk_stop.STOPPED)
+        self._decide_retire(state)
         return message
 
     def _tell(self, message: str) -> str:
@@ -1551,6 +1692,7 @@ class Chain:
         the same event twice, it advances once."""
         with self._transaction():
             result = self._advance_on(outcome, launch)
+        self._run_due_retire()
         self._run_due_end_hook()
         return result
 
@@ -1697,8 +1839,18 @@ class Chain:
             round_number = state.rounds.get(spec.name, 0) + 1
             # A failure found here WINS over the softer end that got us in — a cap reached on a
             # round that also left an item is a cap. `None` never overwrites a real end.
+            #
             next_end = next_round_end(state.history.get(spec.name), report, round_number,
                                       self.cycle_cap)
+            # Except the cap, for a round whose every item was left for the owner and that owes
+            # no run (the owner's call, 2026-11-18). The cap bounds a document being sent round
+            # again, and such a round sends it round no more: its queue is empty, so the walk
+            # moves on. Capping it would end the walk on the owner's question, which blocks
+            # nothing. Measured 2026-11-17 on a live product: the third round on a document left
+            # one item and owed nothing, and the cap ended the walk before any later document
+            # was written. The no-progress end still stands for such a round.
+            if next_end is CycleEnd.CAP and _left_wholly_for_the_owner(report):
+                next_end = None
             end = next_end if next_end is not None else end
             state.rounds[spec.name] = round_number
             state.history[spec.name] = _comparable(round_signature(report))
@@ -1898,6 +2050,7 @@ class Chain:
         this launch's member stops the walk here, as a machinery halt naming the entry. It
         halts directly rather than through `_reach_end`, because draining the queue would make
         the very launches a refusal says the walk must not make."""
+        self._recheck_setup_seed(state)
         member = providers.document(spec.name) if spec is not None else providers.OWED_ITEM
         try:
             provider = self.providers.at(state.instance_root).launch_provider(
@@ -2020,6 +2173,7 @@ class Chain:
         `state.ended_reason` gets the COMPOSED reason (`_halt_reason`, raw + deferred) exactly as
         it did before this extraction, so a reader of the state file sees what they always saw —
         only the notifier message's shape changed, never what is written to disk."""
+        self._recheck_setup_seed(state)
         document_name = spec.name if spec else None
         state.ended = end.value
         state.ended_reason = self._halt_reason(state, reason)
@@ -2027,6 +2181,7 @@ class Chain:
         ending = ChainEnding.of(state, end, document_name, reason)
         self.notifier.send(describe_end(ending))
         self._run_end_hook(state, end.value)
+        self._decide_retire(state)
 
     def _run_end_hook(self, state: ChainState, end: str) -> None:
         """Record the command this chain was started with, to run once with the end appended.
@@ -2047,6 +2202,63 @@ class Chain:
         hook, end, cwd, headline, forced_provider = due
         run_end_hook(hook, end, cwd=cwd, processes=self.processes, notifier=self.notifier,
                      headline=headline, env=with_provider(self.environ, forced_provider))
+
+    def _decide_retire(self, state: ChainState) -> None:
+        """Record the Scrum Master's retire as due when the setup seed is finished, to be started
+        once by the entry point after the lock is released (`_run_due_retire`). Called once the
+        end is written, so a walk's `ended` is on disk before the start is made. One slot, so a
+        transaction starts at most one. Reads the setup seed port only, and moves no seed."""
+        seed = self.setup_seed.finished(instance_root=state.instance_root, project=state.project)
+        if seed is None:
+            return
+        argv = [f"{state.core_dir}/launchers/skill/launcher.sh", "nemawashi-retire", state.project]
+        self._call.retire = (argv, state.instance_root, self._retire_environment(state),
+                             self._hook_headline(state), state.project, state.core_dir, seed)
+
+    def _retire_environment(self, state: ChainState) -> dict:
+        """A copy of the engine's environment for the retire: no launch identity, none of the
+        walk's per-run variables, and the walk's forced provider. `self.environ` is not edited."""
+        env = walk_stop.without_launch_identity(self.environ)
+        for key in RETIRE_DROPPED_VARIABLES:
+            env.pop(key, None)
+        return with_provider(env, state.forced_provider)
+
+    def _run_due_retire(self) -> None:
+        """Start the recorded retire, if the entry point's transaction ended a walk with the seed
+        finished. Outside the lock on purpose, as the on-end command is: it starts a launcher that
+        detaches. Once, with no retry; a start that fails costs the owner one message and nothing
+        else, because the walk's end is already recorded."""
+        due, self._call.retire = getattr(self._call, "retire", None), None
+        if due is None:
+            return
+        argv, cwd, env, headline, project, core_dir, seed = due
+        attempt = self.processes.attempt(argv, cwd=cwd, env=env)
+        if attempt.exit_code == 0:
+            return
+        if attempt.exit_code is None:
+            cause = f"could not be started: {attempt.start_error}"
+        else:
+            cause = f"exited {attempt.exit_code}"
+        self.notifier.send(
+            f"{headline} — the Scrum Master's nemawashi-retire was not started on the setup seed "
+            f"{seed}: the skill launcher {cause}. To start it by hand, run "
+            f"{core_dir}/launchers/skill/launcher.sh nemawashi-retire {project} from the instance "
+            f"root. This did not change the walk.")
+
+    def _recheck_setup_seed(self, state: ChainState) -> None:
+        """Hand the setup seed port what the disk says is settled, so it sets the seed's boxes.
+        A skill is settled when the chain would launch nothing for every document it produces
+        — the decision `_run_document` makes, taken from the same `locate` and `cycle_entry`.
+        The disk is read only when the re-check asks for a skill (`SettledOnDisk`), so a read
+        that fails, fails inside the port's best-effort re-check and never in the walk."""
+        def is_settled(skill: str) -> bool:
+            return all(cycle_entry(self.locate(state, spec)) is CycleEntry.NONE
+                       for spec in DOCUMENT_REGISTRY.values() if spec.skill == skill)
+
+        settled = SettledOnDisk((spec.skill for spec in DOCUMENT_REGISTRY.values()), is_settled)
+        self.setup_seed.recheck(instance_root=state.instance_root, project=state.project,
+                                core_dir=state.core_dir, headline=self._hook_headline(state),
+                                settled=settled)
 
     @staticmethod
     def _hook_headline(state: ChainState) -> str:
@@ -2223,13 +2435,17 @@ def build_chain(state_path: str, *, notifier_command: str, engine_path: str) -> 
     the only node in this module that knows a concrete implementation exists."""
     files = Files()
     processes = Processes()
+    notifier = Notifier(notifier_command, processes)
     return Chain(
         lock=FileLock(),
         store=StateStore(files, state_path),
         files=files,
         processes=processes,
-        reports=Reports(files),
-        notifier=Notifier(notifier_command, processes),
+        reports=Reports(files, reporters.Files()),
+        notifier=notifier,
+        setup_seed=setup_seed.SetupSeed(files=setup_seed.SeedFiles(),
+                                        repository=setup_seed.SeedRepository(),
+                                        notifier=notifier),
         id_source=IdSource(),
         environ=dict(os.environ),
         providers=ProviderFiles(files),

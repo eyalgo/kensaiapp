@@ -1,5 +1,5 @@
 ---
-version: "2.12.0"
+version: "2.13.0"
 ---
 
 # Language packets — the per-language engineering-practice family
@@ -64,10 +64,9 @@ fixed-arity router cannot have a silent hole — a concern this instance has not
 still gets a line naming the floor as its destination, so the gap is visible on reading the router
 rather than discoverable only by noticing a missing file.
 
-The outside-owner destination is real, not hypothetical: a language whose Testing entry already has
-a home elsewhere (an existing per-language testing doctrine that implements `testing_doctrine.md`)
-names that file directly and carries no `testing.md` of its own — a file whose whole content would be
-a pointer belongs in the router instead.
+Where a concern's answer already has a home outside the packet, the router names that file directly as
+the concern's destination, and the language's folder carries no file of its own for that concern. A file
+whose whole content would be a pointer belongs in the router instead.
 
 ## The resolution chain
 
@@ -278,7 +277,7 @@ produces nothing looks exactly like a check that passes.
 counts a filename appearing anywhere in its prose as a routed destination, which is the one failure
 this check exists to catch — a file nothing points at, passing because something merely mentions it.
 Measured 2026-08-21, before this scoping: the whole-file form harvested `testing.md` from python's
-router, a name that router does not route and that folder does not hold, plus `standards.md` and
+router, a name that router did not route and that folder did not hold, plus `standards.md` and
 `adr/` from all three and `product_request.md` and `proposal.md` from TypeScript's.
 
 **The third is the dangerous one.** A router naming a file that does not exist fails loudly the

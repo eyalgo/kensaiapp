@@ -1,5 +1,5 @@
 ---
-version: "1.4.0"
+version: "1.6.0"
 ---
 
 # product-content — the Content Manager's verbal-language authoring lens
@@ -239,13 +239,19 @@ the stability matters more than it does for a design language: every shipped str
 under the voice as it stood, so re-leaning the voice on a re-read does not improve the product — it
 silently invalidates the whole corpus and nobody is told which strings are now wrong.
 
-On a re-run you fold the owner's answers into the existing document and change nothing else. Every
+On a re-run you fold the answers into the existing document and change nothing else. Every
 delta traces to one of exactly three authorizations: **an owner answer**, **a change in the
 evidence** (the corpus or the brand moved), or **an upstream change** in the UXD or the PRD that
 this document derived from. A rule that shifts because this round would have phrased it better is a
 silent re-derivation, and taste drift is its sharpest form — a tone entry softened on a re-read
 *feels* like editing and is a silent change like any other. A preference you would now act on
 becomes a choice to confirm, applied only if the owner answers.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered companion, read
+the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's
+and never tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it
+unknown", never defaulted to the owner.
 
 The settled baseline is the verbal language on disk when the run began. None there means a first
 authoring, which this rule does not bind.
@@ -298,6 +304,12 @@ could not reach, a concept whose term you cannot fix without a product answer.
 
 Settle it yourself where the evidence answers. A question asked with the answer already on disk
 costs the owner more than a draft they can override in one line.
+
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
 
 **And nothing goes over as a delivery question.** Whether a string ships in the first release, and
 which 飛び石 Tobiishi writes it, is the PM's —

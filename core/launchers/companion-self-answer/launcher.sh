@@ -2,6 +2,7 @@
 #
 # launcher.sh (companion-self-answer) — deterministic, pollution-proof launcher for a
 # companion-self-answer run: answering an open-issues companion with nobody in the room.
+# Version: 4.11.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 4.11.1 — the two launcher permission tests refuse through a seam, not a file mode
 # Version: 4.11.0 — the Definition of Done becomes the finish line
 # Version: 4.10.2 — Agari becomes Definition of Done (DoD)
@@ -697,6 +698,7 @@ build_run_command() {
     set -- "$CORE_DIR/tools/locked_python.sh" "$CORE_DIR/tools/agent_run.py" --provider gemini --prompt "$run_prompt" \
       --core-dir "$CORE_DIR" \
       --add-dir "$skill_dir" --effort "$run_effort"
+    [ -z "$run_seat" ] || set -- "$@" --seat "$run_seat"
     [ -z "$run_model" ] || set -- "$@" --model "$run_model"
     [ -z "$add_dir" ] || set -- "$@" --add-dir "$product_path"
   else
@@ -713,6 +715,7 @@ build_run_command() {
     set -- "$CORE_DIR/tools/locked_python.sh" "$CORE_DIR/tools/agent_run.py" --provider "$provider" --prompt "$codex_prompt" \
       --core-dir "$CORE_DIR" \
       --add-dir "$SKILLS_ROOT" --effort "$run_effort"
+    [ -z "$run_seat" ] || set -- "$@" --seat "$run_seat"
     [ -z "$run_model" ] || set -- "$@" --model "$run_model"
     [ "$provider" != codex ] || set -- "$@" --skill-name companion-self-answer --skill-path "$skill_dir/SKILL.md"
     [ -z "$add_dir" ] || set -- "$@" --add-dir "$product_path"

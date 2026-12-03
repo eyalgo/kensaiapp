@@ -2,7 +2,7 @@
 name: debugging-and-error-recovery
 description: Guides systematic root-cause debugging. Use when tests fail, builds break, behavior doesn't match expectations, or you encounter any unexpected error. Use when you need a systematic approach to finding and fixing the root cause rather than guessing.
 metadata:
-  version: "1.0.0"
+  version: "2.0.0"
 ---
 
 # Debugging and Error Recovery
@@ -161,8 +161,8 @@ After fixing, verify the complete scenario:
 # Run the specific test
 npm test -- --grep "specific test"
 
-# Run the full test suite (check for regressions)
-npm test
+# Run the tests near the fix (the whole suite runs once, at the close)
+npm test -- <the tests near the fix>
 
 # Build the project (check for type/compilation errors)
 npm run build
@@ -170,6 +170,8 @@ npm run build
 # Manual spot check if applicable
 npm run dev  # Verify in browser
 ```
+
+Where a step invoked this skill, make the test run that step names. In a pipeline task it is never the whole suite.
 
 ## Error-Specific Patterns
 
@@ -297,6 +299,6 @@ After fixing a bug:
 - [ ] Root cause is identified and documented
 - [ ] Fix addresses the root cause, not just symptoms
 - [ ] A regression test exists that fails without the fix
-- [ ] All existing tests pass
+- [ ] The existing tests pass in the run the invoking step names, which in a pipeline task is never the whole suite
 - [ ] Build succeeds
 - [ ] The original bug scenario is verified end-to-end

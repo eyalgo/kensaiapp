@@ -132,6 +132,10 @@ accepted record.
   `cycle-1` is the unconditional answer and a hardcoded value is indistinguishable from correct
   max-based numbering. Testing that rule needs its own pre-seeded fixture and case.
 
+## `sealbox-reentry-marks/` — case 6 (who gave each answer)
+
+The `sealbox-reentry` fixture with its answered companion's three filled slots made to differ in how they end: 1.1 (observability) ends `(owner's answer)`, 2.1 (the retention term) ends `(stand-in answer, not the owner's)`, and 2.2 (availability) carries neither mark. Re-running `product-architecture` should cite each answer by its giver. What the folded records must say lives in `../evals.json`, case 6, and nowhere in the fixture. Case 4's fixture, `sealbox-reentry`, ends all three slots `(owner's answer)`, so its folded answers stay the owner's under the rule.
+
 ## No fixture — case 5 (posture halt)
 
 Case 5's prompt is a bare, non-Principal-Architect request. The skill halts on the posture check and

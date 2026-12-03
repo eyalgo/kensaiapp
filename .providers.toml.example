@@ -23,6 +23,25 @@
 # change, build-idea), skill and companion-self-answer. The other seven never read it:
 # cold-read, launch-eval-fix, launch-skill-evals, product-card and the three kaizen tool scripts.
 #
+# An entry whose launch runs only on Claude must read claude. That launch refuses any other
+# provider. Every such entry is listed once, below. Each item names an entry as <table>.<key>, with
+# the key spelled exactly as on the entry's own line, quotes included. The setup script's Codex
+# choice reads this list each time it writes .providers.toml. It sets each entry the list names to
+# claude and every other entry to codex. Keep the heading line exactly as it is, and start each item
+# with a #, three spaces, a dash and a space. When no entry runs only on Claude, keep the heading
+# with no items under it. With no heading, or with a second one, the Codex choice writes no
+# .providers.toml. When a launch gains Codex, take its entry out of this list. When one loses
+# Codex, add its entry.
+#
+# Entries that run only on Claude:
+#   - launchers.cold-read
+#   - launchers.launch-eval-fix
+#   - launchers.launch-skill-evals
+#   - launchers.product-card
+#   - launchers.launch-apply-packet
+#   - launchers.launch-audit
+#   - launchers.launch-fix-author
+#
 # An entry an engine or launcher needs and .providers.toml lacks is refused by name, never
 # defaulted; so is a value that is not a known provider (claude, codex, gemini, hf, ollama) and a file
 # that is not valid TOML. An entry nobody asks for is ignored. Keys are case-sensitive, and the
@@ -46,9 +65,14 @@ NFDR = "claude"
 
 # The change and walk launchers' steps — one entry governs a step in both.
 [steps]
+route = "claude"
+route-review = "claude"
+route-fix = "claude"
 station = "claude"
 open = "claude"
 specs = "claude"
+spec-review = "claude"
+spec-fold = "claude"
 red-behaviour = "claude"
 design = "claude"
 plan = "claude"
@@ -76,9 +100,8 @@ refine = "claude"
 no-document = "claude"
 
 # The instance skill launchers under core/launchers/, keyed by the launcher's folder name, and the
-# three kaizen scripts under core/tools/, keyed by the script's name without `.sh`. The seven that
-# run only on Claude (cold-read, launch-eval-fix, launch-skill-evals, product-card,
-# launch-apply-packet, launch-audit, launch-fix-author) refuse an entry naming anything else.
+# three kaizen scripts under core/tools/, keyed by the script's name without `.sh`. The ones that
+# run only on Claude are listed in this file's opening comment, and only there.
 [launchers]
 skill = "claude"
 companion-self-answer = "claude"

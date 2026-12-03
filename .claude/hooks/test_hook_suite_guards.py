@@ -1,4 +1,4 @@
-"""The guards the hook suite inherits from `core/tools/pytest_guardrails.py`.
+"""The guards the hook suite inherits from `core/tools/testing/pytest_guardrails.py`.
 
 `.claude/hooks/` is one of the three folders the launchers project's test command runs, beside
 `core/launchers/` and `core/tools/`, and a guard reaches a folder's tests only by being imported

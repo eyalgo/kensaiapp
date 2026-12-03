@@ -1,7 +1,7 @@
-"""The card's Type:, Definition:, Manages:, Source material: and Behave: lines.
+"""The card's Type:, Definition:, Manages:, Source material:, Behave: and Language roots: lines.
 
-The first four are what project-setup passes the stamper. Behave: is the one it passes nothing for:
-the stamper copies the template's line unchanged and offers no option for it.
+The first four are what project-setup passes the stamper. Behave: and Language roots: are ones it
+passes nothing for: the stamper copies each template line unchanged and offers no option for it.
 
 Intent source: core/templates/project_template.md (the fields and their comments) and
 project-setup's screen 1, whose answers land here.
@@ -65,6 +65,28 @@ def test_the_scaffolder_offers_no_behave_option(run):
     result = run("--help")
     assert result.returncode == 0, result.stderr
     assert "behave" not in (result.stdout + result.stderr).lower()
+
+
+def test_a_stamped_card_carries_the_template_language_roots_line_after_languages(run):
+    result = run("demo", "--placement", "internal")
+    assert result.returncode == 0, result.stderr
+    template = (run.core / "templates" / "project_template.md").read_text(encoding="utf-8")
+    template_roots = next(
+        line for line in template.splitlines() if line.startswith("**Language roots:**")
+    )
+    card_lines = _card(run.root).splitlines()
+    languages_at = next(
+        i for i, line in enumerate(card_lines) if line.startswith("**Languages:**")
+    )
+    assert card_lines[languages_at + 1] == template_roots
+
+
+def test_the_scaffolder_offers_no_language_roots_option(run):
+    result = run("--help")
+    assert result.returncode == 0, result.stderr
+    usage = (result.stdout + result.stderr).lower()
+    assert "language roots" not in usage
+    assert "language-roots" not in usage
 
 
 def test_an_unknown_type_is_refused(run):

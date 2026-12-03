@@ -19,11 +19,16 @@ import pytest
 
 import completion_shim
 from test_locked_python import LAUNCH_MISSING_UV_MESSAGE
+from testing.launcher_scripts import launcher_script, launcher_scripts
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 COMMENT_LINE = re.compile(r":[0-9]+:\s*#")
 
-LAUNCHER_PATHSPECS = ("core/launchers/*/launcher.sh", "core/tools/launch-*.sh")
+LAUNCHER_PATHSPECS = (
+    "core/launchers/*/launcher.sh",
+    "core/tools/kensai/entrypoints/*/launcher.sh",
+    "core/tools/launch-*.sh",
+)
 HELPER_PATHSPECS = (
     "core/tools/*.sh",
     ":!core/tools/launch-*.sh",
@@ -32,6 +37,7 @@ HELPER_PATHSPECS = (
 PYTHON_PATHSPECS = (
     "core/tools/*.py",
     ":!core/tools/test_*",
+    "core/mcp/*.py",
 )
 
 
@@ -70,7 +76,7 @@ def test_the_completion_shim_template_names_no_python3() -> None:
 # read, so no arguments are given: the message, the exit and the absence of a pin and of any Python
 # are the same whatever the launch would have been.
 _LAUNCHERS = sorted(
-    [*REPO_ROOT.glob("core/launchers/*/launcher.sh"), *REPO_ROOT.glob("core/tools/launch-*.sh")])
+    [*launcher_scripts(REPO_ROOT / "core"), *REPO_ROOT.glob("core/tools/launch-*.sh")])
 
 
 def _launcher_name(launcher: Path) -> str:
@@ -81,6 +87,7 @@ def _launcher_name(launcher: Path) -> str:
 
 def test_every_launcher_on_disk_is_enumerated() -> None:
     assert len(_LAUNCHERS) >= 15
+    assert launcher_script(REPO_ROOT / "core", "product-skeleton") in _LAUNCHERS
 
 
 @pytest.mark.parametrize("launcher", _LAUNCHERS, ids=_launcher_name)
@@ -115,17 +122,24 @@ def test_without_uv_a_launcher_prints_the_launch_message_and_starts_nothing(
 
 
 def test_python_guard_uses_only_the_station_pathspecs():
-    assert PYTHON_PATHSPECS == ("core/tools/*.py", ":!core/tools/test_*")
+    assert PYTHON_PATHSPECS == (
+        "core/tools/*.py",
+        ":!core/tools/test_*",
+        "core/mcp/*.py",
+    )
 
 
-def _run_guard_in_tracked_repository(tmp_path: Path, filename: str):
-    """Run the unchanged guard bytes with their own repository-root discovery."""
+def _run_guard_in_tracked_repository(tmp_path: Path, spawn: str):
+    """Run the unchanged guard bytes with their own repository-root discovery, over a repository
+    that tracks one spawn, at `spawn`, a path from its root."""
     tools = tmp_path / "core" / "tools"
     tools.mkdir(parents=True)
     guard = tools / Path(__file__).name
     guard.write_bytes(Path(__file__).read_bytes())
-    (tools / filename).write_text('subprocess.run(["python3"])\n')
-    for args in (["init", "-q"], ["add", "core/tools"]):
+    spawning = tmp_path / spawn
+    spawning.parent.mkdir(parents=True, exist_ok=True)
+    spawning.write_text('subprocess.run(["python3"])\n')
+    for args in (["init", "-q"], ["add", "core"]):
         subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
     code = (
         "import runpy, sys; "
@@ -140,11 +154,26 @@ def _run_guard_in_tracked_repository(tmp_path: Path, filename: str):
 
 
 def test_python_guard_reports_a_tracked_production_spawn(tmp_path):
-    result = _run_guard_in_tracked_repository(tmp_path, "production_spawn.py")
+    result = _run_guard_in_tracked_repository(tmp_path, "core/tools/production_spawn.py")
     assert result.returncode != 0
     assert 'core/tools/production_spawn.py:1:subprocess.run(["python3"])' in result.stderr
 
 
+def test_python_guard_reports_a_tracked_production_spawn_under_core_mcp(tmp_path):
+    spawn = "core/mcp/kensai_mcp/adapters/production_spawn.py"
+    result = _run_guard_in_tracked_repository(tmp_path, spawn)
+    assert result.returncode != 0
+    assert f'{spawn}:1:subprocess.run(["python3"])' in result.stderr
+
+
 def test_python_guard_excludes_test_support_by_prefix(tmp_path):
-    result = _run_guard_in_tracked_repository(tmp_path, "test_support_spawn.py")
+    result = _run_guard_in_tracked_repository(tmp_path, "core/tools/test_support_spawn.py")
     assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
+
+
+@pytest.mark.parametrize(
+    "spawn", ["core/mcp/tests/spawn_support.py", "core/mcp/tests/unit/test_spawn.py"])
+def test_python_guard_reports_a_tracked_spawn_under_the_mcp_tests_folder(tmp_path, spawn):
+    result = _run_guard_in_tracked_repository(tmp_path, spawn)
+    assert result.returncode != 0
+    assert f'{spawn}:1:subprocess.run(["python3"])' in result.stderr

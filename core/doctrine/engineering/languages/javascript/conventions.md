@@ -1,5 +1,5 @@
 ---
-version: "1.2.0"
+version: "1.2.1"
 ---
 
 # JavaScript — conventions
@@ -18,7 +18,7 @@ it says otherwise.
 - **Two-space indent** (`.claude/workflows/eval-fix.js:4-8`).
 - **Single-quoted strings.** A double-quoted string appears only where the content itself carries an
   apostrophe or a single quote — `test("the fixer's prompt does not mention surfaced calls", …)`
-  (`.claude/workflows/tests/eval-fix.test.js:108`) and `src.indexOf("phase('apply')")` (`:49`). An
+  (`.claude/workflows/tests/eval-fix.test.js:112`) and `src.indexOf("phase('apply')")` (`:53`). An
   escape is the thing being avoided, so the outer quote changes rather than the inner one.
 - **A value reaches a string through a template literal**, never through `+`. `+` joins string
   *literals* across lines, including a conditional fragment. No staying file shows that join today —
@@ -37,14 +37,14 @@ it says otherwise.
   passed into another function.
 - **`SCREAMING_SNAKE_CASE` for a module-level constant that is a registry, a schema or a fixed
   table** — `DECISION` and `APPLY` at `.claude/workflows/eval-fix.js:35` and `:77`, and
-  `SETUP_SCHEMA` at `.claude/workflows/run-skill-evals.js:48`.
+  `SETUP_SCHEMA` at `.claude/workflows/run-skill-evals.js:47`.
   **The same casing also lands on four more module-level constants that are none of those three** —
-  `EXECUTOR_OPTS`, `RUN_ITEMS` and `STAGED` in `.claude/workflows/run-skill-evals.js:143`, `:189` and
-  `:214`, and `WORKFLOW` in each of the test files, a path derived from `import.meta.url`
+  `EXECUTOR_OPTS`, `RUN_ITEMS` and `STAGED` in `.claude/workflows/run-skill-evals.js:142`, `:192` and
+  `:217`, and `WORKFLOW` in each of the test files, a path derived from `import.meta.url`
   (`grep -nH '^const [A-Z_][A-Z0-9_]* *=' $(git ls-files '*.js')`, 2026-08-21). The corpus draws no
   single line between those four and the camelCase constants below, so read this as the observed
   exception rather than a rule that explains it. **`camelCase` for a module-level constant that is
-  none of the above**, including one derived at load time: `suppliedKey` and `startIdx` at `:132-133`.
+  none of the above**, including one derived at load time: `scriptsDir` and `workspace` at `.claude/workflows/run-skill-evals.js:29` and `:100`.
 
 Intent-revealing names, no abbreviations and no generic labels are already required by
 `<CORE>/doctrine/engineering/languages/developer_standards.md` § Clean code; this file adds the casing, not the
@@ -70,9 +70,9 @@ naming standard.
 - **`await` directly, never a `.then()` chain.** `grep -h '\.then(' …` returned `0` matches on
   2026-08-21. Top-level `await` is used where the module needs a value before it can define anything
   else — `const src = await readFile(WORKFLOW, 'utf8')`
-  (`.claude/workflows/tests/eval-fix.test.js:26`).
+  (`.claude/workflows/tests/eval-fix.test.js:30`).
 - **A module locates a sibling file through `import.meta.url`**, resolved with `fileURLToPath`,
-  `dirname` and `join` — `.claude/workflows/tests/eval-fix.test.js:25`. Never a path built against
+  `dirname` and `join` — `.claude/workflows/tests/eval-fix.test.js:29`. Never a path built against
   the process working directory, which is whatever the caller happened to be standing in.
 - **A function is given its collaborators as parameters, and imports none of them itself.** `arch_defaults.md` § Dependency Graph Rules states the rule language-agnostically: "Only the composition root imports concrete implementations. Every other module depends on abstractions". In JavaScript the abstraction is the shape of the value passed in, an object whose methods the function calls or a function it calls. Everything the code reaches the world through arrives that way: the filesystem, a child process, the network, the clock. The concrete one, such as `node:fs/promises`, `node:child_process` or `Date.now`, is named at one place only, the composition root, and passed in from there. A workflow script already has this shape, because its runner hands it `agent`, `log`, `phase` and `args` and it builds none of them (`testing.md` § Testing a file that is not an importable module). This rule is the packet author's call, 2026-11-04, and is not read off the corpus. A function that imports and calls its own collaborator does not meet it, because `testing_doctrine.md` then has no door to hand a fake through: "Where the subject offers no door to hand a fake through, the defect is the subject's shape and not the test's" (`testing_doctrine.md` § Layers 1–5 — Code-Time (TDD)).
 - **The four layers, where a product's SDD draws them, take the module as their unit.** `arch_defaults.md` § The four layers states them and the dependency rule. In JavaScript a port is the shape of the value passed in, by the bullet above, so a product needs no `ports` module. An adapter is the concrete collaborator: a Node module such as `node:fs/promises` passed in as it is, or a module of the product's own that wraps one. Only the composition root imports an adapter, as the bullet above says. A `domain` module therefore imports no `node:` module that reaches the machine, such as `node:fs/promises`, `node:child_process` or `node:http`, subpaths included, and reads or calls no global that does, such as `process.env`, `fetch`, `Date.now`, `new Date()` with no argument, `performance.now` or `setTimeout`.
@@ -101,6 +101,6 @@ In JavaScript it is three forms, and they are not interchangeable:
    failure mode its assertions guard and the commit that produced it.
 
 **Section banners are `// ── <what the section is> ──`** in a workflow script
-(`.claude/workflows/eval-fix.js:12`, `:31`, `:75`, `:219`) and a dashed rule
-carrying the same label in a test file (e.g. `.claude/workflows/tests/eval-fix.test.js:28`). They
+(`.claude/workflows/eval-fix.js:12`, `:31`, `:75`, `:223`) and a dashed rule
+carrying the same label in a test file (e.g. `.claude/workflows/tests/eval-fix.test.js:32`). They
 divide a long file into named parts; they are not a substitute for any of the three forms above.

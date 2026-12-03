@@ -2,6 +2,8 @@
 run real git on a repository each makes in its own temporary folder; no other touches one."""
 
 import datetime
+import errno
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -203,6 +205,61 @@ def test_check_refuses_a_journey_not_ready(tmp_path, arrange, status, reason):
     arrange(_journey(tmp_path))
     with pytest.raises(opener.Refused, match=reason):
         opener.check(tmp_path, PROJECT, git=FakeGit(status), files=opener.Files())
+
+
+PROPOSED = "# idea\n\n## Stations — dynamic checklist\n\n- [ ] second-leg — the second thing holds\n"
+CUT = opener.seed_route.mark(PROPOSED, datetime.date(2026, 9, 14))
+DIGEST = f"**Route digest:** {opener.seed_route.route_digest(CUT)}\n"
+FOLD_REVIEW = DIGEST + "**Findings:** 2\n"
+FOLDED = opener.seed_route.mark(PROPOSED, datetime.date(2026, 9, 14),
+                                folded=opener.seed_route.review_hash(FOLD_REVIEW))
+
+
+def _review(root: Path, text: str) -> None:
+    folder = root / "system" / "projects" / PROJECT / "docs" / "stations-blind-review"
+    folder.mkdir(parents=True)
+    (folder / f"{SEED}_review.md").write_text(text)
+
+
+@pytest.mark.parametrize("seed, review, reason", [
+    (PROPOSED, None, "still the cutter's proposal"),
+    (CUT, None, "not been reviewed blind"),
+    (CUT, DIGEST + "**Findings:** 2\n", "findings not yet folded"),
+    (CUT, "**Route digest:** 0123456789abcdef\n**Findings:** none\n", "not been reviewed blind"),
+], ids=["proposed", "cut-unreviewed", "reviewed-unfolded", "review-of-another-route"])
+def test_check_refuses_a_route_that_still_owes_a_move(tmp_path, seed, review, reason):
+    _seed(_journey(tmp_path), seed)
+    if review is not None:
+        _review(tmp_path, review)
+    with pytest.raises(opener.Refused, match=reason):
+        opener.check(tmp_path, PROJECT, git=FakeGit(), files=opener.Files())
+
+
+@pytest.mark.parametrize("seed, review", [
+    (FOLDED, FOLD_REVIEW), (CUT, DIGEST + "**Findings:** none\n"),
+], ids=["folded", "reviewed-clean"])
+def test_check_opens_from_a_route_that_owes_nothing(tmp_path, seed, review):
+    _seed(_journey(tmp_path), seed)
+    if review is not None:
+        _review(tmp_path, review)
+    assert opener.check(tmp_path, PROJECT, git=FakeGit(), files=opener.Files()).slug == "second-leg"
+
+
+def test_check_takes_up_a_parked_station_on_a_route_with_no_marks(tmp_path):
+    """A route walked as far as a park is not a proposal, whatever marks it carries."""
+    j = _journey(tmp_path)
+    _seed(j, PROPOSED)
+    _park(j)
+    assert opener.check(tmp_path, PROJECT, git=FakeGit(), files=opener.Files()).parked is not None
+
+
+def test_check_opens_a_route_with_no_marks_when_a_later_station_of_the_seed_is_parked(tmp_path):
+    """The walk's reading: any parked station of the seed, not only the next item's, means the
+    route was walked, so the walk passes the route's moves and the open does not refuse them."""
+    j = _journey(tmp_path)
+    _seed(j, PROPOSED)
+    _park(j, name="2026-09-02_third-leg.md")
+    assert opener.check(tmp_path, PROJECT, git=FakeGit(), files=opener.Files()).parked is None
 
 
 def test_check_refuses_an_unknown_project(tmp_path):
@@ -559,6 +616,18 @@ def test_apply_is_refused_while_the_split_item_is_open(tmp_path, capsys):
     captured = capsys.readouterr()
     assert (captured.out, captured.err) == ("", HELD_LINE)
     assert _station_files(j) == [] and station.read_text() == _station()
+
+
+def test_apply_refuses_a_station_file_it_cannot_read(tmp_path, capsys):
+    j = _journey(tmp_path)
+    _seed(j)
+    missing = tmp_path / "no-such-station.md"
+    assert _run(tmp_path, "apply", "--station", str(missing)) == 1
+    err = capsys.readouterr().err
+    reason = os.strerror(errno.ENOENT)
+    assert err == f"REFUSED: cannot read the station file {missing}: {reason}\n"
+    assert "Traceback" not in err
+    assert _station_files(j) == []
 
 
 @pytest.mark.parametrize("fold", FOLDS, ids=FOLD_IDS)

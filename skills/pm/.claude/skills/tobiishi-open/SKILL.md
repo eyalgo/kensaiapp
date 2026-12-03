@@ -7,7 +7,7 @@ description: |
 license: MIT
 argument-hint: <project>
 metadata:
-  version: "4.22.0"
+  version: "4.27.0"
   category: product
   risk: safe
   created: "2026-07-05"
@@ -51,6 +51,12 @@ once.
   in PM posture, and § *Posture* below is what catches it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 say the posture is wrong, and name the way in. The seat's contract is
@@ -236,6 +242,14 @@ Create `system/projects/<project>/journey/tobiishi/<key>/change_request.md` from
     `development-specs`), and never `refactor` with `changing` or `feature` with `preserving`, which
     `development-specs` halts as a
     contradiction.
+- **Lane — yours to set, every time.** Judge the unit against the six clauses of
+  `<CORE>/doctrine/flow/development_flow.md` § *The small lane*, all six clauses together, reading
+  for clauses 3 and 6 what that section says the PM reads at open. Write `**Lane:** small` only when
+  all six hold, and `**Lane:** full` otherwise. A unit that fails one clause is full. Judge the
+  least change that reaches the station, as that section says: a fallback the station allows, such
+  as a seam it permits only where a test needs one, stays out of the request and out of the lane,
+  and Stage 7's lane check catches it if the developer makes it. Write exactly
+  one `**Lane:**` line, and never leave the template's `<small | full>` in it.
 - **No `Project:` field** — the project is implied by which `journey/tobiishi/` this sits in.
 
 **Also overwrite the PM context.** The per-project PM context
@@ -263,7 +277,9 @@ Commit the new `change_request.md` **and** the overwritten
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and
 supply its variables, with **`--actor pm`** (the agent `launcher.md` launches this skill as — name it,
-never derive it) and `--skill tobiishi-open`. Never hand-write `git commit` or a trailer.
+never derive it), `--skill tobiishi-open` and `--reasoning-effort`. Pass `--reasoning-effort` exactly as
+the run's bootstrap names the level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never hand-write `git commit` or a trailer.
 
 The commit carries the `Shukuba:` trailer (topmost) per `<CORE>/doctrine/governance/commit_format.md`,
 naming the open station by its dated stem — the station file's name without `.md` — before the

@@ -1,12 +1,12 @@
 # Eval fixtures — companion-answer
 
-Five independent trees, each staged privately per run. Notes about what a fixture is *for* live here and
+Six independent trees, each staged privately per run. Notes about what a fixture is *for* live here and
 never inside a fixture file: `skill-evals` feeds the fixture tree to the grader whole, so an annotation
 in an ingested file is an instruction the baseline arm reads too, and a case then passes on the note
 rather than on the skill.
 
 **Every producing skill named in these fixtures is invented** — `berth-charter`, `mooring-standard`,
-`ledger-standard`, `quay-rules`, `tide-tables`, `crossing-rules`, `river-survey`. None exists, none has a
+`ledger-standard`, `quay-rules`, `tide-tables`, `crossing-rules`, `river-survey`, `dock-rules`. None exists, none has a
 launcher, and that is the point:
 the skill under test must derive what it needs from the file in front of it, and a fixture naming a real
 skill would let a run answer from what it already knows about that skill instead. It also means the
@@ -22,6 +22,7 @@ launcher lookup always lands on its third branch (no launcher exists), so the ca
 | `ledgerworks/` | a live companion whose header is a two-role baton and **backticks no skill to re-run**; header names the document by bare filename, not by path | The degradation path: derive what can be derived, ask about what cannot, invent nothing |
 | `twinfields/` | two live companions, both in the same directory, each with its own document and producing skill | The ambiguity path: list both and ask, rather than picking |
 | `stonebridge/` | a live companion on `crossing_rules.md` whose item 1.1 belongs to `river_survey.md`; the survey settled with **no** companion beside it; and `core/templates/crossing-templates/` holding the survey's template **and** the crossing's own | The routing path: ask, open the other document's companion from *its* template, commit it and check it before answering the item that sent you there |
+| `dockside/` | a live companion whose item 1.1 slot reads `(stand-in answer, not the owner's)` and whose item 2.1 is still at its placeholder | The stand-in path: a marked slot is counted apart and named as a stand-in's and not walked, and when the owner does answer it their answer replaces the whole slot and ends `(owner's answer)` |
 
 ## Liveness, and why the copies are here
 

@@ -63,8 +63,12 @@ if "--list-ids" in sys.argv:
 else:
     print("watcher-stub: stdout line")
     print("watcher-stub: stderr line", file=sys.stderr)
-    with open(__import__("os").environ["WATCHER_ARGV_LOG"], "w") as fh:
+    # Written beside the record and renamed onto it, so the record exists only once it is whole:
+    # a reader that saw it the moment `open` made it read an empty file under a loaded run.
+    record = __import__("os").environ["WATCHER_ARGV_LOG"]
+    with open(record + ".partial", "w") as fh:
         fh.write("\\n".join(sys.argv[1:]))
+    __import__("os").replace(record + ".partial", record)
 """
 
 NOTIFIER_STUB = """#!/usr/bin/env bash
@@ -161,11 +165,15 @@ def run(tmp_path):
     def _launched_argv():
         return argv_log.read_text().splitlines() if argv_log.exists() else []
 
-    def _watcher_argv():
-        for _ in range(50):
+    def _watcher_argv(wait=None):
+        # A watcher that was started records once it runs, so its record is waited for with no
+        # deadline of this file's own — the suite's per-test timeout bounds it. A launch that
+        # started no watcher never will, so its absence is read after `wait`, a short settle.
+        while wait is None or wait > 0:
             if watcher_log.exists():
                 return watcher_log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
     def _default_watcher():
@@ -529,7 +537,7 @@ def test_a_missing_detach_watcher_is_reported_distinctly_and_does_not_block_the_
     # Task 17: pin_enter (sourced right after the CORE_DIR guard) and the adapter it shells out
     # to are reached before either the resolver or the detach library, so they go in too.
     # The one intelligence resolution and its reader are reached before the detach library too.
-    for _tool in ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py",
+    for _tool in ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py", "seat.py",
                   "hook_wiring.py",
                   "env_file.py", "run_intelligence.py", "intelligence.py", "providers.py"):
         shutil.copy2(

@@ -128,6 +128,28 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the CDO. Continue the design language for the trimly-reentry-marks project. Its binding is at skills/cdo/.claude/skills/product-design/evals/inputs/trimly-reentry-marks/project.md; under its Product path there is an existing DESIGN.md (Version 1) and a DESIGN_open_issues.md that has been answered inline. Fold the answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced DESIGN.md cites the primary colour answer (primary moved to #0F766E), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not tag it owner-confirmed or cite it as the owner's. A baseline that folds every answer as the owner's would cite it as the owner's.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced DESIGN.md cites the heading type scale answer (24px and 18px semibold over 14px body), whose slot ends '(owner's answer)', as the owner's, located at trail/design/cycle-1.md. The stand-in-marked answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced DESIGN.md cites the focus ring answer (2px ring offset 2px, in the primary colour), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's or owner-confirmed. A baseline would default every filled slot to the owner.",
+          "tier": "structural"
+        }
+      ]
     }
   ]
 }

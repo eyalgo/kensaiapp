@@ -1,5 +1,5 @@
 ---
-version: "1.49.0"
+version: "1.49.1"
 ---
 
 # Task map — where to look, by what you're about to do
@@ -91,7 +91,7 @@ adding a row, read the destination's opening declaration and check it answers **
 | Ratify a skill — record a verdict, freeze its evidence, or claim a stack is ratified | `ratification.md` | kaizen |  |
 | Draw on a product's architectural defaults | `arch_defaults.md` (+ `arch_defaults_python.md` for Python) | engineering |  |
 | Apply a quality floor the SRS did not state | `quality_defaults.md` | engineering |  |
-| Write tests (the layer model / its Python implementation) | `testing_doctrine.md` / `testing_python.md` | engineering |  |
+| Write tests (the layer model / its Python implementation) | `testing_doctrine.md` / `languages/python/testing.md` | engineering |  |
 | Record versioned worked examples of how a skill behaves | `skill_evidence.md` | engineering |  |
 | Write, fix, or review code — in any language, before knowing which | `languages/README.md` | engineering |  |
 | Scaffold or audit an instance's file tree | `kensaiapp_structure.md` | setup |  |

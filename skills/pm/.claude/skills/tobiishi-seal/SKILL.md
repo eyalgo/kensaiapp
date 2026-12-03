@@ -2,7 +2,7 @@
 name: tobiishi-seal
 description: |
   PM-posture terminal pipeline step. Validate the developer marker and real deferrals, take
-  main's advance and run the suite for one repository, and join the audit set on both topologies.
+  main's advance for one repository, and join the audit set on both topologies.
   Invoke the delivery executable with the complete contract, independent role metadata and a
   literal caller-owned bookkeeping action. The tool owns delivery merges and delivery worktree/ref
   removal; the caller owns audit cleanup after proved success. Retain terminal output, exit,
@@ -11,7 +11,7 @@ description: |
   Do not use for an earlier stage or an interactive hand-driven merge.
 license: MIT
 metadata:
-  version: "4.13.0"
+  version: "5.1.2"
   category: delivery
   risk: safe
 ---
@@ -22,7 +22,7 @@ metadata:
 
 Seal the caller's change through `<CORE>/tools/deliver_change.py`, using the public interface in
 `<CORE>/tools/deliver_change.md` § Invoke the executable and § Supply merge metadata and a literal
-seal action. This skill owns readiness, advance/suite policy, audit joins, bookkeeping, terminal
+seal action. This skill owns readiness, advance policy, audit joins, bookkeeping, terminal
 validation, recovery reporting and audit cleanup. The executable owns delivery merges and removal
 of delivery worktrees and their exact branch refs.
 
@@ -31,11 +31,17 @@ is real; it does not decide whether it is right. The bookkeeping seal travels in
 through its delivery merge. Make no further commit on `main` after delivery.
 
 **Produces:** the sealed carving and findings on instance `main` (with `close_verdict.md` in the
-sealed folder when the chain handed this run the passing line of the close it ran before this seal),
+sealed folder when the chain handed this run the record of the close it ran before this seal, and with `files_and_lines.md` there when the chain told this run that the change walked the small lane),
 delivery merges and proved worktree/ref absence, followed by joined-audit cleanup on success; an
 existing-folder `halt_report.md` with retained terminal and recovery evidence on halt.
 
 ## Input
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM role only.** It runs under the `pm` agent (`<CORE>/tools/chain_development.py:160`, the `seal` step). If invoked outside a PM session,
 stop and say: "tobiishi-seal is PM work — the flow's terminal seal+merge step."
@@ -63,7 +69,7 @@ A nonzero resolver exit halts `deliver-precondition-failed` before joining, seal
 
 - **Relative:** run Steps 1, 1a and 1b, then the common caller. The executable runs seal → instance
   delivery → instance cleanup.
-- **Fixed:** run Steps 1, 1a's no-suite call and 1b, with no advance or suite on either repository, then the same caller.
+- **Fixed:** run Steps 1 and 1b, with no advance on either repository, then the same caller.
   The executable runs product delivery → product cleanup → seal → instance delivery → instance
   cleanup. Use separate metadata for each role; no cross-repository merge occurs. When delivery
   declares the product change branch empty, the product step removes it without a merge, and the
@@ -110,7 +116,7 @@ stable invocation directory and targets the contract's main checkouts. Confirm:
   git -C "$WORKTREE" log main..<key> --format='%s' | grep -q "implementation complete"
   ```
 
-  `development-implementation` § Step 3 owns that commit and its subject
+  `development-implementation` `SKILL.md` § *Commit forms*, *The closing commit*, owns that commit and its subject
   (`developer: <key> — implementation complete`). It is an empty marker commit whose body carries the
   run's whole record — the language resolution, the Step 1b review, and the developer's divergence
   notes — so its absence is not a missing formality but the loss of everything the developer stage
@@ -123,7 +129,7 @@ stable invocation directory and targets the contract's main checkouts. Confirm:
   (`git -C "$WORKTREE" log -1 main..<key> --grep='<key> — implementation complete' --format=%B`). The
   `-1` and the `<key>` are both load-bearing. The key keeps out another change's marker carried onto
   the branch by a merge, which the chain also ignores. A re-closed branch carries more than one marker, and the newest supersedes the rest
-  (`development-implementation` § Step 3, *A re-close makes a new marker*), so every mention of "the
+  (`development-implementation` `prompts/close.md` § *A re-close makes a new marker*), so every mention of "the
   marker" in this skill means that newest one, which is also the one the chain read. A marker with none
   has nothing to check. Run the same four checks `development-code-integrity` § *Deferrals* runs, on each
   line, reading the same repositories — this is a check that the deferral is *real*, never that it is
@@ -136,11 +142,33 @@ stable invocation directory and targets the contract's main checkouts. Confirm:
      dependent task's `task <M>` is itself named by another `Deferred:` line;
   4. the `<record>` path exists on the branch.
 
+  On a change whose `change_design.md` reads `**Needs a plan:** no`, the four checks read
+  `change_design.md` wherever they read `tl_instruction.md`, as `development-code-integrity`
+  § *Deferrals* does. A design names no `### Task <N>`, so every `Deferred:` line on such a change fails
+  check 1. A marker with no `Deferred:` line has nothing to check, and the absence of
+  `tl_instruction.md` is not a halt for these checks.
+
+- **The close ran the whole suite, or `main`'s card says there is none.** Before anything is advanced
+  or joined, write the close-check block (§ *Runnable caller recipes*) to its file and run it on the
+  project card on `main`:
+
+  ```bash
+  "<CORE>/tools/locked_python.sh" "/absolute/stable/caller-close-check.py" \
+    --card "$REPO_ROOT/system/projects/<project>/project.md"
+  ```
+
+  The block passes when that card's `Test command:` reads `none`, in any letter case, or when a line
+  of the record the chain handed this run begins `Whole-suite run: close — `. Otherwise it exits
+  non-zero and prints why on standard error. It reads the card and the record and nothing else. It
+  runs no suite and calls no gate tool, so this step never makes up for a missing record. The cure
+  for a refusal is a walk, whose close makes the run.
+
 **Halt** (`deliver-precondition-failed`) if `main` isn't checked out, or the branch/worktree/Tobiishi
-folder is missing, **or a `Deferred:` line on the marker fails one of the four checks** → write
-`halt_report.md` (for a deferral, naming the `Deferred:` line and the check it failed), do not seal, do
-not merge, return `status: halt`. No new halt code: an unreal deferral is a precondition the branch does
-not meet.
+folder is missing, **or a `Deferred:` line on the marker fails one of the four checks**, **or the close
+check refuses** → write `halt_report.md` (for a deferral, naming the `Deferred:` line and the check it
+failed, and for the close check, quoting what the block printed, whole), do not seal, do not merge,
+return `status: halt`. No new halt code. An unreal deferral is a precondition the branch does not
+meet. So is a seal with no record of the close's whole-suite run, on a card that does not read `none`.
 
 **Halt** (`missing-implementation-marker`) if the marker commit is absent → same treatment: no join,
 no seal, no merge, no teardown. It carries its own reason code rather than
@@ -150,12 +178,14 @@ a missing worktree is re-run upstream, a missing marker is the developer stage's
 substance sat scattered across per-task commit bodies in the **product** repository while this branch
 carried nothing from the developer, and nothing between the two stages noticed.
 
-### Step 1a — Take main's advance, then run the suite
+### Step 1a — Take main's advance
 
-The advance and the suite run in `$WORKTREE`, on branch `<key>`, on the one-repo path only. The
-gate-tool call at the end of this step is made on both paths.
+The advance runs in `$WORKTREE`, on branch `<key>`, on the one-repo path only. This step runs no suite and calls no gate tool, on either path. The close ran the change's whole suite at the branch's tip before this seal was launched, and this run reads nothing of that run but the record the chain hands it (Step 2).
 
-**The advance.** Take `main`'s advance onto the branch through the builder:
+**The advance.** Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). That holds
+for every builder call here and for the `reasoning_effort` field of the records below. Take `main`'s
+advance onto the branch through the builder:
 
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "$WORKTREE" advance --from main --actor pm \
@@ -163,7 +193,7 @@ gate-tool call at the end of this step is made on both paths.
   --reasoning-effort "<resolved runtime effort>"
 ```
 
-An exit of `0` — with or without a commit — goes on to the suite below. It carries no `--bump`: a
+An exit of `0` — with or without a commit — ends the advance. It carries no `--bump`: a
 branch never edits a version marker, the same reason Step 1b gives.
 
 **A failed advance.** On a non-zero exit, read two things before aborting anything:
@@ -183,78 +213,11 @@ Write `halt_report.md`, return `status: halt`, and join, seal, merge and tear do
 rather than leaving the merge in progress because the seal is halt-don't-ask — the branch owner
 repairs the branch with the same `advance`.
 
-**The suite.** Run `project.md`'s `Test command:` once, **through the gate tool** (§ *The call*, below),
-from `$WORKTREE` — never from `<name>/`, since a card like this project's collects nothing under its
-product root. Exit `0` passes. Any other exit from an issued suite halts
-`deliver-precondition-failed`, naming the command, the exit code, and each failing case. A command
-that collects no tests is a non-zero exit, and the advance commit stays on the branch either way.
+**No suite after the advance.** The seal does not run the suite on the branch as it stands after the advance, and it does not notice a combined tree that would fail. That is the accepted cost, the owner's call of 2026-11-28 (`<CORE>/doctrine/governance/commit_format.md` § *A branch's merge to `main` is owed `main`'s advance first*).
 
-**Deferrals.** When the marker reads `Suite: red`, a non-zero exit passes only if every failing case is
-named by a marker `Failing:` line. Any case no line names halts as above.
+**A product with no code.** The close reads only `none` as a card with no suite and runs any other value as the command, so a product with no code has its card set to `none`. On a `none` card with a `Behaviour: preserving` change on this path, re-run every after-check in `tl_instruction.md`'s `#### Invariant gate` blocks that is a command, in its between-two-commits form (the before-checks are meant to fail once the change has landed), from the product root `tl_instruction.md` names (`$WORKTREE/<Product path>`), after the advance. A product in its own repo takes no advance here, so code-integrity's re-check is its last. A reading-only check is not re-run. A failing command halts `deliver-precondition-failed`, naming the command and the invariant (`<CORE>/doctrine/flow/change_classification.md` § *A product with no code*).
 
-**The call.** The tool runs the card's command in the environment the product's CI calls for, and
-prints that environment as its first line. Read `<CORE>/prompts/gate_suite.md` and follow it: it owns
-how the evidence is read, where the owner's ask comes from, and the three calls. Call it **once**, after
-the advance and not before: the advance is what changes the tree the suite runs on. This skill's own
-call, with the evidence file that recipe's Step 3 builds, is:
-
-```sh invocation
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate seal --inputs "<inputs file>" \
-  > "<output file>" 2> "<error file>"
-```
-
-Where the owner's ask applies, the recipe's second call replaces it, with `--gate seal`. Write the
-output and error files in the stable directory Step 2 names, outside every delivery worktree.
-
-- **The line is the tool's, whole.** Copy the output file's first line, `Environment: …`, as printed.
-  Never write one from the evidence you read, and never reuse the developer's or the integrity run's
-  line: this run's suite is its own.
-- **A refusal or an unreachable environment is no suite.** When the exit is non-zero and standard error
-  ends with `The test command was not run, on the owner's Mac or anywhere else.`, nothing was issued: a
-  refusal or an unreachable environment halts `deliver-precondition-failed`, quoting the first line of
-  standard error and the `Environment:` line, with no join, no seal and no merge. Never run the card's
-  command by hand, and never fall back to another environment. A failed suite keeps the rule above:
-  the tool's exit is the suite's, and the deferral matching applies to it unchanged.
-- **An environment that was not ready is no suite result either.** Read the run's lines by `<CORE>/prompts/gate_suite.md` § *Reading the run's lines*. When any of them begins `Environment: not-ready`, the run is not a failed suite, whatever its exit, and the deferral matching never applies to it. Halt `deliver-precondition-failed`, quoting that line, with no join, no seal and no merge. The environment line rule below does not change for such a run, because a run that was not ready seals nothing.
-
-**The environment line.** The printed line is kept as `environment_line` in Step 2's bookkeeping,
-written to the caller configuration in the stable directory before any delivery worktree can be
-removed: for a product in its own repository the product worktree is removed before the instance seal
-is made, and the line has to outlast it. That holds the line outside every worktree.
-
-**The fixed path.** A product in its own repository runs no advance and no suite, and the call is
-still made once, from the same place, as `invocation-no-inputs`. Nothing is probed or issued: the tool
-prints `Environment: none — no suite ran` and exits `0`, and that line is the one kept.
-
-```sh invocation-no-inputs
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate seal \
-  > "<output file>" 2> "<error file>"
-```
-
-The same call, on the one-repo path, serves a card with no command: `none`, `N/A`, a `validated by use`
-verdict or a skill name (§ *No command*, below). The line is the same `Environment: none — no suite
-ran`.
-
-**No command.** A card whose `Test command:` names no command owes the advance alone, and no suite
-runs: `none`, `N/A`, a `validated by use` verdict, or a skill name such as `skill-evals`. The gate tool is
-still called, for its `Environment: none — no suite ran` line. Of these,
-only `none` lets a `Suite: none` marker past the chain's implementation gate, so a product with no
-code has its card set to `none`, not any of the others. On a `none` card with a `Behaviour: preserving` change on this path, re-run instead
-every after-check in `tl_instruction.md`'s `#### Invariant gate` blocks that is a command, in its between-two-commits form (the
-before-checks are meant to fail once the change has landed), from the product root
-`tl_instruction.md` names (`$WORKTREE/<Product path>`), after the advance. A product in its own repo
-takes no advance here, so code-integrity's re-check is its last. A reading-only check is not re-run. A failing command halts
-`deliver-precondition-failed` as a failing suite would, naming the command and the invariant
-(`<CORE>/doctrine/flow/change_classification.md` § *A product with no code*).
-
-**Why.** The developer's `Suite:` line was measured before the advance, on a tree that is no longer the
-one that merges. A conflict found here sits on the branch, where the work is, not on `main`'s checkout
-after the seal. `commit_format.md` § *A branch takes `main`'s advance through `advance`* states the
-rule.
+**Why.** A conflict found here sits on the branch, where the work is, not on `main`'s checkout after the seal. `commit_format.md` § *A branch takes `main`'s advance through `advance`* states the rule.
 
 ### Step 1b — Join the audit branches
 
@@ -353,10 +316,9 @@ user sees the change. Without it, the builder's refusal halts the delivery
 `deliver-precondition-failed` with nothing merged. Quote the builder's standard error.
 
 Bookkeeping requires `date` (the run's seal date), `deferred` (the validated ordered line array),
-`environment_line` (the first line this run's Step 1a gate-tool call printed, copied whole — never the
-developer's or the integrity run's), `directional` (the full resolved directional line), `surface`, `co_authored_by` and
-`reasoning_effort` (the supplied resolved runtime effort). Include `claude_session` only when the
-run supplies one. Resolve `directional` under `<CORE>/doctrine/governance/commit_format.md`
+`directional` (the full resolved directional line), `surface` and `co_authored_by`. Include
+`reasoning_effort` (the level exactly as the run's bootstrap names it) only when the bootstrap names one.
+Include `claude_session` only when the run supplies one. Resolve `directional` under `<CORE>/doctrine/governance/commit_format.md`
 § Directional trailer; preserve its literal value. Preparation hands it to the builder's
 `check-directional` before the tool runs, because the seal commits only after a product merge: a
 line the builder would refuse halts `deliver-precondition-failed` with nothing merged.
@@ -372,27 +334,27 @@ standard output as `delivery-outcome.json` in the stable directory, for Step 4:
 The script creates and retains one absolute temporary directory. It copies the complete contract
 and independent merge records without schema defaults, materializes the adopted action and action
 configuration, and creates `seal.json` with an absolute Python executable and literal action argv.
-Preparation executes no action; its one builder call is the read-only directional check. The actual tool invocation in `Caller.prepare` supplies
+Preparation executes no action; its one builder call is the read-only directional check. On the small lane, preparation also reads the size record before the delivery executable starts. That read runs `git diff --numstat main...<key>` in the instance's change worktree and, when the product is in its own repository, in the product's. It is neither an action nor a builder call. When either read exits non-zero, preparation refuses and the seal halts `deliver-precondition-failed` with nothing merged. Both change branches and both change worktrees are still in place. The halt report says the size record could not be read and names the repository, `instance` or `product`. Off the small lane, preparation runs no `git diff`. The actual tool invocation in `Caller.prepare` supplies
 `--contract`, `--merges`, `--seal-action` and explicit `--builder`; `Caller.deliver` runs it once
 from the stable temporary directory. Keep that directory, its input/configuration/action files,
 `before.json`, `invocation.json`, `seal-evidence.json` and `result.json` through outcome handling.
 No caller value is shell source.
 
-The `caller-seal-action` block owns bookkeeping only: refuse a missing or empty `environment_line`
-before it creates or moves anything, create the trail parent if absent, move the whole folder before
-appending the result to the destination request — the `**Sealed:**` line, the `environment_line`
-directly after it, then any deferral lines — retain every carving/finding, mark only the existing
-current PM-context item Sealed, and use the builder to commit on the instance branch. It declares
-both move prefixes and adds the edited request and existing context. It creates no context when one
-is absent. The close is the chain's own run of every scenario the product holds, on the change's
-finished code, before the audit and this seal. When it passes on a project card reading `**Behave:**
-behave`, the chain hands this run the close's passing line, `close passed — <n> scenarios passed at
-<short sha>` (`1 scenario` when there is one), in the run's launch environment. The action then
-writes that line, unchanged and followed by one newline, to `close_verdict.md` in the sealed folder
-under `trail/<key>/`, and adds the file to the same seal commit. That line replaces any
-`close_verdict.md` that came across in the move. A run handed no line, or a blank one, writes no
-`close_verdict.md` and seals as it otherwise would, with no refusal. That covers a seal the chain
-launched on any other card, and a seal launched by hand. The action emits the actual clean seal
+The `caller-seal-action` block owns bookkeeping only: before it creates or moves anything, create the trail parent if absent, move the whole folder before appending the result to the destination request — the `**Sealed:**` line, then any deferral lines — retain every carving/finding, mark only the existing current PM-context item Sealed, and use the builder to commit on the instance branch. It declares both move prefixes and adds the edited request and existing context. It creates no context when one is absent. The close is the chain's own run of the change's whole suite, once, and of every scenario the product holds, on the change's finished code, before the audit and this seal. When it passes having made a run, the chain hands this run the close's record, in the run's launch environment. After a whole-suite run the record is `Whole-suite run: close — <command>`, the run's `Environment:` lines and the `close passed — …` line, one per line. After a Behave run alone it is the `close passed — …` line alone. The action writes that record, unchanged and ending in one newline, to `close_verdict.md` in the sealed folder under `trail/<key>/`, and adds the file to the same seal commit. That record replaces any `close_verdict.md` that came across in the move. Beyond whether it carries a `Whole-suite run: close — ` line, which Step 1 reads, this run judges nothing in it. A run handed no record, or a blank one, writes no `close_verdict.md`. It seals with no refusal only on a project card on `main` that reads `Test command: none`. On any other card Step 1 has already refused it, whether the chain launched it or it was launched by hand. On a small change the chain also tells this run, in its launch environment, that the change walked
+the small lane. Preparation then reads the size record before delivery starts, while both change
+worktrees still exist. The record is a `Repository: instance` line, followed by the lines
+`git diff --numstat main...<key>` prints in the instance's change worktree, unaltered and in the order
+printed. When the change's product is in its own repository, a `Repository: product` line and the
+lines the same command prints in the product's change worktree follow. A product change branch that
+carried no commits of its own prints no lines, so its `Repository: product` line ends the record.
+Delivery adds no commit to either change branch before the seal commit, so nothing it does before
+that commit changes the numbers. Preparation hands the record to the action in the action
+configuration. The action writes it, byte for byte, to `files_and_lines.md` in the sealed folder
+under `trail/<key>/`, and adds that file to the same seal commit. The action reads no worktree to
+write it, so the record is written even after delivery has removed the product's change worktree.
+The action refuses a size record that is not text, before it creates or moves anything. A run the
+chain did not tell reads no numbers and writes no `files_and_lines.md`. That covers a full-lane
+change, a relabelled one, and a seal launched by hand. The action emits the actual clean seal
 commit SHA. The executable verifies that it extends the recorded instance tip before merging
 (`<CORE>/tools/deliver_change.md` § Supply merge metadata and a literal seal action).
 
@@ -462,10 +424,11 @@ refuses before the executable runs.
 
 | Effect | Produced when |
 |---|---|
-| Main's advance and suite result on the branch | Relative path, Step 1a |
+| Main's advance on the branch | Relative path, Step 1a |
 | Audit findings joined on the instance branch | Both topologies, Step 1b |
 | Whole-folder seal, acceptance or verbatim deferrals, existing PM item Sealed, clean new branch commit | Caller action invoked by the executable |
-| `close_verdict.md` in the sealed folder, holding the close's passing line, in the same seal commit | Caller action, only when the chain handed this run the close's passing line (Step 2) |
+| `close_verdict.md` in the sealed folder, holding the close's record, in the same seal commit | Caller action, only when the chain handed this run the close's record (Step 2) |
+| `files_and_lines.md` in the sealed folder, the files and lines the change touched in each repository holding its branch, in the same seal commit | Caller action, only when the chain told this run that the change walked the small lane (Step 2) |
 | Delivery merges and proved delivery disk/registration/ref absence | Executable complete result |
 | Joined audit cleanup | Proved delivery success only, Step 4 |
 | Existing-folder halt report, raw terminal observations and read-only recovery evidence | Any halt; delivery halts perform no automatic recovery or audit cleanup |
@@ -474,17 +437,13 @@ refuses before the executable runs.
 
 - PM posture only; no seal without the newest developer closing marker or over an unreal deferral.
 - Resolve the complete development-path contract once. Both topologies use the same tool invocation.
-- Keep relative advance/suite policy and both-topology audit joins before invocation. The suite goes
-  through the gate tool, and its printed `Environment:` line is carried in the bookkeeping to the seal's
-  record; a refusal or an unreachable environment is a halt, never a pass.
+- Keep relative advance policy and both-topology audit joins before invocation. This skill runs no suite and calls no gate tool.
 - Keep the builder, inputs, action and its dependencies outside delivery cleanup. Execute from a
   stable absolute directory; materialize the adopted action once before its source can disappear.
 - Keep supplied runtime attribution, optional absence, role-specific values and ordered entries.
 - Caller bookkeeping moves the whole carving before editing the destination; it commits only on
   the instance branch and emits its actual seal SHA. It performs no delivery merge or cleanup.
-  It writes `close_verdict.md` only from the close's passing line the chain handed this run,
-  unchanged, and no other step of this skill writes one. A run handed no line writes none and
-  refuses nothing for its absence.
+  It writes `close_verdict.md` only from the close's record the chain handed this run, unchanged, and no other step of this skill writes one. A run handed no record writes none. Step 1 refuses it for that absence unless the project card on `main` reads `Test command: none`. It writes `files_and_lines.md` only from the size record preparation read before delivery started, unchanged, and reads no worktree to write it. Preparation reads that record only when the chain told this run that the change walked the small lane, and copies each repository's `git diff --numstat main...<key>` lines into it unaltered. A read that fails halts the seal before anything is merged. A run not told reads no numbers, writes no `files_and_lines.md`, and refuses nothing for its absence.
 - Delivery merges and delivery-worktree/ref removal belong exclusively to the executable.
 - Read the complete terminal block together with process exit. Keep every public halt code distinct
   and preserve raw unproved results and unavailable evidence.
@@ -500,6 +459,120 @@ specified in Step 2. It extracts and materializes `caller-seal-action` from `cal
 The process and filesystem ports are supplied to their callers; production builds them only at the
 entry point, and controlled-result tests supply recording fakes through those same parameters.
 
+<!-- caller-close-check -->
+```python
+#!/usr/bin/env python3
+"""Refuse a seal handed no record of the close's whole-suite run, unless the card has no suite."""
+from __future__ import annotations
+
+import os
+import re
+import sys
+from collections.abc import Mapping
+from pathlib import Path
+
+__version__ = "1.0.0"
+
+# The close's record, as the chain hands it to this run, and the head of its line for the
+# whole-suite run (`chain_development.py` names the same variable and writes the same line).
+CLOSE_VERDICT_VARIABLE = "KENSAIAPP_CLOSE_VERDICT"
+WHOLE_SUITE_PREFIX = "Whole-suite run: close — "
+
+# The seal calls no tool to read the card, so the line is read here the way the run that issued the
+# command reads it. A missing line and an empty value stay two answers: the report says which.
+_CARD_LINE = re.compile(r"^\s*\**Test command:\**\s*(.*)$")
+_CARD_COMMENT = re.compile(r"\s*<!--.*?(?:-->|$)")
+_NO_SUITE = "none"
+
+_HANDED_NO_RECORD = "The seal was handed no record of the close's whole-suite run."
+_NOTHING_MOVED = "Nothing was advanced, joined, sealed, merged or removed."
+NAMES_A_COMMAND = (
+    f"{_HANDED_NO_RECORD} The project card on `main` reads `Test command: {{command}}`. On a card "
+    "that names a command, the seal takes a change to `main` only with the record of the "
+    "close's whole-suite run. "
+    f"{_NOTHING_MOVED} Walk the change again. Its close runs the whole suite once, and a close "
+    "that passes hands the seal the record.")
+EMPTY_VALUE = (
+    f"{_HANDED_NO_RECORD} The project card on `main` has a `Test command:` line with an empty "
+    "value. An empty value names no command, and only `none` says that the product has no whole "
+    f"suite. {_NOTHING_MOVED} Write the whole suite's command on that line, or `none` for a "
+    "product with no suite, then walk the change again.")
+CARD_UNREADABLE = (
+    f"{_HANDED_NO_RECORD} The project card on `main` cannot be read, so the seal cannot tell "
+    f"whether the product has a whole suite. {_NOTHING_MOVED} Make the project card on `main` "
+    "readable, with a `Test command:` line that names the whole suite or reads `none`, then "
+    "walk the change again.")
+NO_COMMAND_LINE = (
+    f"{_HANDED_NO_RECORD} The project card on `main` has no `Test command:` line, so the seal "
+    f"cannot tell whether the product has a whole suite. {_NOTHING_MOVED} Add a `Test command:` "
+    "line to that card that names the whole suite or reads `none`, then walk the change again.")
+USAGE = "usage: {program} --card <the project card on main>"
+
+
+class Files:
+    def read(self, path: Path) -> str | None:
+        """The text at `path`, or `None` when it cannot be read."""
+        try:
+            return path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return None
+
+
+def card_test_command(card: str) -> str | None:
+    """The value of the card's first `Test command:` line, its markup and comment cut. Empty when
+    the line names nothing, `None` when the card has no such line."""
+    for line in card.splitlines():
+        found = _CARD_LINE.match(line)
+        if not found:
+            continue
+        value = _CARD_COMMENT.sub("", found.group(1)).strip()
+        if len(value) > 1 and value.startswith("`") and value.endswith("`") \
+                and "`" not in value[1:-1]:
+            value = value[1:-1].strip()
+        return value
+    return None
+
+
+class CloseCheck:
+    def __init__(self, *, files: Files, environ: Mapping[str, str]) -> None:
+        self.files = files
+        self.environ = environ
+
+    def refusal(self, card: Path) -> str | None:
+        """`None` when the seal may go on: it was handed the close's whole-suite run, or the card
+        at `card` reads `none`. Otherwise the text the halt report quotes."""
+        record = self.environ.get(CLOSE_VERDICT_VARIABLE, "")
+        if any(line.startswith(WHOLE_SUITE_PREFIX) for line in record.splitlines()):
+            return None
+        text = self.files.read(card)
+        if text is None:
+            return CARD_UNREADABLE
+        command = card_test_command(text)
+        if command is None:
+            return NO_COMMAND_LINE
+        if not command:
+            return EMPTY_VALUE
+        if command.lower() == _NO_SUITE:
+            return None
+        return NAMES_A_COMMAND.format(command=command)
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = sys.argv[1:] if argv is None else argv
+    if len(arguments) != 2 or arguments[0] != "--card":
+        print(USAGE.format(program=Path(sys.argv[0]).name), file=sys.stderr)
+        return 1
+    refusal = CloseCheck(files=Files(), environ=os.environ).refusal(Path(arguments[1]))
+    if refusal is None:
+        return 0
+    print(refusal, file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+```
+
 <!-- caller-delivery -->
 ```python
 #!/usr/bin/env python3
@@ -507,6 +580,7 @@ entry point, and controlled-result tests supply recording fakes through those sa
 from __future__ import annotations
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -516,6 +590,11 @@ from enum import Enum
 from pathlib import Path
 
 __version__ = "1.0.0"
+
+# The lane the chain tells this run a change walked (`chain_development.py` names the same
+# variable and value). Only a run told `small` reads the size record.
+LANE_VARIABLE = "KENSAIAPP_LANE"
+LANE_SMALL = "small"
 
 
 class State(str, Enum):
@@ -595,9 +674,10 @@ class Prepared:
 
 
 class Caller:
-    def __init__(self, *, files: Files, processes: Processes) -> None:
+    def __init__(self, *, files: Files, processes: Processes, environ: dict[str, str]) -> None:
         self.files = files
         self.processes = processes
+        self.environ = environ
 
     def _json(self, path: Path, value: object) -> None:
         self.files.write(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
@@ -646,6 +726,30 @@ class Caller:
             }
         return records
 
+    def _numstat(self, role: Role, worktree: Path, key: str) -> str:
+        argv = ["git", "-C", str(worktree), "diff", "--numstat", f"main...{key}"]
+        result = self.processes.run(argv, cwd=self.files.root)
+        if result.returncode:
+            message = (f"the size record could not be read for the {role.value} repository, "
+                       f"because git diff --numstat main...{key} exited {result.returncode} "
+                       "in its change worktree")
+            detail = result.stderr.strip()
+            raise OSError(f"{message}: {detail}" if detail else message)
+        return result.stdout
+
+    def size_record(self, contract: dict) -> str | None:
+        """Each delivery repository's numstat against `main` as printed, the instance's first;
+        `None` unless the chain told this run the change walked the small lane."""
+        if self.environ.get(LANE_VARIABLE) != LANE_SMALL:
+            return None
+        key = contract["key"]
+        record = "Repository: instance\n" + self._numstat(
+            Role.INSTANCE, Path(contract["instance_worktree"]), key)
+        if Role.PRODUCT.value in contract.get("delivery_repos", []):
+            record += "Repository: product\n" + self._numstat(
+                Role.PRODUCT, Path(contract["product_worktree"]), key)
+        return record
+
     def prepare(self, path: Path) -> Prepared:
         """Copy public inputs unchanged; extract the adopted action once without executing it."""
         configuration = json.loads(self.files.read(path.resolve()))
@@ -669,6 +773,9 @@ class Caller:
         )
         if check.returncode:
             raise ValueError(f"bookkeeping.directional refused: {check.stderr.strip()}")
+        # Read while both change worktrees exist, before the first file is written, so a refused
+        # read leaves nothing half-prepared and the delivery command is never issued.
+        size_record = self.size_record(contract)
         for name in ("contract", "merges"):
             self._json(directory / f"{name}.json", configuration[name])
         source = self.files.read(Path(configuration["caller_source"]))
@@ -679,6 +786,7 @@ class Caller:
         self._json(directory / "action-config.json", {
             "contract": contract, "bookkeeping": configuration["bookkeeping"],
             "builder": str(builder), "evidence": str(directory / "seal-evidence.json"),
+            "size_record": size_record,
         })
         self._json(directory / "seal.json", {"argv": [
             sys.executable, str(directory / "action.py"), str(directory / "action-config.json"),
@@ -795,7 +903,8 @@ def main(argv: list[str] | None = None) -> int:
     if len(arguments) != 1:
         print("error: supply the caller configuration JSON path", file=sys.stderr)
         return 1
-    caller = Caller(files=Files(Path(tempfile.gettempdir())), processes=Processes())
+    caller = Caller(files=Files(Path(tempfile.gettempdir())), processes=Processes(),
+                    environ=dict(os.environ))
     try:
         prepared = caller.prepare(Path(arguments[0]))
     except (OSError, ValueError, KeyError, TypeError) as error:
@@ -840,11 +949,14 @@ from pathlib import Path
 
 __version__ = "1.0.0"
 
-# The close's passing line, handed to this run by the chain on a `behave` card
+# The close's record, handed to this run by the chain after a close that made a run
 # (`chain_development.py` names the same variable), and the file it is written to in the sealed
 # folder.
 CLOSE_VERDICT_VARIABLE = "KENSAIAPP_CLOSE_VERDICT"
 CLOSE_VERDICT_FILE = "close_verdict.md"
+
+# The file the size record preparation handed this run is written to in the sealed folder.
+SIZE_RECORD_FILE = "files_and_lines.md"
 
 
 class Processes:
@@ -883,10 +995,10 @@ class SealAction:
         contract, bookkeeping = supplied["contract"], supplied["bookkeeping"]
         worktree = Path(contract["instance_worktree"])
         project, key = contract["project"], contract["key"]
-        environment = bookkeeping.get("environment_line")
-        if not isinstance(environment, str) or not environment.strip():
-            raise ValueError("bookkeeping.environment_line is required: the seal's suite run "
-                             "printed no environment line")
+        size_record = supplied.get("size_record")
+        if size_record is not None and not isinstance(size_record, str):
+            raise ValueError("size_record must be a string or null: preparation hands this "
+                             "run the record as text")
         root = Path("system/projects") / project / "journey/tobiishi"
         source, destination = root / key, root / "trail" / key
         self.files.ensure_directory(worktree / destination.parent)
@@ -896,15 +1008,18 @@ class SealAction:
         verdict = "sealed with deferrals" if deferred else "accepted"
         record = (f"\n**Sealed:** {bookkeeping['date']} — {verdict}; "
                   "merged to `main` via `--no-ff`.\n")
-        record += environment.rstrip("\n") + "\n"
         record += "".join(line + "\n" for line in deferred)
         self.files.write(worktree / request, self.files.read(worktree / request) + record)
         edited = [str(request)]
-        close_line = self.environ.get(CLOSE_VERDICT_VARIABLE, "")
-        if close_line.strip():
+        close_record = self.environ.get(CLOSE_VERDICT_VARIABLE, "")
+        if close_record.strip():
             record_path = destination / CLOSE_VERDICT_FILE
-            self.files.write(worktree / record_path, close_line.rstrip("\n") + "\n")
+            self.files.write(worktree / record_path, close_record.rstrip("\n") + "\n")
             edited.append(str(record_path))
+        if size_record is not None:
+            size_path = destination / SIZE_RECORD_FILE
+            self.files.write(worktree / size_path, size_record)
+            edited.append(str(size_path))
         context = Path("system/projects") / project / "contexts/CONTEXT_PM.md"
         if self.files.exists(worktree / context):
             content = self.files.read(worktree / context)

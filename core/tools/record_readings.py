@@ -2,14 +2,12 @@
 """The readings of the instance's real records, taken by today's readers and stored text-free.
 
 WHY THIS EXISTS
-    The chain (`chain_development.DiskReader`) and the commit builder (`commit_builder`) each read
-    the declared lines of a closing marker and of a trail integrity or security report, and a later
-    change to either reader can make a real record read differently with every existing test green,
-    because their tests run on synthetic records. This module takes each real record's readings by
-    calling the chain's readers unchanged and, for the builder's `Environment:` and `Failing:`
-    readings, reading the same parsed record (`record_declarations`) the builder reads, in the same
-    `(line as written, line undressed)` form. It keeps them as a snapshot and compares records
-    against it, so a changed reading is a failing check that names the record and the reading.
+    The chain (`chain_development.DiskReader`) reads the declared lines of a closing marker and of
+    a trail integrity or security report, and a later change to its readers can make a real record
+    read differently with every existing test green, because their tests run on synthetic records.
+    This module takes each real record's readings by calling the chain's readers unchanged. It
+    keeps them as a snapshot and compares records against it, so a changed reading is a failing
+    check that names the record and the reading.
 
     The snapshot is keyed by git object id and holds no record text and no path: a reading that is
     one word is stored as written, every other text reading as its count and a SHA-256 digest. It
@@ -34,9 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import chain_development
-import record_declarations
 
-__version__ = "1.1.1"
+__version__ = "2.0.0"
 
 SECTION_MARKERS = "markers"
 SECTION_CODE_INTEGRITY = "code_integrity_reports"
@@ -215,25 +212,15 @@ def _layout() -> chain_development.ChangeLayout:
 
 
 def marker_readings(message: str) -> dict[str, object]:
-    """What the chain and the commit builder read from a closing marker's message, in stored
-    form."""
+    """What the chain reads from a closing marker's message, in stored form."""
     reader = chain_development.DiskReader(files=_ReportFiles(""), git=_MarkerGit(message))
     layout = _layout()
-    record = record_declarations.parse(message)
     return {
-        "suite_verdict": stored_form(reader.suite_verdict(layout)),
-        "environment_kinds": [stored_form(kind)
-                              for kind in reader.marker_environment_kinds(layout)],
         "language_resolved": reader.language_resolved(layout),
         "deferrals": digest_form(reader.deferrals(layout)),
-        "failing_cases": digest_form(reader.failing_cases(layout)),
         "relaned_tasks": sorted(reader.relaned_tasks(layout)),
         "saved_red_commits": {str(task): sorted(prefixes) for task, prefixes
                               in sorted(reader.saved_red_commits(layout).items())},
-        "builder_environment": digest_form(
-            [(line.raw, line.text) for line in record.read(record_declarations.ENVIRONMENT)]),
-        "builder_failing": digest_form(
-            [(line.raw, line.text) for line in record.read(record_declarations.FAILING)]),
     }
 
 
@@ -244,11 +231,7 @@ def report_readings(text: str, section: str) -> dict[str, object]:
                 if candidate.artifact == _REPORT_FILE_BY_SECTION[section])
     reader = chain_development.DiskReader(files=_ReportFiles(text), git=_MarkerGit(""))
     layout = _layout()
-    return {
-        "environment_kinds": [stored_form(kind)
-                              for kind in reader.report_environment_kinds(layout, step)],
-        "declared_verdict": stored_form(reader.declared_verdict(layout, step)),
-    }
+    return {"declared_verdict": stored_form(reader.declared_verdict(layout, step))}
 
 
 def readings_of(section: str, text: str) -> dict[str, object]:

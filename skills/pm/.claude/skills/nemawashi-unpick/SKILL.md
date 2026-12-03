@@ -19,7 +19,7 @@ description: |
   should be active", "this idea isn't finished but I need the slot", "nemawashi-unpick".
 license: MIT
 metadata:
-  version: "4.6.0"
+  version: "4.8.0"
   category: journey
   risk: safe
   created: "2026-08-03"
@@ -75,6 +75,12 @@ built — lives in `<CORE>/docs/journey_move.md`. Read it; this file names the s
 leaning on at each step rather than restating any of it. The two gates in Step 1 are this skill's own.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 say the posture is wrong, and name the way in. The seat's contract is `<CORE>/roles/loaders/pm_global.md`,
@@ -203,7 +209,9 @@ avoid. Appending to a checklist line is also the bloat the shared file forbids.
 ### Step 5 — Commit, then report
 
 One commit carries the seed's rename, its content correction only if Step 3 found something, and its
-picked line's removal only if Step 2 found one. Per
+picked line's removal only if Step 2 found one. Pass `--reasoning-effort` exactly as the run's
+bootstrap names the level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Per
 `<CORE>/docs/journey_move.md` § The commit:
 
 ```bash
@@ -214,7 +222,8 @@ picked line's removal only if Step 2 found one. Per
   --body "$(cat <file>)" \
   --actor pm \
   --directional "<directional>" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 - The `--staged` list names **both halves of the seed's move**: its old path and its new path in

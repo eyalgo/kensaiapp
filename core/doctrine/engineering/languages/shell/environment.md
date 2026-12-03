@@ -1,5 +1,5 @@
 ---
-version: "1.3.1"
+version: "1.3.2"
 ---
 
 # Shell — gate environment
@@ -29,7 +29,7 @@ offers.
 Start a container from the image of CI's distribution, at CI's release, by the command
 `languages/README.md` § Gate environment defaults gives. Where CI's distribution is Ubuntu, that
 image is `docker.io/library/ubuntu`. This file names no image for any other distribution. The parse
-gate needs bash in the image. The suite is written in Python and run with pytest (`testing.md` § The tool is pytest, and the tests are written in Python), and the Ubuntu image carries neither, so the container install below installs both from Ubuntu's own packages before the suite runs. The line is written for Ubuntu, the one distribution this file names an image for. `DEBIAN_FRONTEND=noninteractive` keeps a package's setup from asking a question no one is there to answer: debconf's `noninteractive` frontend "never interacts with you at all" (`man 7 debconf`).
+gate needs bash in the image. The suite is written in Python and run with pytest (`testing.md` § On this host the tool is pytest, and the tests are written in Python), and the Ubuntu image carries neither, so the container install below installs both from Ubuntu's own packages before the suite runs. The line is written for Ubuntu, the one distribution this file names an image for. `DEBIAN_FRONTEND=noninteractive` keeps a package's setup from asking a question no one is there to answer: debconf's `noninteractive` frontend "never interacts with you at all" (`man 7 debconf`).
 
 **Container install:** `apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-pytest`
 

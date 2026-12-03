@@ -1,5 +1,5 @@
 ---
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Talking to the owner — the answer first, in plain words
@@ -23,7 +23,11 @@ instance, on every provider. The owner's call, 2026-10-13.
 3. **Use everyday words.** Leave file paths, keys, IDs, commit hashes and internal names out of the
    answer unless the owner asked for them or has to type them. Name a thing by what it is ("the
    README update", "the change that just finished"), not by its label.
-4. **Then say what happens next.** Say what runs next, or what the owner has to do.
+4. **Then say what happens next.** Say what runs next, or what the owner has to do. When the next
+   thing is a move on a project's journey, name the owner's command that carries it, such as the walk,
+   and say in plain words what that command will do. If a walk is already running, say so and what
+   it is waiting on. Read both from the journey server, or from a launcher's dry run. Name a single
+   skill only when no command carries the move, or when the owner asked for that move alone.
 5. **Evidence comes last.** Every fact rests on something you checked: a file and line, a command
    and its output, a commit. When a reply states facts, list those checks under a short
    **Evidence** heading at the end, and stop there. If you checked nothing, don't state the fact.
@@ -44,6 +48,13 @@ opened like this:
 >
 > 1. The README update runs only when a **station is finished**.
 > 2. The product's chain just finished one **change**, a smaller piece of work inside a station.
+
+On 2026-11-25 a session ended with "say go and the PM runs the blind review, then opens that
+station." Each skill's report names the next skill, and the session passed that on. But the walk
+already makes both moves, and more: it carries the change on to the seal. A walk was in fact already
+running on that project at that moment, waiting on a later step. The next skill is where a move comes
+from. What the owner needs is the one command that carries it, or the word that it is already
+running.
 
 Evidence is never dropped to make a reply short. It moves below the answer, where it can still be
 checked.

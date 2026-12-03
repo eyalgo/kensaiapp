@@ -3,7 +3,7 @@ name: changelog-line
 description: Content-editor-posture skill the change chain runs on a change's branch after implementation and before code integrity. It writes the change's entry under the Unreleased heading of the CHANGELOG.md of each product path the branch changes, with the change's own product path always considered and a change to a root file the structure map lists logged in core/tools/CHANGELOG.md. It removes from docs/what_left.md at the change's own product path only the entries whose whole want the change completes, so a part-complete entry stays. A product path with no CHANGELOG.md loses nothing and the step still finishes, and so does one with no what-left file. It commits on the change's branch in each repository that holds a file it changed, writes changelog-report.md in the change folder as the proof it finished, and never touches main. Halts outside Content Editor posture. Run when a change has implemented work on its branch and its changelog lines and what-left file are not yet brought up to it.
 license: MIT
 metadata:
-  version: "1.1.1"
+  version: "1.4.0"
 ---
 
 # changelog-line
@@ -20,6 +20,11 @@ below runs before the prompt is read.
 - The chain's `changelog` step launches it for every change, after `implementation` lands and before
   `code-integrity`, whether or not the earlier content step ran. Start it by hand with
   `<CORE>/launchers/skill/launcher.sh changelog-line <project> <key>`.
+- **The seat is read first, not judged.** Before anything else, run
+  `"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" content-editor`. Exit 0 passes this gate and exit 1
+  halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+  the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+  that acts unattended gates to its seat*).
 - **Content Editor role only.** Outside a `content-editor` session or subagent the run changes no
   file, makes no commit, writes no report and reads no project input. Its final message says it needs
   Content Editor posture.
@@ -146,6 +151,14 @@ Where no considered changelog exists, prepare no product edit and go to step 7 w
 
 Read the change's `change_request.md`, `change_spec.md`, `change_design.md` and `tl_instruction.md` in
 the change folder, and `git log` of the branch against `main` in each repository the change holds.
+On a small change, whose `change_request.md` reads `**Lane:** small` as
+`<CORE>/doctrine/flow/development_flow.md` § *The small lane* says the line is read, the change
+folder holds no `change_spec.md`, `change_design.md` or `tl_instruction.md`. Read `change_request.md`
+alone, and judge what was built from it and the branch. The absence of the other three is not a halt.
+On a change whose `change_design.md` reads `**Needs a plan:** no`, the change folder holds no
+`tl_instruction.md`, because the chain passed the plan step. Read `change_request.md`,
+`change_spec.md` and `change_design.md`, and judge what was built from them and the branch. The
+absence of `tl_instruction.md` is not a halt.
 For each considered changelog, read the diff the branch carries over the changed paths assigned to it.
 A changelog the branch's tree does not hold is handed on as absent. Judge what was **built**, never
 what was requested or deferred. Read the changelog template

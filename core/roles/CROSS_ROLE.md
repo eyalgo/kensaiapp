@@ -1,5 +1,5 @@
 ---
-version: "1.12.5"
+version: "1.13.0"
 ---
 
 # Cross-role contracts
@@ -45,11 +45,11 @@ Unclear ownership = BLOCKED.
 
 ### 2. Implementation contract
 
-Developer:
+Developer — in a launched run, `development-implementation` states how each line below is met, and where its text reads otherwise it governs:
 - Implements ONLY what's specified.
 - Flags ANY deviation explicitly (extra guards, refactors, interpretation changes).
 - Does NOT change thresholds without instruction, add logic paths, or "improve" design silently.
-- When instruction conflicts with code reality (stale paths, deprecated imports), raises — does not work around.
+- When instruction conflicts with code reality (stale paths, deprecated imports), raises — does not work around. In a launched run it raises it the way `development-implementation` says: the settled contract it built, recorded in the closing record, or the task deferred.
 - Where the branch holds `change_text.md`, writes no published string: every string comes from it verbatim, and one that cannot be placed as written is recorded in Developer Review Notes, never reworded. Where it holds none, writes the copy to `CONTENT.md`.
 
 Content Editor (only when `change_design.md` reads `Publishes text: yes`):

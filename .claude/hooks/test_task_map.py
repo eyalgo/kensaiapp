@@ -5,7 +5,7 @@ means, free to drift from the first, so there is one and these tests hold it.
 
 The seam is the **path argument**: `routes()` is handed the file to read rather than reaching for
 one, so a fixture is a real file in `tmp_path` and nothing monkeypatches the module under test —
-`testing_python.md` § Rules.
+`languages/python/testing.md` § Rules.
 """
 
 from __future__ import annotations

@@ -6,7 +6,7 @@ description: |
   Do not use for: product-correctness sign-off (that is acceptance / QA), redesigning code, or authoring a change spec.
 license: MIT
 metadata:
-  version: "2.12.0"
+  version: "3.0.1"
   category: execution
   risk: safe
 ---
@@ -46,6 +46,12 @@ Both modes run the same behaviour below. Only the source of the intent and the c
 
 ## Posture
 
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" senior-engineer`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
+
 **Senior Engineer only.** Run in a `senior-engineer:` session or as the `senior-engineer` subagent. Invoked from anywhere else,
 halt at once, say the posture is wrong, and name the way in — open a session with the `senior-engineer:`
 prefix, or run the `senior-engineer` subagent. The seat's contract is `<CORE>/roles/loaders/senior_engineer_global.md`.
@@ -73,6 +79,21 @@ These live with the change: the spec files under
 `system/projects/<project>/journey/tobiishi/<key>/`, the project's `docs/` under the product path from
 `project.md`.
 
+**On a small change the request is the intent.** A change whose `change_request.md` reads
+`**Lane:** small`, read as `<CORE>/doctrine/flow/development_flow.md` § *The small lane* says the
+line is read, has no `tl_instruction.md` and no `change_spec.md`. Its `change_request.md`
+**Request** is the intent every test is derived from: the places it names, and the result it
+settles or the mechanical work it names, and, for a request whose every changed place is a test, a check,
+CI or the build, the hows the developer settled and recorded in its review notes. The absence of the plan and the spec is not "no intent to
+read", and the run does not STOP for it.
+
+**On a change whose design needs no plan, the design is the primary intent.** A full-lane change
+whose `change_design.md` reads `**Needs a plan:** no` has no `tl_instruction.md`, because the chain
+passed the plan step. Its `change_design.md` takes item 1's place as the primary intent: what the
+design says the change builds, and the cases its § 5 names. `change_spec.md` and `docs/fdr.md` follow
+it as items 2 and 3. The absence of the plan is not "no intent to read", and the run does not STOP
+for it.
+
 **Interactively** — the intent is one of:
 
 - the input→output expectations the owner gives ("for input A, expect B") — the owner is the spec; or
@@ -81,7 +102,7 @@ These live with the change: the spec files under
   `tl_instruction.md` would be. Read the plan for the intent — never the code it produced; or
 - if the target maps to a known change, that change's `tl_instruction.md` / `change_spec.md`.
 
-**If there is genuinely no intent to read** — no spec, and (interactively) no owner expectations — **STOP**
+**If there is genuinely no intent to read** — no spec, no request on a small change, and (interactively) no owner expectations — **STOP**
 (§ *When to STOP*). Do not fall back to the code. A missing `fdr.md` alone is not this case; it is only a missing
 piece of optional context.
 
@@ -94,18 +115,27 @@ Same steps in both modes: Step 0, then Steps 1 to 3. Workflow mode reads the mar
 Read the closing marker's `Deferred:` lines off the instance branch: the body of the newest
 `developer: <key> — implementation complete` commit (`git -C "$WORKTREE" log -1 main..<key> --grep='<key> — implementation complete' --format=%B`, run against the instance worktree even for an external product),
 because a re-closed branch carries more than one marker and the newest supersedes the rest
-(`development-implementation` § Step 3, *A re-close makes a new marker*). One bare line per blocked task —
+(`development-implementation` `prompts/close.md` § *A re-close makes a new marker*). One bare line per blocked task —
 `Deferred: task <N> — <the blocked case> — <record>` or `Deferred: task <N> — depends on task <M> — <record>`.
 A marker with none has nothing to check; go on to Step 0. Interactive mode has no marker and skips this section.
+
+**On a small change the four checks are not run.** A deferral is checked against a plan's task, and a
+small change has no plan. A `Deferred:` line on a small change's newest marker is reported in the lane
+check instead (§ *Always write the `code-integrity-report`*), and the chain then walks the change on
+the full lane, where the checks run.
+
+**On a change whose design needs no plan, the four checks read `change_design.md` wherever they read
+`tl_instruction.md`.** A design names no `### Task <N>`, so every `Deferred:` line on such a change
+fails check 1. The verdict is then `Integrity: stopped`, as for a task a plan does not name.
 
 **Accept a deferral after checking that it is real.** Each `Deferred:` line is accepted only when all four hold. This is a check that the deferral is real, never that it is right — whether the developer should have deferred is not this skill's call.
 
 1. **The task exists.** Task `<N>` is a `### Task <N>` in `tl_instruction.md`.
-2. **No delivered task is deferred.** Apply `development-implementation` § *A landing commit*, including its evidence check for a reopened task with an earlier landing subject. Read the per-task commits and current implementation in the contract's `code_worktree` (`<CORE>/tools/development_path.py resolve`) — the product worktree for an external product, the instance worktree otherwise; read the marker's correction evidence on the instance branch. A claimed correction without that evidence fails this check.
+2. **No delivered task is deferred.** Apply `development-implementation` `prompts/landing.md` § *A landing commit*, including its evidence check for a reopened task with an earlier landing subject. Read the per-task commits and current implementation in the contract's `code_worktree` (`<CORE>/tools/development_path.py resolve`) — the product worktree for an external product, the instance worktree otherwise; read the marker's correction evidence on the instance branch. A claimed correction without that evidence fails this check.
 3. **The case is in the tree, or the dependency is itself deferred.** A blocked task's case is in the tree as `change_spec.md` and `tl_instruction.md` state it — its tests present, not deleted, weakened, skipped or marked expected to fail. A dependent task's `task <M>` is itself named by another `Deferred:` line.
 4. **The record exists.** The `<record>` path (before any `§ <section>`) exists on the branch.
 
-**Leave everything inside a deferred task alone.** Add no test, fix no test, fix no code and turn nothing green inside a deferred task. **Decide for yourself which task a failing case belongs to** — from the task's `#### Behaviours to verify` and the test's own location — and never from the marker's `Failing:` line alone: the chain trusts `Failing:` because it runs no tests, and this skill is where a list that lies is caught. A failing case that belongs to a real deferral is **not a finding**. Any other failing case is today's red (Step 2, Step 3).
+**Leave everything inside a deferred task alone.** Add no test, fix no test, fix no code and turn nothing green inside a deferred task. **Decide for yourself which task a failing case belongs to** — from the task's `#### Behaviours to verify` and the test's own location. The closing marker names no failing case. A failing case that belongs to a real deferral is **not a finding**. Any other failing case is today's red (Step 2, Step 3).
 
 **An unreal deferral is a STOP.** If any of the four checks fails for any `Deferred:` line, the verdict is `Integrity: stopped`, and the report names that deferral and the check it failed (§ *When to STOP*). Otherwise every deferral is real and the verdict is reached as today, with the exclusions above applied.
 
@@ -120,11 +150,11 @@ will stay.
 `docs/fdr.md`. Walk every piece of logic the change's code commits added, and find its owning part.
 A deferred task landed no code (§ *Deferrals*), so it has nothing to walk. For each misplacement:
 
-- **Run the suite first**, before any move, and keep which cases are red and which green (the
+- **Run the tests first**, before any move: the tests that reach the logic you move, by their ids (§ *How the tests get run*, under Step 2). Keep which cases are red and which green (the
   command is found as § *How the tests get run* says, under Step 2).
 - **Move it** into the owning part's code and import it where it was called. Behaviour does not
   change. A new file inside a unit the design lists is layout and is allowed.
-- **Run the suite again.** Every case is red or green exactly as in the first run. A test that imported the logic from its old place now
+- **Run the same tests again.** Every case is red or green exactly as in the first run. A test that imported the logic from its old place now
   imports it from the new one. Where any case changes, the move was not behaviour-preserving: undo
   it, and treat the case as a redesign.
 - **Commit the moves** as one commit, `… — placement`, in the contract's `code_worktree`, before Step 1.
@@ -149,7 +179,7 @@ already matches the intent, leave it.
 
 ### 2. Run the tests and commit them as they stand — before any code fix
 
-Run the suite, then commit the tests **in the state the run leaves them** — do not touch the code first.
+Run the tests (§ *How the tests get run*, below), then commit the tests **in the state the run leaves them** — do not touch the code first.
 This is the load-bearing rule of the whole skill:
 
 - **A test is red** → this is a **red commit** (`… — red`). It captures the intent-derived test failing
@@ -167,8 +197,7 @@ and message shape are in **Commit** below.)
 
 **How the tests get run** — find the test command, don't guess it:
 
-- **Workflow mode:** read it from `project.md` — the same
-  source `development-implementation` uses — and issue it through the gate tool (§ *The full-card run goes through the gate tool*, below). A card reading `Test command: none` is a product with
+- **Workflow mode:** never run the card's whole `Test command:`. The close runs the whole suite once, after this step and the security step (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph), and a red there stops the walk. Run the tests this review adds, fixes or reaches by their ids, with the test runner the card's `Test command:` names — read from `project.md`, the same source `development-implementation` uses — from the product's change worktree root. Where the card names a unit-tier command, you may run that too, as the gate tool's `unit-tier` call prints it (`<CORE>/prompts/gate_suite.md` § *The unit-tier command — what a task runs*). A card reading `Test command: none` is a product with
   no code: there is no suite to run and no test file to write, so prove each claim of the intent by
   the command or reading it names and record each one in the report. On a preserving change those
   claims are the spec's invariants, each re-checked at its after-place by the plan's own checks, in
@@ -190,30 +219,6 @@ a missing packet is **never a STOP**, and a run that never resolved is a defecti
 and required a note only when a packet was absent, so a review that never resolved owed nothing.
 
 **Code that builds its own collaborators, and a unit test that touches a real resource, do not pass.** The first breaks `arch_defaults.md` § *Dependency Graph Rules*: "Only the composition root imports concrete implementations". The second breaks `testing_doctrine.md` § *A unit test hands its unit fakes and touches nothing real*. Both are repaired in this run, never handed on and never a STOP (`<CORE>/doctrine/engineering/languages/README.md` § *A fix that hands a collaborator in is not a topology decision*). The test is a wrong test under Step 1, and it is rewritten to hand in fakes. The code is repaired as Step 3's code fix: the unit takes the collaborator as a parameter, every caller passes it, and the repair is committed as the green commit. The repair reaches the code this change wrote and every module it edited (`<CORE>/doctrine/governance/found_while_walking.md` § *A module the change edits is brought up to the standard in the same change*).
-
-**The full-card run goes through the gate tool (workflow mode).** Every full run of the card's `Test command:` in workflow mode — Step 2's run, a run after a code fix, a run after a placement move — is issued by `<CORE>/tools/gate_suite.py` in the environment the product's CI calls for, never directly. Read `<CORE>/prompts/gate_suite.md`: it owns how the evidence is read, where the owner's ask comes from, and the three calls. This skill's own call, with the evidence file that recipe's Step 3 builds, is:
-
-```sh invocation
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate code-integrity --inputs "<inputs file>" \
-  > "<output file>" 2> "<error file>"
-```
-
-On a card reading `Test command: none` no evidence is read, and the call carries none:
-
-```sh invocation-no-inputs
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate code-integrity \
-  > "<output file>" 2> "<error file>"
-```
-
-Where the owner's ask applies, the recipe's second call replaces the first, with `--gate code-integrity`. An interactive run keeps its own discovery of the test runner (above): only a run that issues the card's `Test command:` as a managed gate — the chain's own launch of this step — uses the tool.
-
-- **Keep every run's `Environment:` lines.** Read them by `<CORE>/prompts/gate_suite.md` § *Reading the run's lines*. The run whose result the `Integrity:` verdict rests on — the last full-card run — has every `Environment:` line it printed copied whole into the report, each as a bare line (§ *Always write the `code-integrity-report`*). Each earlier run's lines go in the test evidence as bullets, one bullet per line, never as bare lines.
-- **Failure is stated as a failure.** Whatever the environment, a refusal or an unreachable environment is `Integrity: stopped`, never `Integrity: pass`: no suite ran. The report carries the `Environment:` lines the tool printed and `The test command was not run. It reported: {reason}`, where `{reason}` is the first line the tool wrote to standard error. Note that a failed suite is Step 3's red, not a stop. Never run the card's command by hand to get a result. An environment that was not ready, including one whose test command exited 127, is `Integrity: stopped` too. The tool prints an `Environment: not-ready — …` line for it, and the report carries that line bare, copied whole with the tool's other `Environment:` lines. It is never Step 3's red, because a run whose environment was not ready is not a failed suite. The chain halts `environment-not-ready` on a report that carries such a line, ahead of `integrity-stopped`.
-- **A card with no suite** takes `Environment: none — no suite`, with nothing probed or run.
 
 ### 3. Green or red
 
@@ -261,17 +266,27 @@ Whatever the outcome, write a committed file named `code-integrity-report.md`. I
   `` `backticks` `` before it looks, so dressing the line no longer loses it, but nothing undresses
   a `>` blockquote marker, a `#` heading, a table cell or a bullet — a verdict written as any of
   those is a verdict the chain cannot find, and a report it cannot read is never a pass.
-- **The environment the verdict rests on — directly under the verdict.** Workflow mode only. The report's opening lines are:
-
-  ```
-  # Code integrity report
-
-  Integrity: <pass | stopped>
-  Environment: <one line the verdict-producing run printed, copied whole; one bare line for each it printed, in the order printed>
-  ```
-
-  **Write them bare, each once.** The chain reads only the first block of consecutive `Environment:` lines in the report, and halts when any one of them fails. Write the lines of the run the verdict rests on as that block, one directly after another under `Integrity:`, because an `Environment:` line set apart from them is not read. No earlier run's line may stand as a bare line, because a bare one written above the block would start the block the chain reads. A card with no suite writes `Environment: none — no suite`. A run that stopped before it ran the test command writes `Environment: none — the run stopped before the test command ran` and says in the report why no suite ran; it never copies an environment from another record or another run. Every earlier full-card run goes in the test evidence with one bullet for each `Environment:` line it printed, each written `- An earlier run of the test command exited {status} and printed `{line}`.`, in the order the runs happened and, within a run, in the order it printed them. A run that was refused or could not reach its environment adds the line `The test command was not run. It reported: {reason}`.
 - **The deferrals** (workflow mode) — each marker `Deferred:` line quoted verbatim, with the result of each of the four checks (task exists · no landing commit · case in the tree or dependency deferred · record exists). **None** when the marker carries none — written on every workflow run, so "no deferrals" reads differently from "never looked". An unreal deferral is named here with the check it failed.
+- **The lane check — a small change only** (workflow mode). For clause 6, read the product's definition documents under its `docs/` (FDR, NFDR, SDD, ADR
+  records, `DESIGN.md`, `CONTENT.md`, whichever it has) for the entries that govern the places the
+  diff touches. For clause 2, read the Developer Review Notes for each how a test, check, CI or build request
+  left open and the developer settled, and judge each against the request. The allowance for a how
+  holds only while every place the diff changes is a test, a check, CI or the build. Where the request
+  handed on a how under that allowance, a diff that also changes any other file, a fallback the station
+  allowed included, fails clause 2. Clause 2 does not fail for the form of the record that a change of a
+  record only or a proving run writes (its file, its headings, its layout), because that form is the
+  developer's choice. A line, a mark or a file format that the product's own code writes or reads is not
+  such a record, and a request that left the form of one open still fails clause 2. Clause 2 does not
+  fail either for a choice that the code on `main`, at the places the request names, allows only one way
+  to make. Read the code at those places on `main` to judge whether only one way is open. Judge whether all six clauses of
+  `<CORE>/doctrine/flow/development_flow.md` § *The small lane* hold of the request and the branch's
+  diff, and write exactly one bare line beginning `Lane check:`. Write `Lane check: small` when all
+  six hold. Write `Lane check: full — <reason>` when any fails, where the reason names each failing
+  clause by number and says why, as `Lane check: full — clause 4: the diff adds the module <path>`, with `; `
+  between two clauses. A small change whose newest closing marker carries a `Deferred:` line is
+  `Lane check: full — <reason>` with the reason naming that line, quoted whole. A full-lane change's
+  report carries no `Lane check:` line. The chain reads the line: anything but exactly one
+  `Lane check: small` relabels the change full, and the full lane then runs from its first stage.
 - **What was reviewed** — the file or folder, and the code under it.
 - **The intent it was checked against** — which spec files / owner expectations were the reference.
 - **The tests added or fixed** — each one, and why.
@@ -319,7 +334,6 @@ call (§ *Making a call*):
 - a `Deferred:` line on the closing marker is **not real** — it fails one of the four checks in
   § *Deferrals*. The report declares `Integrity: stopped` and names the deferral and the failed check.
   No new `Integrity:` value exists for it.
-- in workflow mode, the test command was **refused or could not reach its environment**, so no suite ran and nothing supports a pass (§ *The full-card run goes through the gate tool*);
 - on a product with no code, a preserving invariant **fails its after-check** (§ *How the tests get
   run*). The developer's run should have halted on it as a reclassification; the report declares
   `Integrity: stopped` and names the invariant.
@@ -334,7 +348,7 @@ the `code-integrity-report`*, above, which owns how that line is written).
 
 ## Commit
 
-Commit the report through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = per commit, the worktree it lands in (§ below: `code_worktree` for code and tests, `pipeline_worktree` = `$WORKTREE` for the report) in workflow mode / the current repo in interactive mode, `<staged file(s)>` = the files each commit carries (the table below; `deferred_decisions.md` rides with the report whenever this run wrote to it, § *When to STOP*), plus subject / body / **`--actor senior-engineer`** (the agent `launcher.md` launches this skill as — name it, never derive it) / `--skill development-code-integrity` (this skill's own name, so `Skill-Version:` records what ran) / directional. Never hand-write `git commit` or a trailer.
+Commit the report through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = per commit, the worktree it lands in (§ below: `code_worktree` for code and tests, `pipeline_worktree` = `$WORKTREE` for the report) in workflow mode / the current repo in interactive mode, `<staged file(s)>` = the files each commit carries (the table below; `deferred_decisions.md` rides with the report whenever this run wrote to it, § *When to STOP*), plus subject / body / **`--actor senior-engineer`** (the agent `launcher.md` launches this skill as — name it, never derive it) / `--skill development-code-integrity` (this skill's own name, so `Skill-Version:` records what ran) / `--reasoning-effort` / directional. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never hand-write `git commit` or a trailer.
 
 - **Workflow mode** — commit on the change's branch (the change ran in an isolated worktree; commit with
   `git -C "$WORKTREE"`, never from the main checkout), so the terminal merge carries the report and fixes

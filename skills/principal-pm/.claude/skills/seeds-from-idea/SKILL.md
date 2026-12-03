@@ -21,7 +21,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "3.1.0"
+  version: "3.3.0"
   created: "2026-08-30"
   category: journey
   tags: nemawashi, seeds, idea, principal-pm, journey
@@ -61,6 +61,12 @@ fixes its sections, its checklist and how terse it has to be. The base prompt po
 this file nor either prompt restates it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" principal-pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Principal PM only.** Run in a `principal-pm:` session or as the `principal-pm` subagent. Invoked
 from anywhere else, halt at once, say the posture is wrong, and name the way in. The seat's contract
@@ -187,11 +193,12 @@ not* adds.
 ### Step 5 — Commit
 
 As the shared file directs, with `--skill seeds-from-idea` and
-`--prompt seeds-from-idea/rich` as this run's producing pair. **The brief and the report go in the
-commit of the scope the brief sits under** — a project's when it is in that project's `docs/`, the
-instance's when it is at the root — so the input is on record beside what it became. Where the seeds
-span scopes, every other scope's commit names the brief by its path in its body. The owner's call,
-2026-10-24.
+`--prompt seeds-from-idea/rich` as this run's producing pair, and `--reasoning-effort`. Pass
+`--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap
+names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). **The brief and the report go in
+the commit of the scope the brief sits under** — a project's when it is in that project's `docs/`, the
+instance's when it is at the root — so the input is on record beside what it became. Where the seeds span
+scopes, every other scope's commit names the brief by its path in its body. The owner's call, 2026-10-24.
 
 ### Step 6 — Close, or stop
 

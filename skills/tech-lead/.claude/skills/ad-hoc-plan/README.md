@@ -23,7 +23,7 @@ then runs unchanged.
 - Writes `change_spec.md` and `change_design.md` as **stubs** — only what the chain and the plan
   read (the spec's header, summary, rules or invariants, out of scope and locked answers; the design's
   template sections, each short) — then plans `tl_instruction.md`
-  **in full** by `<CORE>/prompts/tech_lead_create_tl_instruction.md`, with those two as its input —
+  **in full** by `../development-plan/prompts/plan.md`, with those two as its input —
   the body `development-plan` follows, so the two skills differ only in their input. The chain does
   not audit the two stubs; it knows them by their `Planned by: ad-hoc-plan` line.
 - Checks the stub spec and design the way the stages after it will (headers), then commits them in one commit through the shared
@@ -51,8 +51,8 @@ ad-hoc-plan/
 Read on demand, owned elsewhere and never restated here:
 
 ```
-<CORE>/prompts/tech_lead_create_tl_instruction.md  # every rule about tl_instruction.md, shared with development-plan
-<CORE>/../skills/tech-lead/.claude/skills/development-plan/references/tl_instruction_template.md
+../development-plan/prompts/plan.md  # every rule about tl_instruction.md, shared with development-plan
+../development-plan/references/tl_instruction_template.md
 <CORE>/../skills/architect/.claude/skills/development-design/references/change_design_template[.preserving].md
 <CORE>/../skills/product-owner/.claude/skills/development-specs/references/change_spec_template[.preserving].md
 <CORE>/doctrine/governance/commit_via_builder.md  # the one way a producer skill commits

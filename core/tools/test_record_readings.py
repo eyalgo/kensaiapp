@@ -1,7 +1,7 @@
 """The record readings: what today's readers return for the instance's real records, pinned.
 
 WHY THIS FILE LOOKS LIKE THIS
-    `record_readings.py` calls the chain's and the commit builder's readers unchanged, so the
+    `record_readings.py` calls the chain's readers unchanged, so the
     unit tests here hand it synthetic markers and reports and a throwaway git repository, and
     assert the stored form it makes of what the readers return. Nothing here patches the module
     under test: the git runner, the snapshot path and the output stream are handed to it.
@@ -84,25 +84,19 @@ def _trail(project: str, key: str, name: str) -> str:
 def test_marker_readings_report_every_reader() -> None:
     readings = rr.marker_readings(MARKER_MESSAGE)
 
-    assert readings["suite_verdict"] == "green"
-    assert readings["environment_kinds"] == ["container"]
     assert readings["language_resolved"] is True
     assert readings["relaned_tasks"] == [2]
     assert readings["saved_red_commits"] == {"3": ["9721600"]}
-    for line_reading in ("deferrals", "failing_cases", "builder_environment", "builder_failing"):
-        assert readings[line_reading]["count"] == 1, line_reading
+    assert readings["deferrals"]["count"] == 1
 
 
 def test_marker_with_no_declarations_reads_absent() -> None:
     readings = rr.marker_readings(f"{MARKER_SUBJECT}\n\nNothing declared here.\n")
 
-    assert readings["suite_verdict"] is None
-    assert readings["environment_kinds"] == []
     assert readings["language_resolved"] is False
     assert readings["relaned_tasks"] == []
     assert readings["saved_red_commits"] == {}
-    for line_reading in ("deferrals", "failing_cases", "builder_environment", "builder_failing"):
-        assert readings[line_reading]["count"] == 0, line_reading
+    assert readings["deferrals"]["count"] == 0
 
 
 def test_integrity_report_reads_its_integrity_line() -> None:
@@ -115,14 +109,6 @@ def test_security_report_reads_its_security_line() -> None:
     readings = rr.report_readings(REPORT_TEXT, rr.SECTION_SECURITY)
 
     assert readings["declared_verdict"] == "reported"
-
-
-def test_wrapped_environment_mention_after_the_block_is_not_read() -> None:
-    text = "Environment: owners-mac — no CI\nmore prose\n`Environment:` line above is the run's\n"
-
-    readings = rr.report_readings(text, rr.SECTION_CODE_INTEGRITY)
-
-    assert readings["environment_kinds"] == ["owners-mac"]
 
 
 def test_line_readings_are_stored_as_count_and_digest() -> None:
@@ -144,10 +130,9 @@ def test_multiword_verdict_is_stored_as_a_digest() -> None:
 
 
 def test_word_with_a_slash_is_stored_as_a_digest() -> None:
-    readings = rr.report_readings("Environment: some/where — x\n", rr.SECTION_CODE_INTEGRITY)
+    readings = rr.report_readings("Integrity: some/where\n", rr.SECTION_CODE_INTEGRITY)
 
-    (kind,) = readings["environment_kinds"]
-    assert set(kind) == {"count", "sha256"}
+    assert set(readings["declared_verdict"]) == {"count", "sha256"}
     assert "some/where" not in json.dumps(readings)
 
 
@@ -255,15 +240,15 @@ def _records(marker_text: str = MARKER_MESSAGE) -> rr.Records:
 
 def test_compare_names_the_record_and_reading_that_differ() -> None:
     snapshot = rr.snapshot_of(_records())
-    snapshot[rr.SECTION_MARKERS]["a" * 40]["suite_verdict"] = "red"
+    snapshot[rr.SECTION_MARKERS]["a" * 40]["language_resolved"] = False
 
     result = rr.compare(_records(), snapshot)
 
     assert result.unknown == []
     (mismatch,) = result.mismatches
     assert (mismatch.section, mismatch.record_id, mismatch.reading) == (
-        rr.SECTION_MARKERS, "a" * 40, "suite_verdict")
-    assert (mismatch.stored, mismatch.read) == ("red", "green")
+        rr.SECTION_MARKERS, "a" * 40, "language_resolved")
+    assert (mismatch.stored, mismatch.read) == (False, True)
 
 
 def test_compare_is_clean_against_its_own_snapshot() -> None:
@@ -285,7 +270,7 @@ def test_compare_lists_records_the_snapshot_lacks() -> None:
 
 def test_compare_ignores_snapshot_ids_not_found() -> None:
     snapshot = rr.snapshot_of(_records())
-    snapshot[rr.SECTION_MARKERS]["d" * 40] = {"suite_verdict": "red"}
+    snapshot[rr.SECTION_MARKERS]["d" * 40] = {"language_resolved": False}
 
     result = rr.compare(_records(), snapshot)
 
@@ -385,10 +370,9 @@ _PINNED = [(section, record_id)
 _DIGEST_HEX = re.compile(r"[0-9a-f]{64}")
 _READING_NAMES = {
     rr.SECTION_MARKERS: {
-        "suite_verdict", "environment_kinds", "language_resolved", "deferrals", "failing_cases",
-        "relaned_tasks", "saved_red_commits", "builder_environment", "builder_failing"},
-    rr.SECTION_CODE_INTEGRITY: {"environment_kinds", "declared_verdict"},
-    rr.SECTION_SECURITY: {"environment_kinds", "declared_verdict"},
+        "language_resolved", "deferrals", "relaned_tasks", "saved_red_commits"},
+    rr.SECTION_CODE_INTEGRITY: {"declared_verdict"},
+    rr.SECTION_SECURITY: {"declared_verdict"},
 }
 
 
@@ -444,3 +428,16 @@ def test_the_committed_snapshot_holds_no_text_and_no_path() -> None:
             for text in _stored_strings(readings):
                 assert _DIGEST_HEX.fullmatch(text) or (
                     0 < len(text) <= 32 and not re.search(r"[\s/]", text)), (section, record_id)
+
+
+def test_readings_hold_no_removed_key() -> None:
+    removed = {"suite_verdict", "environment_kinds", "failing_cases", "builder_environment",
+               "builder_failing"}
+    marker = rr.marker_readings(MARKER_MESSAGE)
+    reports = [rr.report_readings(REPORT_TEXT, section)
+               for section in (rr.SECTION_CODE_INTEGRITY, rr.SECTION_SECURITY)]
+
+    for readings in (marker, *reports):
+        assert not removed & set(readings)
+    assert {"language_resolved", "deferrals", "relaned_tasks",
+            "saved_red_commits"} == set(marker)

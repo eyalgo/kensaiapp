@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.2.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 <!-- Use this template for a Behaviour: preserving change on a product with no code (its project card reads Test command: none). The mechanism is <CORE>/doctrine/flow/change_classification.md § A product with no code. -->
@@ -11,6 +11,8 @@ version: "1.1.0"
 **Behaviour:** preserving
 **Publishes text:** no
 <!-- A preserving change adds no words, so the line is always `no`. Moving existing text is placement, and placement is the Developer's. -->
+**Needs a plan:** yes — <why>
+<!-- A preserving change on a project whose card reads `Test command: none` always reads `yes`: on such a card `tobiishi-seal` re-runs the plan's `#### Invariant gate` checks in place of a suite, so the plan must be written. The reason after the dash is one sentence. The chain reads the first word. -->
 
 ---
 

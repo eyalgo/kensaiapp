@@ -1,5 +1,5 @@
 ---
-version: "1.10.0"
+version: "1.12.0"
 ---
 
 # stations-from-seed — the PM's seed-splitting lens
@@ -43,12 +43,15 @@ Read them in this order, and where two disagree the earlier one wins:
 5. **The product's current state** — what already exists, and what the last sealed change delivered.
    A station whose reached-when is already true is not work.
 6. **The seed's blind review, while it describes the route as it stands** — written by
-   `stations-blind-review`, at the path `<CORE>/doctrine/setup/kensaiapp_structure.md` § 2 Per-project
-   names, and naming in its first lines the commit it read. It describes the route as it stands when no
-   later commit changed the seed: `git log --oneline <that commit>..HEAD -- <the seed>` prints nothing.
-   Then every finding in it is fixed in the route or answered with a divergence line that says why it
-   stands, and every reading it left open is left to the owner, not settled here. A review older than
-   the seed's last change describes a route that is gone; do not read it.
+   `stations-blind-review`, and carrying in its first lines the digest of the route it read. When your prompt names the review, that file is the one you read, check and fold, and you look for no other. When it names none, the review is at the path `<CORE>/doctrine/setup/kensaiapp_structure.md` § 2 Per-project names. It describes the route as
+   it stands when, before you change the seed,
+   `"<CORE>/tools/locked_python.sh" "<CORE>/tools/seed_route.py" current <the seed> <the review>`
+   exits 0 — the rule the walk reads it by, so the walk never asks you to fold a review this rule
+   declines. Then every finding in it is fixed in the route or answered with a divergence line that says why it
+   stands, and every reading it left open is left to the owner, not settled here. A review that
+   `current` does not accept describes a route that is gone; do not read it. A run that folded a
+   review says so on the seed's route line (`SKILL.md` Step 3); one that did not read a review does
+   not.
 
 **The seed is the subject and the finish line is the judge.** Where the seed proposes a station the finish line
 does not want, the station goes; where the finish line wants something the seed does not carry, that is a

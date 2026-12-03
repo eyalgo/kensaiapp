@@ -1,13 +1,13 @@
 ---
 name: development-specs
 description: |
-  Product Owner-posture skill for ongoing work. Takes a casual change request for an existing project and expands it into a structured change_spec.md. Uses docs/fdr.md when it exists and never requires it — a project with no FDR yet is the normal case. On a product with code, a line in the language's packet that fixes how a language-level fact renders decides the rule over the request's own rendering. States every test or check the product's nfdr.md, SDD.md or adr/ require of the change, even one the request leaves out or defers, except a records defect. A records defect is either of two cases, records that contradict each other or a check that can only pass with a behaviour the change hands on. For each one the skill raises an item on the owning document's companion and halts records-owed, rather than stating a rule. Hands on, rather than specifying, a behaviour a product document states that the product does not have today and the request does not ask for, or that the request explicitly rules out. Halts with a report instead of asking questions when it cannot proceed.
-  Use when: an existing project needs a scoped, single change — not a new app or full rewrite.
-  Do not use for: new projects or first-time specs (use product-fdr instead), or changes that require updating FDR, ADR, or NFDR decision files.
-  Trigger phrases: "add X to the project", "change how Y works", "update the spec for Z", "the spec needs to reflect X", "run development-specs".
+  Product Owner-posture skill for ongoing work. Takes a casual change request for an existing project and expands it into a structured change_spec.md. Uses docs/fdr.md when it exists and never requires it — a project with no FDR yet is the normal case. On a product with code, a line in the language's packet that fixes how a language-level fact renders decides the rule over the request's own rendering. States every test or check the product's nfdr.md, SDD.md or adr/ require of the change, even one the request leaves out or defers, except a records defect. A records defect is either of two cases, records that contradict each other or a check that can only pass with a behaviour the change hands on. For each one the skill raises an item on the owning document's companion and halts records-owed, rather than stating a rule. Hands on, rather than specifying, a behaviour a product document states that the product does not have today and the request does not ask for, or that the request explicitly rules out. Halts with a report instead of asking questions when it cannot proceed. Also carries a fold run, reached by naming a project and a change key. The fold run reads the change folder's spec-review.md, fixes each finding in change_spec.md or says there why it stands, marks the spec folded against the review, and commits change_spec.md alone. It edits no other file, leaves the review byte for byte as it was, and refuses without writing when the review does not describe the spec it found.
+  Use when: an existing project needs a scoped, single change — not a new app or full rewrite — or a change's spec-review.md is to be folded into its change_spec.md.
+  Do not use for: new projects or first-time specs (use product-fdr instead), changes that require updating FDR, ADR, or NFDR decision files, or writing a spec's blind review (use change-blind-review).
+  Trigger phrases: "add X to the project", "change how Y works", "update the spec for Z", "the spec needs to reflect X", "run development-specs", "fold the spec review", "fold spec-review.md into the spec".
 license: MIT
 metadata:
-  version: "1.39.2"
+  version: "1.43.0"
   category: product
   risk: safe
 ---
@@ -18,7 +18,7 @@ metadata:
 
 For ongoing work on an existing project: formalize a casual change request into a structured `change_spec.md` the architect can consume in `development-design`.
 
-**Produces:** `change_spec.md` (success) or `halt_report.md` (blocked) — and, on a `records-owed` halt, one item on a product document's companion for each records defect
+**Produces:** `change_spec.md` (success) or `halt_report.md` (blocked) — and, on a `records-owed` halt, one item on a product document's companion for each records defect. The fold run produces one edit, to the `change_spec.md` already in the change folder, and nothing else.
 
 **The language packet is read for meaning.** On a product with code, the packet for each of the product's languages is resolved every run (Step 2). A line that fixes how the language renders a fact can decide a rule; how it says to write code cannot, and the product's own records outrank it.
 
@@ -26,9 +26,23 @@ For ongoing work on an existing project: formalize a casual change request into 
 
 **A record's unbuilt behaviour is handed on, not taken on.** A product document may state a behaviour the product does not have today. In changing mode, where that behaviour binds nothing this change adds or alters, and the request does not ask for it, the spec does not take it on: it is an `## Out of Scope` line and a `deferred_decisions.md` record gap, for `shukuba-refine` to place (Step 5, Step 6). The test is the requirement's subject. One that binds something this change adds or alters — its new or altered field, page, action or output — is a rule, as above, even where the product meets it nowhere yet, unless the request explicitly rules that behaviour out: then it is handed on too. A test or check a record requires is never handed on that way. It folds in even against the request, unless it can only pass with a behaviour handed on here. Such a check is a records defect, and Step 5 raises it.
 
+**It also folds a spec's blind review.** `change-blind-review` reads a change's `change_spec.md` as a fresh run and writes what it found into `spec-review.md` in the change folder. Given a project and a change key, this skill's fold run acts on that review. It fixes each finding in `change_spec.md` or says there why the finding stands, and marks the spec folded against the review (§ *The fold run*). The fold is one round, and the folded spec is not reviewed again.
+
 ## Input
 
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" product-owner`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
+
 **Product Owner role only.** If invoked outside a product-owner session, stop immediately, halt `wrong-posture`, and say: "development-specs requires product-owner posture. Switch? (Open a new session with the `product-owner:` prefix.)" Write `halt_report.md` carrying that reason, where § *Outputs* sends a pre-worktree halt. The refusal is a halt like every other one here, and a halt that leaves only a spoken sentence leaves nothing its caller or a later reader can check.
+
+**The fold run's posture refusal writes nothing.** An invocation that names a change key is the fold run (below). Outside the product-owner seat, it ends the run with the fold run's posture refusal and writes no `halt_report.md` and no other file:
+
+> development-specs requires product-owner posture, and this session is not the product owner's. Open a session with the `product-owner:` prefix and add the `skills/product-owner/` group, or start the `product-owner` subagent, and invoke `development-specs <project> <key>` there. Nothing was written.
+
+**Which run the invocation names.** `<project>` alone runs the skill as the workflow below sets out. It finds the single active change and writes `change_spec.md` or `halt_report.md`, and nothing in that run reads a `spec-review.md`. `<project> <key>`, a project and a change key `<YYYY-MM-DD>_<slug>`, is the fold run. After the seat gate above, § *The fold run* is its whole workflow, and none of Steps 1 to 7 runs for it.
 
 The invocation must supply:
 - **Project name** `<project>` — the `system/projects/<project>/` folder (passed as the invocation argument). The
@@ -166,7 +180,18 @@ Halt if either condition is met. Write `halt_report.md` where § *Outputs* sends
 
 ### Step 4 — Create the change worktree(s)
 
-The **change key** `<YYYY-MM-DD>_<slug>` (e.g. `YYYY-MM-DD_task-multiple-assignees`) is the active change-folder name discovered at intake — it already names the change-work folder `system/projects/<project>/journey/tobiishi/<key>/` (which holds the `change_request.md` you read). Run the create-only command with the main checkout's top level, the project and the key:
+The **change key** `<YYYY-MM-DD>_<slug>` (e.g. `YYYY-MM-DD_task-multiple-assignees`) is the active change-folder name discovered at intake — it already names the change-work folder `system/projects/<project>/journey/tobiishi/<key>/` (which holds the `change_request.md` you read).
+
+**A relabelled change already has its branch and worktree.** First read the branch's subjects from
+the main checkout: `git -C "$(git rev-parse --show-toplevel)" log --format=%s main..<key>`. When a
+line contains `<key> — relabelled full`, the chain made the branch and worktree for the change's small
+lane and then relabelled the change full, and this run takes them as they stand. Do not run the create
+command. `$WORKTREE` is the path of the `git worktree list --porcelain` entry on `refs/heads/<key>`,
+taken literally, and `projectDocs` comes from the path tool's `resolve` on that worktree, per Step 1.
+When the branch does not exist, or no subject contains those words, run the create command below, and
+an existing branch is refused exactly as below.
+
+Run the create-only command with the main checkout's top level, the project and the key:
 
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/create_change_worktree.py" \
@@ -277,13 +302,123 @@ Halt if blocking conditions remain. Where a records defect is among them, the re
 
 ### Step 7 — Commit outputs
 
-Commit `change_spec.md` (and `deferred_decisions.md`, if any element was parked or handed on) on the change branch through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = `$WORKTREE`, `<staged file(s)>` = `change_spec.md` (+ `deferred_decisions.md` if written), plus subject / body / **`--actor product-owner`** (the agent `launcher.md` launches this skill as — name it, never derive it) / `--skill development-specs` (this skill's own name, so `Skill-Version:` records what ran) / directional. Never hand-write `git commit` or a trailer. This skill does not advance the pipeline inboxes — that baton-pass is handled separately.
+Commit `change_spec.md` (and `deferred_decisions.md`, if any element was parked or handed on) on the change branch through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = `$WORKTREE`, `<staged file(s)>` = `change_spec.md` (+ `deferred_decisions.md` if written), plus subject / body / **`--actor product-owner`** (the agent `launcher.md` launches this skill as — name it, never derive it) / `--skill development-specs` (this skill's own name, so `Skill-Version:` records what ran) / `--reasoning-effort` / directional. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never hand-write `git commit` or a trailer. This skill does not advance the pipeline inboxes — that baton-pass is handled separately.
 
 The step-outcome message this skill returns carries the standard `{ step, status, key, artifact }` —
 see `<CORE>/doctrine/flow/step_outcome_contract.md`. (On a halt, the message carries `status: halt` +
 `halt_reason`/`halt_report` as usual.)
 
 The skill is done.
+
+## The fold run
+
+The fold run acts on one change's blind review. `change-blind-review` writes `spec-review.md` in a change folder, the findings of a fresh run that read the folder's `change_spec.md` and did not write it. The fold run reads that review, fixes each finding in `change_spec.md` or says there why it stands, and marks the spec folded against the review. It is one round: it runs no second review of the folded spec and asks for none.
+
+**`scripts/fold.py` decides what a program can decide.** It finds the change folder, refuses a fold it cannot commit, lists the files the fold reads, the review's numbered findings and the number a new rule takes, writes the mark with the text `<CORE>/tools/seed_route.py` gives it, and checks the folded spec. The run reads the files, fixes or answers each finding, and commits.
+
+**Run from inside the checkout that holds the change folder.** `fold.py` looks for the folder under that checkout, first in the change's worktree at `.worktrees/<key>/`, then among the project's open changes, then under the project's `journey/tobiishi/trail/`. An open change is folded from the instance's checkout, which reaches it on its branch's worktree. A sealed change is folded from a copy of the repository with a branch checked out. The fold creates no branch and no worktree.
+
+### What the fold reads, and what it writes
+
+**The fold reads the files `check` lists under `read`, and no other file as fold material.** They are `spec-review.md`, then each document the review's `**Read:**` line names, in that line's order, each as it stands in the change folder and the product. `change_spec.md` is always among them. A name `check` lists under `missing` resolves to no file, and the fold goes on without it.
+
+**The fold reads nothing else.** Not the change folder's later files (a design, a plan, a text, a report), not another change's spec, and not the memory or transcript of another session. The number a new rule takes comes from `check`, so no other spec is opened to find it.
+
+**The skill's own files, and the doctrine it follows, are how it runs.** This file, `scripts/fold.py`, the seat gate, and `<CORE>/doctrine/governance/commit_via_builder.md` with the files it points at are read to run the fold. None of them is fold material.
+
+**The fold edits one file, `change_spec.md`, and no other.** `spec-review.md` stays byte for byte as it was, and every other file the fold reads stays as its commit holds it. The fold creates, edits and removes nothing else: no `halt_report.md`, no `deferred_decisions.md`, and no item on a companion, a refusal included. A refusal ends the run with its message and leaves the tree as it found it.
+
+### Fold step 1 — Gate
+
+The seat gate in § *Input*. Outside the product-owner seat the run ends with the fold run's posture refusal, and writes nothing.
+
+### Fold step 2 — Check the folder
+
+```sh
+"<CORE>/tools/locked_python.sh" "<CORE>/../skills/product-owner/.claude/skills/development-specs/scripts/fold.py" check <project> <key>
+```
+
+**Exit 1 is a refusal.** End the run with the `REFUSED:` line `check` printed, as it printed it, and write nothing. **Exit 64** means the command line was wrong. Correct it and run `check` again.
+
+**Exit 0** prints one JSON object. Keep its values for the rest of the run:
+
+- `folder`, the change folder, and `repo`, the checkout that holds it;
+- `spec` and `review`, the paths of `change_spec.md` and `spec-review.md`;
+- `read`, the files the fold reads, in order, and `missing`, the names on the review's `**Read:**` line that resolve to no file;
+- `findings`, the review's numbered findings, each with its `number` and its `heading`;
+- `next_rule`, the number the fold's first new rule takes;
+- `found_digest`, the digest of `change_spec.md` as the fold found it.
+
+### Fold step 3 — Read the files
+
+Read every path in `read`, in its order, and no other file as fold material (§ *What the fold reads, and what it writes*).
+
+### Fold step 4 — Fold each finding
+
+Take the findings in `findings`, in their order. The numbered findings decide what the fold owes, and the review's `**Findings:**` line decides nothing. For each finding, do one of two things:
+
+- **Fix it.** Change `change_spec.md` so the defect the finding names is gone. A passage the fold changes holds to the rules Step 5 and Step 6 draft by. A rule the fold adds takes `CP-<next_rule>`, the next one `CP-<next_rule + 1>`, and on upward in order, and no number already in use is reused.
+- **Leave it, and say why it stands.** When fixing a finding would need a parked decision, a companion item or a halt, which Step 5 and Step 6 use, the finding stands, because the fold makes none of those three.
+
+### Fold step 5 — Account for every finding
+
+Write `## Review fold` as the last section of `change_spec.md`, in place of any `## Review fold` section already there. It holds one line per finding, in the review's order, and nothing else:
+
+```
+<n>. <heading> — fixed: <the rules or sections changed>
+<n>. <heading> — stands: <why>
+```
+
+`<n>` and `<heading>` are the finding's `number` and `heading` as `findings` gives them. A review with no numbered finding gives a section holding one line:
+
+```
+None.
+```
+
+### Fold step 6 — Mark the spec
+
+```sh
+"<CORE>/tools/locked_python.sh" "<CORE>/../skills/product-owner/.claude/skills/development-specs/scripts/fold.py" mark <project> <key>
+```
+
+**Exit 0:** `mark` wrote the spec's `**Review folded:**` line, naming the review, and printed it. Never write or edit that line by hand. `mark` may run again, and it replaces the line it wrote.
+
+**Exit 1 is a refusal.** Put `change_spec.md` back as its commit holds it, and end the run with the `REFUSED:` line `mark` printed.
+
+### Fold step 7 — Verify
+
+```sh
+"<CORE>/tools/locked_python.sh" "<CORE>/../skills/product-owner/.claude/skills/development-specs/scripts/fold.py" verify <project> <key>
+```
+
+**Exit 0** means the folded spec holds. Go to Fold step 8. **Exit 1** prints one line for each thing to fix. Do what each line says, and run `verify` again, until it exits 0.
+
+**A `REFUSED:` line from `verify` means the folder can no longer be folded as `check` found it.** Put `change_spec.md` back as its commit holds it, and end the run with that line.
+
+### Fold step 8 — Commit
+
+Commit once, through `<CORE>/doctrine/governance/commit_via_builder.md`, with `<repo>` the `repo` value, `--add` given the spec's path relative to `repo`, and nothing else staged. Supply:
+
+- `--subject` — `development-specs: <key> — spec review folded (<a> fixed, <b> standing)`, or `development-specs: <key> — spec review folded (no findings)` when the review lists no numbered finding;
+- `--body` — `Folded spec-review.md of <key> into change_spec.md. Fixed: <fixed numbers>. Standing: <standing numbers>. Review folded: <review-hash>.`
+- `--actor product-owner`, `--skill development-specs` and `--reasoning-effort`;
+- `--directional` — `Shukuba: <station> — progress: the spec review of <key> folded` when the project has a station open, or `Finish-line: <project> — progress: the spec review of <key> folded` when it has none.
+
+`<a>` and `<b>` are the counts of fixed and standing lines in `## Review fold`. `<fixed numbers>` and `<standing numbers>` are those findings' numbers, separated by commas, or `none`. `<review-hash>` is the value on the spec's `**Review folded:**` line. `<station>` is the open station's file name without `.md`. Finding whether a station is open means listing the project's `journey/shukuba/` for a station file. The listing is how the run commits, not fold material.
+
+### Fold step 9 — Close
+
+End the run with the closing message that fits. The close is the whole of the run's last message: write nothing before it in that message and nothing after it.
+
+**The close, with findings**
+
+> Folded the spec review of `<key>` into `change_spec.md`. Findings: `<n>`, fixed `<a>`, standing `<b>`. The spec is marked folded against `spec-review.md` and committed alone on `<branch>` as `<commit>`. The review is as it was, and the folded spec is not reviewed again.
+
+**The close, with no finding**
+
+> Folded the spec review of `<key>` into `change_spec.md`. Findings: none. The spec is marked folded against `spec-review.md` and committed alone on `<branch>` as `<commit>`. The review is as it was, and the folded spec is not reviewed again.
+
+`<n>` is the number of findings in `findings`. `<branch>` is the branch checked out in `repo`. `<commit>` is the short commit of the fold's own commit.
 
 ---
 
@@ -296,6 +431,8 @@ Written to `$WORKTREE/system/projects/<project>/journey/tobiishi/<YYYY-MM-DD>_<s
 | `change_spec.md` | Success |
 | `deferred_decisions.md` | When ≥1 direction element is parked (changing mode), or a record's unbuilt behaviour is handed on (changing mode) |
 | `halt_report.md` | Any halt condition |
+
+**The fold run edits one file.** It edits `change_spec.md` in the change folder its key names, open or sealed, and commits it alone on the branch checked out there. It writes no `halt_report.md`, no `deferred_decisions.md` and no companion item, a refusal included, and a refusal leaves the tree as it found it (§ *The fold run*). The table above and the halt locations below are the first run's.
 
 **One write lands outside the change folder.** On a `records-owed` halt, each records defect's item is written on its owning document's companion, under *Raised from downstream* (Step 5, *A record the spec cannot fold is raised*). It is the run's only write outside its change folder, and it edits no product document. `records-owed` is a halt from Step 6, so its `halt_report.md` lands in the change folder on the branch, and it is not one of the pre-worktree halts.
 
@@ -315,11 +452,11 @@ Written to `$WORKTREE/system/projects/<project>/journey/tobiishi/<YYYY-MM-DD>_<s
 
 ## Critical Rules
 
-- **Halt, don't ask.** This is an automatic pipeline skill. When a blocking condition is found, write `halt_report.md` and stop. Do not ask the user for clarification.
+- **Halt, don't ask.** This is an automatic pipeline skill. When a blocking condition is found, write `halt_report.md` and stop. Do not ask the user for clarification. The fold run refuses instead of halting: it ends with its message and writes no `halt_report.md` (§ *The fold run*).
 - **fdr.md is read-only.** Never edit, append to, or overwrite `docs/fdr.md`. It is input only. All output goes to new files under `system/projects/<project>/journey/tobiishi/<YYYY-MM-DD>_<slug>/`, except a records defect's item on its owning document's companion (§ *Outputs*).
-- **Exact output filenames are required.** On success: `change_spec.md`. On halt: `halt_report.md`. No other filenames are acceptable (`changes.md`, `change_request.md`, `halt.md`, `flow_specs.md`, etc. are all wrong). The one exception is the item a `records-owed` halt raises on a document's companion (§ *Outputs*), which is not a file of this skill's own naming.
+- **Exact output filenames are required.** On success: `change_spec.md`. On halt: `halt_report.md`. No other filenames are acceptable (`changes.md`, `change_request.md`, `halt.md`, `flow_specs.md`, etc. are all wrong). The one exception is the item a `records-owed` halt raises on a document's companion (§ *Outputs*), which is not a file of this skill's own naming. The fold run writes no file of its own: it edits the `change_spec.md` already in the change folder.
 - **Decision files are read-only.** `fdr.md`, `adr/`, `nfdr.md`, `SDD.md` are never modified in the normal flow.
-- **Worktree-first.** Step 4 takes the key discovered at intake (the active `<key>/` folder name) and runs `create_change_worktree.py`; from there the instance worktree `<repo>/.worktrees/<key>` is this skill's working root — all of development-specs's change-folder outputs (pipeline-side) go under `$WORKTREE/`, all commits run with `git -C "$WORKTREE"`, and the change arc never lands on `main`. It passes `<project>` too, so the command can ask the path tool whether the product is its own repo and, for an **external** product, open the product's own worktree; and anchor `projectDocs` inside it (Step 1) — that is what routes the downstream stages' reads **and** writes onto the product's isolated branch. Every halt before the worktree exists — the posture gate in § *Input*, and Steps 1–3 — stops on the main checkout, in the directory § *Outputs* names. Halts from Step 6 (self-review) onward are written inside the worktree, on the branch.
+- **Worktree-first.** Step 4 takes the key discovered at intake (the active `<key>/` folder name) and runs `create_change_worktree.py`; from there the instance worktree `<repo>/.worktrees/<key>` is this skill's working root — all of development-specs's change-folder outputs (pipeline-side) go under `$WORKTREE/`, all commits run with `git -C "$WORKTREE"`, and the change arc never lands on `main`. It passes `<project>` too, so the command can ask the path tool whether the product is its own repo and, for an **external** product, open the product's own worktree; and anchor `projectDocs` inside it (Step 1) — that is what routes the downstream stages' reads **and** writes onto the product's isolated branch. Every halt before the worktree exists — the posture gate in § *Input*, and Steps 1–3 — stops on the main checkout, in the directory § *Outputs* names. Halts from Step 6 (self-review) onward are written inside the worktree, on the branch. The fold run works in the checkout that holds the change folder its key names, and creates no branch and no worktree (§ *The fold run*).
 - **Name the product's path, never paste it.** Where `change_spec.md` refers to the product's location, it cites `project.md` `Product path:` as the field that holds it. An absolute path written into the document is a second copy of a fact that file owns. The copy drifts: a spec that pasted the product root named the product's **primary checkout**, while every stage of that change was reading its worktree under `.worktrees/<key>/`. The header carries no path at all; this rule holds the same single-sourcing in the body, where the fence around the header does not reach.
 - **Rules are delta.** `change_spec.md` states only what changes relative to `docs/fdr.md` — and where `fdr.md` states a behaviour the product lacks, Step 5's *A record's unbuilt behaviour is handed on* decides. Do not re-state the full system spec.
 - **PO altitude in both modes.** A spec pins observable behaviour, never mechanism. Changing mode: pin the exact output contract directly (literal lines, order, exit codes — e.g. `{id}: {name}`, `No projects.`), but never anchor a rule to another command's internals, persistence / bootstrap mechanism, counters, or on-disk formats, and never specify output *by reference* to another command's print statement ("same style as X"). Hold altitude in the **rationale** too — a `## Locked Answers` justification must not anchor to storage / mechanism ("mirrors the stored order") — and key any **ordering** to an output-observable value (the printed `id`), not a hidden property (creation time, insertion order); if a product-semantic order is intended, state it *and* its observable realization. Preserving mode holds altitude via the characterization-contract rule below. A rule that names "how" leaks mechanism — rewrite it to the observable. Under `Category: nfdr` the toolchain *is* the observable: Step 5's nfdr clause says which mechanism may be named and how naming it is marked. In any category, a test or check a record above the change requires may be named, citing that record — Step 5's *A check a record above the change requires*; and mechanism the tree exhibits today that a rule exists to remove may be named, cited to its site — Step 5's present-defect paragraph.
@@ -333,3 +470,6 @@ Written to `$WORKTREE/system/projects/<project>/journey/tobiishi/<YYYY-MM-DD>_<s
 - **An unchanged rule is shown true at the base (changing mode, a product with code).** Every rule, Locked Answer or Out of Scope line saying a behaviour stays as it is is run in the product worktree Step 4 cut — the base — by its test or its command, and recorded in `## Verified Claims`. One that does not hold there is restated, never kept as "unchanged" (Step 6, *A rule left unchanged*).
 - **Record divergences in `## Locked Answers` (changing mode; entry (e) in both).** Every decision that departed from or went beyond the request — resolving a request↔FDR contradiction, locking an observable behaviour the request left implicit (conservative-pick), overriding a stated recommendation, restating a rule to the rendering a packet line fixes, where the request (its rule or its example) states the rendering otherwise (Step 2), stating as a rule a check a record above the change requires where the request left it out or deferred it (Step 5), naming an existing test as changing that the request did not name (Step 6), or restating a rule the request called unchanged because the base commit does not hold it (Step 6) — is logged in `## Locked Answers` with its reason. This is development-specs's divergence record (the PO-stage analog of development-plan's `## TL Review Notes`); a silent resolution turns a decision into an unexamined assumption.
 - **Two-axis classification, closed vocabulary.** Every change carries `Category` + `Behaviour` (see `<CORE>/doctrine/flow/change_classification.md`). `Behaviour ∈ {preserving, changing}` — nothing else. A missing label, an out-of-vocabulary Behaviour (`additive`, `new`, `enhancement`, …), or a self-contradicting pair (`refactor` + `changing`, `feature` + `preserving`) **halts** `invalid-behaviour-classification` at Step 2; never default it, and never propagate it into the header. `Behaviour: preserving` switches drafting to a characterization contract (invariants + structural goal) — never mint new-behaviour CP-rules for a preserving change. Characterize it from the request + `docs/fdr.md` (when present) + the public export surface + any check a record above the change requires (the language packet is recorded, never the source of an invariant) — or, on a product with no code, from the request and the documents' own statements (`change_spec_template.preserving_docs.md`); never *sourced* from implementation bodies (that leaks mechanism the change is free to alter) — reading them to verify a claim is Step 6's *Claims about existing code (both modes)* pass, and is required.
+- **The fold run edits `change_spec.md` alone.** Reached by `<project> <key>`, it reads `spec-review.md` and the documents the review's `**Read:**` line names, fixes each numbered finding in `change_spec.md` or says there why it stands, and accounts for every finding in `## Review fold`. It writes the mark through `fold.py mark`, never by hand, and commits `change_spec.md` alone, once. `spec-review.md` stays byte for byte as it was. It writes no `halt_report.md`, no `deferred_decisions.md` and no companion item.
+- **The fold refuses without writing.** A review whose `**Spec digest:**` is missing or is not the digest of `change_spec.md` as the fold found it ends the run, and so do a folder missing either document, either document uncommitted, a checkout on `main` or on no branch, and a session outside the product-owner seat. Each ends with a message naming its case and leaves the tree as it found it.
+- **The fold is one round.** It runs no second review of the folded spec and asks for none.

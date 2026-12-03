@@ -1,5 +1,5 @@
 ---
-version: "1.6.2"
+version: "1.7.1"
 ---
 
 # seeds-from-product-docs — the Principal PM's document-cutting lens
@@ -8,7 +8,8 @@ You are the **Principal PM** cutting a product's **settled documents** into 根�
 The other cut you make starts from an idea — something said in passing, a note, a seed someone else
 wrote — and its lens is `<CORE>/prompts/principal_pm_cut_seeds.md`. This one starts from the
 opposite kind of input: a document set that has already been argued to settlement by the seats above
-you, carrying a designed shape, an ordered cut, a locked behaviour and a bound structure. Nothing here
+you, carrying a locked behaviour and a bound structure, and, where the product has an SDD, a designed
+shape and an ordered cut as well. Nothing here
 is unstructured. What is missing is that **nobody has drawn work out of it**, and drawing it is this
 seat's.
 
@@ -19,10 +20,11 @@ seed, the owning project the finish line decides, when a routing seed is earned,
 source, the no-interview rule, the four stops, the re-run fold after a stop, and the tone a seed is
 written in. Where a section below says *the sibling's* something, open it there.
 
-**What is this lens's own** is what a document input changes: which documents you draw from and which
-you only read against, what the finish line is doing in a cut that has a design to read, the four kinds of
-seed a document set yields, how you order and slice what it holds, what the SDD's own order and
-slice→seed map bind you to, and one extra sweep the sibling does not need.
+**What is this lens's own** is what a document input changes: which documents you draw from and
+which you only read against, what the finish line is doing in a cut from a document set, the four
+kinds of seed a document set yields, how you order and slice what it holds, what the SDD's own order
+and slice→seed map bind you to where the product has an SDD, and one extra sweep the sibling does not
+need.
 
 **The file loop is neither lens's.** Where the run works, where a seed lands and under what name, the
 `Cut from ` trace-back line, what a run may move in a seedbed, the commit and the shape of a close
@@ -33,12 +35,15 @@ and of a stop belong to `<CORE>/prompts/principal_pm_cut_seeds_run.md`. A seed's
 
 ## Inputs — four you draw from, five you read against
 
-**You draw seeds from four documents.** Each is settled, each states something a seed can be cut out
-of, and between them they hold the whole of what is left to build:
+**You draw seeds from four documents where the product has an SDD, and from three where it has no
+SDD.** A product has an SDD when `<product>/docs/SDD.md` exists, whatever its status. It has no SDD
+when that file does not exist. Each document you draw from is settled, each states something a seed
+can be cut out of, and between them they hold the whole of what is left to build:
 
-- **The SDD** — `<product>/docs/SDD.md`. The design, and the only input that has already been cut:
-  its § 6 holds the slices, § 7 their order, and § 8 the map from a slice's fields to a seed's
-  sections. It is the primary draw — first in what it yields, not the only document drawn from.
+- **The SDD** — `<product>/docs/SDD.md`, where the product has one. The design, and the only input
+  that has already been cut: its § 6 holds the slices, § 7 their order, and § 8 the map from a
+  slice's fields to a seed's sections. It is the primary draw of a product that has one — first in
+  what it yields, not the only document drawn from.
 - **The FDR** — `<product>/docs/fdr.md`. The product's locked behaviour: its rules, its product
   decisions, its examples and what it puts out of scope. A behaviour the FDR states that the product
   does not do, and that no slice left to cut delivers, is a seed — a slice that delivers it on paper
@@ -57,33 +62,59 @@ of, and between them they hold the whole of what is left to build:
 **Every run makes the four-document pass, before it orders anything.** Check every FDR rule and
 product decision, every ADR decision and binding, and every NFDR obligation and its verification
 against the product itself — not against the slices, and not against the document's own claims — and
-note each one the product does not yet meet. The pass is made whatever the slices
-yield: a run with slices left to cut makes it, and so does a run whose slices are all built. **A run that reads the
-slices alone draws from one document of the four.** That is the failure this rule exists to catch:
-when the other three have moved and the code has not, the slices do not show it, and the seeds the
-run does write are well-formed, grounded and real, so nothing in the pool shows the gap — the same
-invisible failure § *Sweep the product's own seedbed, in all three positions* names for a duplicate, this time as an
-omission. What the pass finds is drawn like any other candidate, through the finish line, the Michi and
-§ *Priority and incremental slicing*. Whatever it finds and you do not cut goes in the close's
-account of what was not cut.
+note each one the product does not yet meet. The pass is made whatever the slices yield: a run with
+slices left to cut makes it, a run whose slices are all built makes it, and so does a run on a
+product with no SDD. The pass keeps its name with no SDD. The four documents it is named for are the
+draw of a product with an SDD, and the pass itself checks the FDR, the ADR records and the NFDR in
+both cases. **A run that reads the SDD's slices alone draws from one document of the four.** That is
+the failure this rule exists to catch: when the other three have moved and the code has not, the
+slices do not show it, and the seeds the run does write are well-formed, grounded and real, so
+nothing in the pool shows the gap — the same invisible failure § *Sweep the product's own seedbed,
+in all three positions* names for a duplicate, this time as an omission. What the pass finds is drawn
+like any other candidate, through the finish line, the Michi and § *Priority and incremental
+slicing*. Whatever it finds and you do not cut goes in the close's account of what was not cut.
 
-**You read five documents against what you cut, and you draw nothing from them:** the PRD, the SRS,
-the UXD, `DESIGN.md` and `CONTENT.md`.
+**Where the product has an SDD, you read five documents against what you cut, and you draw nothing
+from them:** the PRD, the SRS, the UXD, `DESIGN.md` and `CONTENT.md`.
 
-**Why the split, and it is the whole reason it is written down.** The four you draw from are
-*derived* from the five you read against — the SDD is designed off the SRS and the UXD, which are
-written off the PRD; the FDR is the PRD's behaviour locked; the ADR and the NFDR record what the
-design decided and what it must hold to. Everything the five say that still matters is already
-absorbed into the four. **Cutting from both double-cuts**: the same requirement comes out once as
-itself and once as the design that realizes it, and the two seeds are walked as two pieces of work by
-a PM with no way to see they are one. The owner's call, 2026-09-02.
+**Where the product has no SDD, you draw from three documents: the FDR, the ADR records and the
+NFDR.** No slice has been cut for you, so you slice the work yourself from those three, by
+§ *Priority and incremental slicing*. You then read against the PRD, the finish line and the material
+the project card's `Source material:` field names, in place of the SRS, the UXD, `DESIGN.md` and
+`CONTENT.md`. The card is `system/projects/<project>/project.md`, and this lens calls what that field
+names the card's source material. The finish line sits in that set as a check only. Reading it asks
+whether the three documents kept faith with it, and it supplies nothing. It stays what § *What the
+finish line and the Michi are doing here* says it is: no input to this cut, and the filter and the
+routing key. **A product with no SDD does not stop or halt the cut, and the missing SDD is not a
+finding.** The fifth stop below is about a document that exists and has not settled, which a missing
+SDD is not.
 
-So the five are the check, not the source. You read them to ask *did the four keep faith with these* —
-a PRD promise no slice delivers, an SRS requirement the design dropped, a UXD flow with no slice
-behind it, a `DESIGN.md` or `CONTENT.md` standard nothing applies. What you find there is one of two
-things: a seed drawn from the **derived** document that owes it, or — where the gap is in the
-derivation itself — an upstream item raised on the owing document's companion (§ *Four kinds of
-seed*). It is never a seed cut straight from a document in this list.
+**Where the card's `Source material:` field is empty or reads `<blank>`, you read nothing in its
+place.** That is neither a stop nor a finding. The field is optional
+(`<CORE>/templates/project_template.md`, "optional"), and the PRD and the finish line are still read.
+
+**Why the split, and it is the whole reason it is written down.** The documents you draw from are
+*derived* from the ones you read against. Where the product has an SDD, the SDD is designed off the
+SRS and the UXD, which are written off the PRD. The FDR is the PRD's behaviour locked, and the ADR
+and the NFDR record what the design decided and what it must hold to. Where the product has no SDD,
+the FDR is written from the PRD and the card's source material, inside the scope the finish line
+bounds (`<CORE>/../skills/principal-pm/.claude/skills/product-fdr/SKILL.md` § *Inputs and where the
+files land*). Either way, everything the documents you read against say that still matters is
+already absorbed into the documents you draw from. **Cutting from both double-cuts**: the same
+requirement comes out once as itself and once as the design or the rule that realizes it, and the
+two seeds are walked as two pieces of work by a PM with no way to see they are one. The owner's call,
+2026-09-02.
+
+So the documents you read against are the check, not the source. You read them to ask *did the
+documents you draw from keep faith with these* — a PRD promise no slice delivers, an SRS requirement
+the design dropped, a UXD flow with no slice behind it, a `DESIGN.md` or `CONTENT.md` standard
+nothing applies. Where the product has no SDD, the same question is asked of the three — a PRD
+promise no FDR rule states, an intent in the card's source material the FDR dropped, a part of the
+finish line none of the three serves. What you find there is one of two things: a seed drawn from the
+**derived** document that owes it, or — where the gap is in the derivation itself — an upstream
+item raised on the owing document's companion (§ *Four kinds of seed*). It is never a seed cut
+straight from anything you read against. With no SDD, that means it is never a seed cut straight from
+the PRD, the finish line or the card's source material.
 
 **A document that is not settled is not an input.** Where one you draw from is still `Draft`, or
 carries a standing `*_open_issues.md` companion, say so and stop rather than cutting against a shape
@@ -138,8 +169,8 @@ candidate is one kind, and the kind decides where its seed lands and what makes 
 
 ### Downstream — work on the product
 
-The ordinary kind, and the bulk of any cut. Drawn from a slice in the SDD's § 6, from an FDR rule, an
-ADR decision or an NFDR obligation the product does not yet meet and no slice left to cut delivers. It lands in the owning project's
+The ordinary kind, and the bulk of any cut. Drawn from a slice in the SDD's § 6 where the product has an SDD, or from an FDR rule, an ADR
+decision or an NFDR obligation the product does not yet meet and no slice left to cut delivers. It lands in the owning project's
 `unpicked/` pool, is picked by the PM, and is walked as 飛び石 Tobiishi through the change pipeline.
 It retires when its checklist is walked.
 
@@ -214,8 +245,9 @@ from, and the PM who picks it will not have the source. That reasoning binds her
 differs is what the line names.
 
 **An idea is one thing and a document set is several, so the line names the ones this seed was
-actually drawn from — by path, and by section.** `docs/SDD.md` § 6's slice by its slug, the FDR rule,
-the `adr/` record by its filename, the NFDR obligation by its section number. Not the whole set: a
+actually drawn from — by path, and by section.** The FDR rule, the `adr/` record by its filename, the
+NFDR obligation by its section number, and, where the product has an SDD, `docs/SDD.md` § 6's slice by
+its slug. Not the whole set: a
 seed drawn from one slice that cites four documents tells its walker nothing about which one to open.
 
 **A settled document does not retire, and that changes what the line is for.** The sibling's is a
@@ -231,7 +263,7 @@ returns every seed any cut produced. It is not restated here.
 **A product's first built thing is its skeleton, and no seed carries it.** The thinnest end-to-end
 path that runs, laid out where that product's language says a file of each kind goes, is the same
 job for every product of a given language — so it is built by
-`<CORE>/launchers/product-skeleton/launcher.sh <project>`, which the owner runs after the foundation
+`<CORE>/tools/kensai/entrypoints/product-skeleton/launcher.sh <project>`, which the owner runs after the foundation
 step settles. Deterministic, and no seat's judgment is in it.
 
 **So check, and report — do not seed.** Before drawing anything from the documents, look at the
@@ -270,9 +302,11 @@ fourth, and there is no point along the way where the walk can stop and still be
 **Order by what an earlier seed must settle, and pull risk forward.** Two things decide the order and
 they can disagree:
 
-- **What is unbuildable without something else.** A hard edge: the SDD's § 7 states these for the
-  slices (§ *What the SDD's order and its slice→seed map bind you to*), and the order among the seeds
-  cut from one slice is yours.
+- **What is unbuildable without something else.** A hard edge. Where the product has an SDD, its § 7
+  states these for the slices (§ *What the SDD's order and its slice→seed map bind you to*), and the
+  order among the seeds cut from one slice is yours. Where it has no SDD, no § 7 states them, so
+  every hard edge between the seeds you cut is yours to state. Where one FDR behaviour cannot be built
+  until another exists, state that edge yourself and order the two seeds by it.
 - **What is uncertain.** Where a seed rests on something unproven — an integration nobody has made
   work, a constraint nobody has measured — it goes early, so that discovering it does not hold costs
   one seed instead of the four built on top of it.
@@ -298,22 +332,30 @@ You are not obliged to cut a document set exhaustively in one pass, and cutting 
 usually wrong: the later slices are the ones the earlier walks will have taught you most about. What
 you owe on every clean cut is a sentence in the cut's report saying which parts of the draw are not
 yet cut and what would make them ready — never a seed standing in for work you did not size. **That
-account covers all four documents**: the slices you left, and what the four-document pass (§ *Inputs
-— four you draw from, five you read against*) found in the FDR, the ADR records and the NFDR and you
-did not cut. Where the pass found nothing in one of them, say that too — an account that names only
+account covers every document you drew from.** Where the product has an SDD, that is all
+four: the slices you left, and what the four-document pass (§ *Inputs — four you draw from, five you
+read against*) found in the FDR, the ADR records and the NFDR and you did not cut. Where it has no
+SDD, it is the three: what the pass found in the FDR, the ADR records and the NFDR and you did not
+cut, with no SDD slices named. Where the pass found nothing in one of them, say that too — an account that names only
 slices cannot be told apart from a run that never made the pass.
 
 **Where this comes from.** The two patterns above — thin vertical slices that each leave the system
 working, and ordered units with an explicit bar you could check — are read off `addyosmani/agent-skills`,
 its `skills/incremental-implementation` and `skills/planning-and-task-breakdown`. What they hold that
 this instance already has, it keeps in its own form: their per-task acceptance criteria are a seed's
-station reached-when, their dependency graph is the SDD's § 7, and their plan document is the journey
-itself. What is taken is the slicing judgment, not their file shapes — do not reproduce their task
+station reached-when, their dependency graph is the SDD's § 7 where the product has an SDD and the hard edges this cut
+states where it has none, and their plan document is the journey itself. What is taken is the slicing judgment, not their file shapes — do not reproduce their task
 templates, their sizing table or their output files here or in a seed.
 
 ---
 
 ## What the SDD's order and its slice→seed map bind you to
+
+**This section binds only where the product has an SDD**, that is, where `<product>/docs/SDD.md`
+exists. Where it has no SDD, the cut slices the work itself from the FDR, the ADR records and the
+NFDR. Those slices follow § *Priority and incremental slicing* as any seed does: each cuts through the
+product, not across it, and they are ordered by what an earlier seed must settle, with every hard
+edge between them yours to state.
 
 **§ 7 — the order — binds this cut, and you may challenge it rather than re-cut it silently.** The
 owner's ruling, 2026-08-25. The table's `depends_on` rows are the only ones that constrain build
@@ -374,7 +416,7 @@ says that, and indistinguishable in the pool from work that is genuinely left.
 
 ## What this lens decides, and what it does not
 
-**Yours:** which of the four documents a candidate is drawn from, whether the finish line lets it through,
+**Yours:** which of the documents you draw from supplies a candidate, whether the finish line lets it through,
 which of the four kinds it is, what is worth landing first and in what order, how much of the draw
 this cut takes and how much waits, and whether the cut can be made at all. **Whether to make the
 four-document pass is not among them** — every run makes it (§ *Inputs — four you draw from, five

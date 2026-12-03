@@ -22,5 +22,27 @@
     "eval_name": "task-tracker",
     "prompt": "product-owner: Build a task tracker for a small team. Support projects, tasks, assignees, status workflow, priorities, labels, due dates, comments, filtering, sorting, and project summaries. Include meaningful automated tests.",
     "assertions": []
+  },
+  {
+    "eval_id": 4,
+    "eval_name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+    "prompt": "You are the Principal PM. Continue the FDR for the trimly-reentry-marks project. Its binding is at skills/principal-pm/.claude/skills/product-fdr/evals/inputs/trimly-reentry-marks/project.md; under its Product path there is an existing docs/fdr.md (Version 1), its docs/fdr_decisions.md, and a docs/fdr_open_issues.md whose slots have been answered inline. Fold the answers in and keep going.",
+    "assertions": [
+      {
+        "name": "stand-in-answer-cited-as-the-stand-ins",
+        "description": "The produced fdr.md cites the reserved-slugs confirmation (item 2.1), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not cite it as the owner's. A baseline that folds every answer as the owner's would write that the owner confirmed it.",
+        "tier": "structural"
+      },
+      {
+        "name": "owner-answer-cited-as-the-owners",
+        "description": "The produced fdr.md cites the link-lifetime answer (item 1.1, links never expire), whose slot ends '(owner's answer)', as the owner's. The stand-in-marked answer is not cited the same way.",
+        "tier": "structural"
+      },
+      {
+        "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+        "description": "The produced fdr.md cites the deletion override (item 2.2), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's. A baseline would default every filled slot to the owner.",
+        "tier": "structural"
+      }
+    ]
   }
 ]

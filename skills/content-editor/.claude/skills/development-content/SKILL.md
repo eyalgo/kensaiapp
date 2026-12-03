@@ -3,7 +3,7 @@ name: development-content
 description: Content-editor-posture skill for ongoing work. Takes change_spec.md and change_design.md as primary inputs, with the product's CONTENT.md, the instance's writing bar and the product's existing strings as the standard, and writes change_text.md, the exact words this one change puts in front of a person, one string per state, each verbatim and checked against the product's banned words, so the Developer places them without choosing a word. Runs only when the design's Publishes text line reads yes. Never decides that verdict, never edits a standing rule, never names an identifier or file layout. Run when a change_design.md and tl_instruction.md are on the branch and the design says yes.
 license: MIT
 metadata:
-  version: "1.2.1"
+  version: "1.3.0"
 ---
 
 # Development Content
@@ -85,6 +85,12 @@ this change, never the product's primary checkout.
 ## Workflow
 
 ### Step 1 — Check the posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" content-editor`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 Before reading any input, confirm this session is a `content-editor` session or subagent. If it is
 not, halt `wrong-posture` (§ *Halts*), write no `change_text.md`, and say in one sentence what to

@@ -1,5 +1,5 @@
 ---
-version: "1.4.4"
+version: "1.5.0"
 ---
 
 # Tech Lead role loader
@@ -49,11 +49,14 @@ Skills in the instance's `.claude/skills/` self-trigger by their "Use when" desc
 
 **`development-plan` and `ad-hoc-plan` are both grouped under `skills/tech-lead/`** — the owner's
 call, 2026-10-17, moving `ad-hoc-plan` out of `skills/interactive/`, where the call of 2026-09-18 had
-put it: it gates to you and writes your artifact, so it sits with your seat. A session reaches either
-only after `--add-dir` / `/add-dir` on `skills/tech-lead/`, and a run started by
-`<CORE>/launchers/skill/launcher.sh` is granted it by the launcher, which reads the group off the
-resolved path rather than off the `Agent:` line. The rest of the
-list above is flat and self-triggers by description.
+put it: it gates to you and writes your artifact, so it sits with your seat. A session reaches
+either only after `--add-dir` / `/add-dir` on `skills/tech-lead/`. A run started by hand through
+`<CORE>/launchers/skill/launcher.sh` is granted the group by the launcher, which reads it off the
+resolved path rather than off the `Agent:` line. The change chain's plan step is not granted it: its
+run reads both skills from a copy the agent runner fetched from the journey server before the run
+started (`<CORE>/doctrine/setup/kensaiapp_structure.md` § Shared-tools layer, the
+`<CORE>/tools/agent_run.py` entry). The rest of the list above is flat and self-triggers by
+description.
 
 ## Verification is not yours to call
 

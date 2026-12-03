@@ -1,5 +1,5 @@
 ---
-version: "2.8.2"
+version: "2.10.0"
 ---
 
 # product-prd — the CPO's PRD authoring lens
@@ -261,7 +261,13 @@ exceeds its surface on any axis:
   as it binds a *verified* one. The **date is not the tag's to carry**: the cycle the owner answered
   in holds it in the trail, so a date stamped on the body tag is proof (principle 1), and a fold-date
   there tells a cold reader the choice is fresher than it is besides. The body tag names the record;
-  the record holds when it was answered.
+  the record holds when it was answered. **Who gave the answer is read off the slot, not assumed.**
+  When you fold an answered companion, read the ending of each filled slot. The *owner-confirmed*
+  tag is earned only by a slot ending `(owner's answer)`. A slot ending
+  `(stand-in answer, not the owner's)` is cited as the stand-in's answer — never tagged
+  *owner-confirmed*, never cited as the owner's. A filled slot carrying neither mark is cited as
+  "who gave it unknown" and is never defaulted to the owner. Each of the three is still located at
+  its `trail/prd/cycle-N.md`.
 
 ### 3 — Inheriting a claim is not checking it
 
@@ -322,6 +328,12 @@ your own marks misses the call you forgot to mark, and one keyed on classes of c
 class nobody named — the complement over the inputs is the key that cannot have that hole. What
 makes the same calls surface run after run is that every clause gets the question, not that your
 attention found the right ones.
+
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
 
 ### 5 — Ask what no source mentions
 

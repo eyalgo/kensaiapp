@@ -1,10 +1,10 @@
 ---
 name: product-architecture
-description: Principal Architect-posture skill that records a product's architecture decisions and binds its quality constraints — the append-only decision log under docs/adr/ and the constraint set docs/nfdr.md, written off the settled SRS, SDD and FDR as the second half of the foundation step. Requires Principal Architect posture (halts if invoked outside a principal-architect session or the principal-architect subagent). Non-interactive by design — it derives both records best-effort from the upstream documents, and instead of interviewing live it surfaces everything it can't settle into one companion open-issues file (open issues, choices to confirm) for the owner to answer async. On re-run it consumes the companion, retires the owner's answered file whole to a permanent trail, folds their answers in, and when nothing is left unresolved it clears the companion — its absence means both records are done. An accepted record is never rewritten; a reversal is a new record that supersedes it. The skill resolves where the files land from the project's Product path. Use when authoring, continuing, or revising a product's decision log or constraint set. Do not use for per-change specs (development-specs), per-change design (development-design), the PRD (product-prd), the SRS (product-srs), the SDD (product-sdd), the FDR (product-fdr), or the project's finish line (project-finish-line).
+description: Principal Architect-posture skill that records a product's architecture decisions and binds its quality constraints — the append-only decision log under docs/adr/ and the constraint set docs/nfdr.md, written from the FDR, which it requires, and from the SRS, the SDD, the PRD, the finish line and what the card's Source material line names where the product has them, as the second half of the foundation step. With no SDD it decides how the product is built inside and records that without asking, and it puts to the owner only the choices that set the product's shape or carry a cost, a risk or a limit they would feel. Requires Principal Architect posture (halts if invoked outside a principal-architect session or the principal-architect subagent). Non-interactive by design — it derives both records best-effort from the upstream documents, and instead of interviewing live it surfaces everything it can't settle into one companion open-issues file (open issues, choices to confirm) for the owner to answer async. On re-run it consumes the companion, retires the owner's answered file whole to a permanent trail, folds their answers in, and when nothing is left unresolved it clears the companion — its absence means both records are done. An accepted record is never rewritten; a reversal is a new record that supersedes it. The skill resolves where the files land from the project's Product path. Use when authoring, continuing, or revising a product's decision log or constraint set. Do not use for per-change specs (development-specs), per-change design (development-design), the PRD (product-prd), the SRS (product-srs), the SDD (product-sdd), the FDR (product-fdr), or the project's finish line (project-finish-line).
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.4.0"
+  version: "1.9.0"
   created: "2026-08-30"
   category: product-definition
   tags: adr, nfdr, principal-architect, foundation-step, decision-log, constraint-set
@@ -18,8 +18,9 @@ metadata:
 Author a product's two architecture records: the **decision log** (`<Product path>/docs/adr/`) — one
 append-only file per architecturally significant decision, plus an index — and the **NFDR**
 (`<Product path>/docs/nfdr.md`), the constraint set every later change is verified against. They are
-written from the settled **SRS**, **SDD** and **FDR**, as the second half of the foundation step; the
-FDR beside them is the Principal PM's. The sequence is
+written from the **FDR**, which they require, and from the **SRS**, the **SDD**, the **PRD**, the finish
+line and the card's `Source material:` where the product has them, as the second half of the foundation
+step; the FDR beside them is the Principal PM's. The sequence is
 `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*, which owns it and is not
 restated here.
 
@@ -55,6 +56,12 @@ rows is sequenced after (owner, 2026-08-30).
 
 ## Posture
 
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" principal-architect`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
+
 **Principal Architect role required.** If invoked outside Principal Architect posture (neither a
 `principal-architect:` session nor the `principal-architect` subagent), stop and say:
 *"product-architecture requires Principal Architect posture. Switch? (Open a session with the
@@ -77,6 +84,7 @@ locations (next section); a caller names the **project**, never the paths.
 | `<Product path>/docs/nfdr.md` | The constraint set. | Permanent; one document, **revised in place** and versioned, under provenance. |
 | `<Product path>/docs/architecture_open_issues.md` | The one companion for both records, in the buckets `architecture_open_issues_template.md` defines. Which bucket an item lands in, and how it is led, is the prompt's. | Transient — exists only while something is unresolved. **Its absence is the done signal.** |
 | `<Product path>/docs/trail/architecture/cycle-<N>.md` | Each answered companion, retired whole. | Permanent. |
+| `<Product path>/docs/architecture_decisions.md` | The decisions document: each decision an ADR record or an NFDR entry traces to that no other document the run read states, one entry per decision, headed `## D-<n> — <short title>` and cited as `architecture_decisions.md D-<n>`. Written only for a product missing the SRS, the SDD or both, and only when at least one trace cites it; how an entry is shaped, its status, and which entries go to the owner are the prompt's. | Permanent once written. `<n>` is one higher than the highest entry on disk, and an entry is never renumbered, removed or reused, because a record's or an entry's trace cites it by number. |
 
 **The append-only rule is a mechanic, and it is this file's to enforce.** *Why* the history is worth
 protecting is the prompt's; *what the loop may touch on disk* is here. On any run:
@@ -129,26 +137,49 @@ the skill's job; the owner never manages it.
 
 ## Inputs and where the files land
 
-- **The SRS, the SDD and the FDR** — the three documents both records are written from. Read each in
-  full, status line included. Their locations are the skills that wrote them to name — resolve each
-  path from `<CORE>/../skills/cto/.claude/skills/product-srs/SKILL.md`, `<CORE>/../skills/cto/.claude/skills/product-sdd/SKILL.md` and
-  `<CORE>/../skills/principal-pm/.claude/skills/product-fdr/SKILL.md`, never from a path remembered here. **All three must exist:
-  if any is missing at its resolved path, halt and report which** — every entry carries an upstream
-  trace tag, and with a source absent there is nothing to trace to.
+- **The FDR** — the one document both records cannot be written without. Read it in full, status line
+  included. Its location is the skill that wrote it to name — resolve the path from
+  `<CORE>/../skills/principal-pm/.claude/skills/product-fdr/SKILL.md`, never from a path remembered here.
+  **If the FDR is missing at its resolved path, halt and report that the FDR is missing.** No other
+  missing document halts the run.
+- **The SRS and the SDD** — read each in full, status line included, when it is present at its
+  resolved path. Resolve the two paths from `<CORE>/../skills/cto/.claude/skills/product-srs/SKILL.md`
+  and `<CORE>/../skills/cto/.claude/skills/product-sdd/SKILL.md`, never from a path remembered here.
+  **The absence of either, or of both, does not halt the run.** Every record and entry still traces to
+  a document that exists, by the prompt's § *Every constraint is traced, and named-verifiable*. What
+  each input contributes, which wins where two disagree, and what the run works from where the SRS or
+  the SDD is absent are the prompt's § *Inputs you work from, and their authority order*. Where there is
+  no SDD, the seat decides how the product is built inside and puts to the owner only the choices that
+  are theirs, as the prompt's § *With no SDD, you ask the owner only their own choices* sets.
 
   **A status is read and recorded, never demanded** — the rule and the one form it is recorded in are
   `<CORE>/doctrine/governance/unsettled_inputs.md`'s, for every document in the chain. What is this
   skill's: **no step here gates on `Locked`, on `Settled`, or on the absence of any marker.** The
-  pre-flight asks whether the inputs *exist*, and nothing else about their content.
+  pre-flight asks whether the FDR *exists*, and nothing else about any document's content.
+- **The PRD** — read it in full, status line included, **when it exists**. Its location is the skill
+  that wrote it to name — resolve the path from `<CORE>/../skills/cpo/.claude/skills/product-prd/SKILL.md`,
+  never from a path remembered here. Its absence does not halt the run: an FDR cannot exist without
+  one, so the FDR's own halt already covers the case.
 - **`system/projects/<name>/finish_line.md`** — the project's finish line, beside the card below. Read it
   in full; it is the scope boundary, not a source of constraint. **Its absence does not halt the
   run** — neither does a file still carrying the placeholder `project-stamp` stamps. The state
   reaches the owner through the companion.
+- **The card's `Source material:` line** — the product-intent source the card points at
+  (`<CORE>/templates/project_template.md`). Every run reads the PRD, the finish line and every folder
+  and file the card's `Source material:` line names. Resolve each entry the way **Path resolution**
+  below resolves `Product path:` — a relative path from the instance root, an absolute path as
+  written — and read a leading `~/` as the home directory. Read a folder by listing it and reading the
+  documents it holds, skipping binary assets, as for the product's `docs/` folder. Read a file in
+  full. An entry whose resolved path is missing, and an entry the run cannot open as a folder or a
+  file, such as a link, each is named in the Step 4 close report as the card writes it.
+  A line that is absent, empty or still `<blank>` adds no input. **None of these halts the run.** What
+  the material contributes, and where it gives way to the PRD, is the prompt's § *Inputs you work
+  from, and their authority order*.
 - **`system/projects/<name>/doctrine/`** — the project's own doctrine, if the folder holds anything,
   and the engineering doctrine it points at. A default the run applies comes from here, cited. An
   empty or absent folder is silence, not a halt.
 - **The product's `docs/` folder** — read it by **listing the directory**, not by recalling a set of
-  filenames. Beyond the three inputs and this loop's own files, whatever else the folder holds is
+  filenames. Beyond the documents named above and this loop's own files, whatever else the folder holds is
   input the run is entitled to: the trails of owner answers on the upstream documents, the UXD, the
   design and verbal language where they exist, anything a later round adds. Which supersedes which is
   the prompt's § *Inputs you work from*. Skip binary assets. Enumerating rather than naming is
@@ -181,13 +212,19 @@ Identify the target project and read:
   relative path; for an absolute one, `git -C "<Product path>" rev-parse --show-toplevel`, because a
   product with its own repo need not sit at that repo's root. If more than one project exists and the
   target is ambiguous, halt and report the candidates.
-- the **SRS, the SDD and the FDR**, at the paths resolved under *Inputs and where the files land* —
-  each in full, and note the status each carries for the trace tags. **All three must be on the
-  record:** run `git -C <repo> status --porcelain -- <the three resolved paths>`; any output halts
-  the run, naming the file, for the owner to commit or discard it before re-running. This asks about
-  the git state of the source, never about its status line — the two are different questions and only
-  the first is a gate. It matters more here than anywhere upstream: an accepted record can never be
-  rewritten, so a record derived from text the owner later discards is permanent and wrong.
+- the **FDR**, and the **SRS** and the **SDD** where each is present, at the paths resolved under
+  *Inputs and where the files land* — each in full, and note the status each carries for the trace
+  tags. **Each one read must be on the record:** run
+  `git -C <repo> status --porcelain -- <the FDR's resolved path, and the SRS's and the SDD's where present>`;
+  any output halts the run, naming the file, for the owner to commit or discard it before re-running.
+  An absent SRS or SDD is not named in that command, so it is never reported as uncommitted and never
+  halts the run. This asks about the git state of the source, never about its status line — the two
+  are different questions and only the first is a gate. It matters more here than anywhere upstream:
+  an accepted record can never be rewritten, so a record derived from text the owner later discards
+  is permanent and wrong.
+- the **PRD**, where it is present, and the card's **`Source material:`** entries — each read as
+  *Inputs and where the files land* says. An entry that is missing or cannot be opened goes in the
+  close report, never a halt.
 - `<Product path>/docs/adr/` — **list it and read every record**, including superseded ones. This is
   the settled baseline, it gives you the next record number, and a decision already recorded must not
   be recorded twice under a new number.
@@ -196,6 +233,10 @@ Identify the target project and read:
   prompt's stability rule holds against re-derivation; none here means this run is a first authoring.
 - `<Product path>/docs/architecture_open_issues.md` — the existing companion, if any. **This is the
   loop's re-entry point:** the owner's inline answers are read here.
+- `<Product path>/docs/architecture_decisions.md` — the decisions document, if any. A settled record's
+  or entry's trace can cite one of its entries, so folding an answer into that record or entry
+  (the prompt's § *Two lifecycles, and never confuse them*) cannot be done without it, and the next
+  entry's number is one higher than the highest entry it already holds.
 - `<Product path>/docs/trail/architecture/` — every answer the owner has already given, and their
   reasoning. Read it: a value the owner set in an earlier cycle is authorized, and changing it needs
   a fresh authorization. It also gives you the next cycle number.
@@ -221,8 +262,9 @@ Derive or revise the records by applying the authoring prompt
 `nfdr_template.md` for the constraint set. Write the companion from
 `architecture_open_issues_template.md`. This step restates none of the prompt's thinking.
 
-**Order within the step matters, because the second output derives from the first.** Write or update
-the records first, then the index over them, then the constraint set — whose entries trace to the
+**Order within the step matters, because the second output derives from the first.** Where this run
+writes the decisions document, write it before the records, because a record's trace cites its entry.
+Write or update the records first, then the index over them, then the constraint set — whose entries trace to the
 records this run just wrote. A constraint set written first would trace to records that do not exist
 yet, which is the shape of an invented requirement.
 
@@ -263,7 +305,10 @@ halt between Step 2 and Step 3 included — ever leaves an empty companion behin
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
 its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject/body, the
-directional). The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays the whole
+trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
 *shape*. What follows is only the values product-architecture feeds it.
 
@@ -284,6 +329,10 @@ directory, `<Product path>/docs` expressed relative to `<repo>`.
 - `--add <D>/adr/README.md` — on any run that wrote or restatused a record, since the index is its
   projection.
 - `--add <D>/nfdr.md` — always, on any run that builds a commit.
+- `--add <D>/architecture_decisions.md` — only if this run wrote or changed the decisions document, in
+  the same `--add` as the records and `nfdr.md`, so the commit that adds a trace to one of its entries
+  also carries the entry. A run whose every record and entry traces to another document writes none
+  and stages none.
 - The companion, exactly one of: `--add <D>/architecture_open_issues.md` (something is unresolved) ·
   `--rm <D>/architecture_open_issues.md` (nothing unresolved *and* one existed at intake — its
   removal is the done signal) · **neither** (nothing unresolved and none existed). The owner answers
@@ -296,7 +345,7 @@ directory, `<Product path>/docs` expressed relative to `<repo>`.
 `principal-architect` agent (the usual path — the subagent, or a `--bg` run launched
 `--agent principal-architect`); from an interactive `principal-architect:` session with no agent
 named, `--role "Principal Architect" --skill product-architecture` instead. Both derive
-`Role: Principal Architect`.
+`Role: Principal Architect`, and either one goes with `--reasoning-effort`, as above.
 
 **And `--prompt product-architecture/rich`**, naming the body this skill is the carrier for. A thin skill over a fat prompt is recorded by both lines and neither implies the other (`<CORE>/doctrine/governance/commit_format.md` § *`Prompt-Version:` trailer*); it takes the bare name, never a path.
 
@@ -319,6 +368,8 @@ Report:
 - **any constraint whose `verified by:` is a review gate rather than a machine check**, with the
   reason each gave. This is the run's own honesty surface: the prompt makes class 2 a downgrade that
   must be argued, and the report is where the owner sees how many were argued rather than checked;
+- each `Source material:` entry the run could not resolve or open, as the card writes it — left out
+  when every entry resolves;
 - the **loop status**, exactly one of:
   - **DONE** — no open-issues file remains. Nothing is unresolved; both records are complete.
   - **CLOSING** — the owner's answers resolve everything, but the companion is dirty, so this run was

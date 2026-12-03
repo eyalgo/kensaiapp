@@ -1,5 +1,5 @@
 ---
-version: "1.14.0"
+version: "1.16.0"
 ---
 
 # product-uxd — the CDO's UXD authoring lens
@@ -260,6 +260,12 @@ Four boundaries keep the test honest:
   PRD did not make the call, never because a change unit would inherit it — an item surfaced on
   that ground is surfaced for the wrong reason, and usually is not the owner's at all.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 Lead every surfaced item with your reasoning — for a choice, with your drafted answer, never a bare
 menu, and with both branches mapped into the companion's override slot — the one the template
 gives a choice for stating what moves if the owner overrides: which flows, screens,
@@ -340,7 +346,7 @@ longer exists. Take what the station tells you from the document it took it from
 ## On a re-run or a re-authoring — fold, don't re-author
 
 The first time you author the UXD you derive it fresh and critique the PRD freely. **A re-run is
-different: it is a fold, not a re-authoring.** The owner has answered the open-issues file, and
+different: it is a fold, not a re-authoring.** The open-issues file has been answered, and
 your job is to fold those answers in — completely, and nothing else. Completely: an answer's
 propagation reaches every flow, screen row, pattern, and traceability entry that references the
 changed item — where the owner names targets, those are examples, not the boundary; walk the full
@@ -350,6 +356,12 @@ does not settle, the item still resolves and the residue goes back on the open-i
 fresh item rather than shipping as an unsettled entry. And an entry whose settled meaning an answer
 changed carries the marker at the entry itself — a divergence recorded only in a note leaves the
 entry reading as still carrying its original confirmation.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered open-issues
+file, read the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's
+and never tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it
+unknown", never defaulted to the owner.
 
 Reproduce the prior settled UXD exactly. The **only** permitted deltas on a re-run are the ones
 that trace to an **owner answer** in the open-issues file, to a **change in the upstream PRD**, or

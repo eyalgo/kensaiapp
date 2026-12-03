@@ -21,16 +21,22 @@ import shlex
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
+from unittest.mock import call, create_autospec
 
 import pytest
 
 import behave_run
+import chain
 import chain_development as cd
 import completion_shim
+import create_change_worktree
+import development_path
 import gate_suite
 from instance_test_support import scratch_instance
 import product_checkout
+import test_gate_suite as gate_suite_tests
 import providers
+import seed_route
 import skill_path
 import walk_stop
 from test_providers import (COPY_COMMAND, DELIVERED_TEXT, EXAMPLE_FILE, ProviderText, edited_text,
@@ -77,6 +83,10 @@ class FakeFiles:
 
     def replace(self, source: str, destination: str) -> None:
         self.files[os.path.normpath(destination)] = self.files.pop(os.path.normpath(source))
+
+    def real_path(self, path: str) -> str:
+        """An in-memory tree holds no links, so a path resolves to itself."""
+        return os.path.normpath(path)
 
 
 class FakeGit:
@@ -222,9 +232,9 @@ BRANCH_CHANGE = f"{WORKTREE}/{CHANGE_REL}"
 MARKER = ("a1b2c3", f"developer: {KEY} — implementation complete")
 # The report `changelog-line` commits on the change branch: its committed presence is that step.
 CHANGELOG_REPORT_PATH = f"{CHANGE_REL}/changelog-report.md"
-# The closing marker's body, the shape `.claude/skills/development-implementation/SKILL.md`
-# Step 3 declares — both never-omitted lines, so a landed "implementation" step reads as the
-# green, language-resolved case unless a test overrides `git.bodies[MARKER[0]]` itself.
+# The closing marker's body, after `.claude/skills/development-implementation/SKILL.md`
+# § *Commit forms*, so a landed "implementation" step reads as the language-resolved case unless
+# a test overrides `git.bodies[MARKER[0]]` itself.
 # The environment line a closing marker and a passing report each carry (CP-628).
 ENVIRONMENT_LINE = "Environment: owners-mac — no CI"
 MARKER_BODY = ("Suite: green\n\nLanguage resolution:\n- python — declared in project.md\n\n"
@@ -239,9 +249,16 @@ PRODUCERS = ("development-specs", "development-design", "development-plan",
 # The header line `development-design` stamps, and the whole design a walk needs to pass the
 # content step without a launch. Every fixture that lands a design carries it, so a walk that is
 # not about the content step makes the launches it made before the step existed.
-NO_TEXT_DESIGN = "# Change Design\n\n**Behaviour:** changing\n**Publishes text:** no\n"
+# The plan line `development-design` stamps beside it: the plan step runs on `yes` and is passed on
+# `no`, so a fixture that walks a full-lane change past the plan carries a `yes`.
+PLAN_YES = "**Needs a plan:** yes — the build is ordered across several parts\n"
+PLAN_NO = "**Needs a plan:** no — the design names the one function and its test\n"
+NO_TEXT_DESIGN = ("# Change Design\n\n**Behaviour:** changing\n**Publishes text:** no\n"
+                  + PLAN_YES)
 TEXT_DESIGN = ("# Change Design\n\n**Behaviour:** changing\n"
-               "**Publishes text:** yes — the glossary page\n")
+               "**Publishes text:** yes — the glossary page\n" + PLAN_YES)
+NO_PLAN_NO_TEXT_DESIGN = ("# Change Design\n\n**Behaviour:** changing\n"
+                          "**Publishes text:** no\n" + PLAN_NO)
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -294,21 +311,40 @@ def audited_git(skills=PRODUCERS, marker=True) -> FakeGit:
 
 def test_the_steps_walk_the_pipeline_in_the_workflows_order():
     assert [entry.id for entry in cd.CHANGE_STEPS] == [
-        "specs", "red-behaviour", "design", "plan", "content", "implementation", "changelog",
-        "code-integrity", "security", "audit", "seal"]
+        "specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan", "content",
+        "implementation", "changelog", "code-integrity", "security", "audit", "seal"]
+
+
+def test_the_new_steps_are_the_review_and_the_fold_run_by_the_product_owner():
+    """CP-1678: the two steps after `specs`. The review is a fresh run of `change-blind-review`
+    and the fold is `development-specs` again; both take the key and both gate."""
+    ids = [entry.id for entry in cd.CHANGE_STEPS]
+    review, fold = step("spec-review"), step("spec-fold")
+
+    assert ids.index("spec-review") == ids.index("specs") + 1
+    assert ids.index("spec-fold") == ids.index("red-behaviour") - 1
+    assert (review.skill, review.role, review.takes_key, review.gates) == (
+        "change-blind-review", "product-owner", True, True)
+    assert (fold.skill, fold.role, fold.takes_key, fold.gates) == (
+        "development-specs", "product-owner", True, True)
+    assert (review.evidence, fold.evidence) == (cd.Evidence.SPEC_REVIEWED,
+                                                cd.Evidence.SPEC_FOLDED)
 
 
 def test_providers_steps_holds_one_content_entry_and_the_rest_unchanged():
     """CP-433: the delivered file carries one `content` entry naming a provider the file
-    accepts, and the twelve others keep the values they had; QA's step is one of the twelve."""
+    accepts, and every other step keeps the value it had; QA's step is one of them, and the
+    spec's review and fold (CP-1692) are two more, both `claude`."""
     steps = tomllib.loads(EXAMPLE_FILE.read_text(encoding="utf-8"))["steps"]
 
     assert steps.pop("content") in {"claude", "codex", "gemini"}
     assert steps.pop("red-behaviour") == "claude"
-    assert steps == {"station": "claude", "open": "claude", "specs": "claude",
-                     "design": "claude", "plan": "claude", "implementation": "claude",
-                     "changelog": "claude", "code-integrity": "claude", "security": "claude",
-                     "audit": "claude", "seal": "claude", "refine": "claude"}
+    assert steps == {"route": "claude", "route-review": "claude", "route-fix": "claude",
+                     "station": "claude", "open": "claude", "specs": "claude",
+                     "spec-review": "claude", "spec-fold": "claude", "design": "claude",
+                     "plan": "claude", "implementation": "claude", "changelog": "claude",
+                     "code-integrity": "claude", "security": "claude", "audit": "claude",
+                     "seal": "claude", "refine": "claude"}
 
 
 def test_every_step_names_a_skill_that_declares_an_unattended_launch():
@@ -339,6 +375,8 @@ def test_every_step_declares_its_responsible_role():
     `run_telemetry.sh` stamps as `kensai.role` on every launch (CP-1)."""
     assert {entry.id: entry.role for entry in cd.CHANGE_STEPS} == {
         "specs": "product-owner",
+        "spec-review": "product-owner",
+        "spec-fold": "product-owner",
         "red-behaviour": "qa",
         "design": "architect",
         "plan": "tech-lead",
@@ -356,14 +394,14 @@ def test_every_step_declares_its_responsible_role():
 
 
 def test_the_change_steps_are_the_two_journey_moves_ahead_of_the_pipeline_and_the_refine_after():
-    """`walk` walks the same pipeline `change` does, entered two steps
-    earlier — the station the change reaches, then the change request itself — and re-reads the
-    route once the seal lands."""
+    """`walk` walks the same pipeline `change` does, entered five steps earlier — the route's
+    re-cut, its blind review and the re-cut that folds it, the station the change reaches, then the
+    change request itself — and re-reads the route once the seal lands."""
     assert [entry.id for entry in cd.WALK_STEPS] == [
-        "station", "open",
-        "specs", "red-behaviour", "design", "plan", "content", "implementation", "changelog",
-        "code-integrity", "security", "audit", "seal", "refine"]
-    assert cd.WALK_STEPS[2:-1] == cd.CHANGE_STEPS
+        "route", "route-review", "route-fix", "station", "open",
+        "specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan", "content",
+        "implementation", "changelog", "code-integrity", "security", "audit", "seal", "refine"]
+    assert cd.WALK_STEPS[5:-1] == cd.CHANGE_STEPS
 
 
 def test_the_refine_step_runs_as_the_pm_and_takes_the_sealed_units_key():
@@ -380,7 +418,7 @@ def test_the_two_journey_steps_run_as_the_pm_and_take_no_key():
     creates it. `skills/pm/.claude/skills/{shukuba-open,tobiishi-open}/launcher.md` both
     declare `**Arguments:** <project>`."""
     assert {entry.id: (entry.skill, entry.role, entry.takes_key)
-            for entry in cd.WALK_STEPS[:2]} == {
+            for entry in cd.WALK_STEPS[3:5]} == {
         "station": ("shukuba-open", "pm", False),
         "open": ("tobiishi-open", "pm", False),
     }
@@ -821,18 +859,6 @@ def test_another_changes_pause_is_not_this_changes_pause():
     assert reader(git=git).paused_after(layout(), PRODUCT) is None
 
 
-def test_a_suite_line_quoted_elsewhere_in_the_body_is_not_the_declaration():
-    """A `Developer Review Notes` line that quotes an earlier draft's `Suite: red` must not be
-    read as the declaration — only a line whose own stripped form starts with the literal
-    `Suite:` prefix counts."""
-    body = ("Suite: green\n\n"
-            "Developer Review Notes:\n"
-            '- earlier draft read "Suite: red" before the fix — reason: …\n')
-    git = FakeGit(commits={KEY: [MARKER]}, bodies={MARKER[0]: body})
-
-    assert reader(git=git).suite_verdict(layout()) == "green"
-
-
 def test_an_audit_is_done_when_its_own_branch_carries_its_findings_file():
     disk = reader(git=audited_git(skills=("development-design",)))
 
@@ -855,11 +881,17 @@ def test_the_seal_is_done_when_the_change_sits_in_the_trail_on_main():
 # --- where a walk enters ----------------------------------------------------------------------
 
 
+# The card every disk past a step holds on `main`: a product with no suite, so the close passes
+# its suite part with no run. A test about the close writes its own card over it.
+CARD_ON_MAIN = f"{INSTANCE}/system/projects/{PROJECT}/project.md"
+SUITELESS_CARD = "# Project Context\n\n**Test command:** none\n"
+
+
 def _through(step_id: str) -> tuple[dict, FakeGit]:
     """The disk as it stands once every step up to and including `step_id` has landed."""
     order = [entry.id for entry in cd.CHANGE_STEPS]
     landed = set(order[:order.index(step_id) + 1]) if step_id else set()
-    files = {f"{TOBIISHI}/{KEY}/change_request.md": "req"}
+    files = {f"{TOBIISHI}/{KEY}/change_request.md": "req", CARD_ON_MAIN: SUITELESS_CARD}
     for landed_id, artifact in (("specs", "change_spec.md"), ("design", "change_design.md"),
                                 ("plan", "tl_instruction.md"),
                                 ("code-integrity", "code-integrity-report.md"),
@@ -872,12 +904,29 @@ def _through(step_id: str) -> tuple[dict, FakeGit]:
                       marker="implementation" in landed)
     if "changelog" in landed:
         git.paths.setdefault(KEY, set()).add(CHANGELOG_REPORT_PATH)
+    if "spec-review" in landed:
+        _commit_a_review_that_found_none(files, git)
     return files, git
+
+
+def _commit_a_review_that_found_none(files, git) -> None:
+    """The review `spec-review` leaves on the branch: it describes the spec as it stands, found
+    nothing, and is committed — so `spec-review` has landed and `spec-fold` owes nothing."""
+    spec = files[f"{BRANCH_CHANGE}/change_spec.md"] if isinstance(files, dict) else (
+        files.read_text(f"{BRANCH_CHANGE}/change_spec.md"))
+    review = f"{BRANCH_CHANGE}/spec-review.md"
+    review_text = _review_of(spec)
+    if isinstance(files, dict):
+        files[review] = review_text
+    else:
+        files.write_text(review, review_text)
+    git.paths.setdefault(KEY, set()).add(f"{CHANGE_REL}/spec-review.md")
 
 
 @pytest.mark.parametrize("landed_through, entry", [
     (None, "specs"),
-    ("specs", "design"),
+    ("specs", "spec-review"),
+    ("spec-fold", "design"),
     ("design", "plan"),
     ("plan", "implementation"),
     ("implementation", "changelog"),
@@ -897,6 +946,215 @@ def test_a_sealed_change_has_no_entry_step():
     files[f"{TOBIISHI}/trail/{KEY}/change_request.md"] = "sealed"
 
     assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS) is None
+
+
+# --- the spec's owed move: the review and the fold -----------------------------------------------
+
+_SPEC = "# Change Spec\n\n**Date:** 2026-11-20\n\n## Rules\n\n- **CP-1:** a rule\n"
+_SPEC_FILE = f"{BRANCH_CHANGE}/change_spec.md"
+_REVIEW_FILE = f"{BRANCH_CHANGE}/spec-review.md"
+_REVIEW_REL = f"{CHANGE_REL}/spec-review.md"
+_REVIEW_STEP = cd.Step("spec-review", "change-blind-review", "product-owner",
+                       cd.Evidence.SPEC_REVIEWED, "spec-review.md")
+_FOLD_STEP = cd.Step("spec-fold", "development-specs", "product-owner", cd.Evidence.SPEC_FOLDED,
+                     "change_spec.md")
+
+
+def _with_the_spec_steps() -> tuple[cd.Step, ...]:
+    """`CHANGE_STEPS` with the review and the fold directly after `specs`."""
+    rest = [entry for entry in cd.CHANGE_STEPS if entry.id not in ("spec-review", "spec-fold")]
+    return (rest[0], _REVIEW_STEP, _FOLD_STEP, *rest[1:])
+
+
+def _review_of(spec: str, findings: str = "none") -> str:
+    return (f"# Spec review\n\n**Spec digest:** {seed_route.document_digest(spec)}\n"
+            f"**Findings:** {findings}\n")
+
+
+def _spec_disk(*, spec: str | None = _SPEC, review: str | None = None,
+               committed: bool = False) -> tuple[dict, FakeGit]:
+    """A branch holding the spec and, when given, its review, committed or only on disk."""
+    files = {f"{TOBIISHI}/{KEY}/change_request.md": "req"}
+    if spec is not None:
+        files[_SPEC_FILE] = spec
+    if review is not None:
+        files[_REVIEW_FILE] = review
+    return files, FakeGit(paths={KEY: {_REVIEW_REL}} if committed else None)
+
+
+def _folded(review: str, spec: str = _SPEC) -> str:
+    """The spec after a fold run: edited, and marked folded against `review`."""
+    return seed_route.mark_folded(spec + "\n- a fix the fold made\n", review, found=spec)
+
+
+def test_the_specs_owed_move_is_read_from_the_branch_folder():
+    assert reader(*_spec_disk()).spec_owed(layout()) is seed_route.SpecMove.REVIEW
+    assert reader(*_spec_disk(review=_review_of(_SPEC, "2"))).spec_owed(
+        layout()) is seed_route.SpecMove.FOLD
+    assert reader(*_spec_disk(review=_review_of(_SPEC, "none"))).spec_owed(layout()) is None
+
+
+def test_a_branch_with_no_spec_reads_as_the_review_owed():
+    files, git = _spec_disk(spec=None, review=_review_of(_SPEC))
+
+    assert reader(files, git).spec_owed(layout()) is seed_route.SpecMove.REVIEW
+
+
+def test_spec_review_is_done_only_with_the_review_committed():
+    review = _review_of(_SPEC, "2")
+
+    assert not reader(*_spec_disk(review=review)).is_done(layout(), _REVIEW_STEP)
+    assert reader(*_spec_disk(review=review, committed=True)).is_done(layout(), _REVIEW_STEP)
+    assert not reader(*_spec_disk(committed=True)).is_done(layout(), _REVIEW_STEP)
+    other = _review_of("another spec\n", "none")
+    assert not reader(*_spec_disk(review=other, committed=True)).is_done(layout(), _REVIEW_STEP)
+
+
+def test_spec_review_is_done_for_a_folded_spec_whatever_its_reviews_commit_state():
+    review = _review_of(_SPEC, "2")
+    files, git = _spec_disk(spec=_folded(review), review=review)
+
+    assert reader(files, git).is_done(layout(), _REVIEW_STEP)
+
+
+def test_spec_fold_is_done_only_when_nothing_is_owed():
+    review = _review_of(_SPEC, "2")
+
+    assert not reader(*_spec_disk(review=review, committed=True)).is_done(layout(), _FOLD_STEP)
+    assert not reader(*_spec_disk()).is_done(layout(), _FOLD_STEP)
+    assert reader(*_spec_disk(spec=_folded(review), review=review)).is_done(layout(), _FOLD_STEP)
+    for none in ("none", "0"):
+        assert reader(*_spec_disk(review=_review_of(_SPEC, none))).is_done(layout(), _FOLD_STEP)
+
+
+def test_the_four_pass_lines_name_what_was_read():
+    review = _review_of(_SPEC, "2")
+    named = f"**Review folded:** {seed_route.review_hash(review)}"
+    folded = reader(*_spec_disk(spec=_folded(review), review=review))
+    described = reader(*_spec_disk(review=review, committed=True))
+
+    assert folded.spec_pass_line(layout(), _REVIEW_STEP) == f"spec-review passed — {named}"
+    assert described.spec_pass_line(layout(), _REVIEW_STEP) == (
+        "spec-review passed — spec-review.md describes change_spec.md")
+    assert folded.spec_pass_line(layout(), _FOLD_STEP) == f"spec-fold passed — {named}"
+    for none in ("none", "0"):
+        found_none = reader(*_spec_disk(review=_review_of(_SPEC, none), committed=True))
+        assert found_none.spec_pass_line(layout(), _FOLD_STEP) == (
+            "spec-fold passed — **Findings:** none")
+
+
+def test_the_entry_is_the_spec_review_when_the_branch_holds_only_the_spec():
+    entry = reader(*_spec_disk()).entry_step(layout(), _with_the_spec_steps())
+
+    assert entry.id == "spec-review"
+
+
+def test_the_entry_is_the_spec_fold_when_only_the_fold_is_owed():
+    files, git = _spec_disk(review=_review_of(_SPEC, "2"), committed=True)
+
+    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "spec-fold"
+
+
+def test_the_entry_skips_both_steps_after_a_committed_review_that_found_none():
+    files, git = _spec_disk(review=_review_of(_SPEC, "none"), committed=True)
+
+    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "design"
+
+
+def _past_the_spec(later: str) -> tuple[dict, FakeGit]:
+    """A branch holding the spec, no review, and the evidence a later step's run left."""
+    files, git = _spec_disk()
+    paths = git.paths.setdefault(KEY, set())
+    if later == "qa-record":
+        paths.add(f"{CHANGE_REL}/qa_record.md")
+    elif later in ("design", "plan", "content", "integrity", "security"):
+        artifact = {"design": "change_design.md", "plan": "tl_instruction.md",
+                    "content": "change_text.md", "integrity": "code-integrity-report.md",
+                    "security": "security-report.md"}[later]
+        files[f"{BRANCH_CHANGE}/{artifact}"] = "x"
+    elif later == "marker":
+        audited = audited_git(skills=())
+        git.commits, git.bodies = audited.commits, audited.bodies
+    elif later == "changelog":
+        paths.add(CHANGELOG_REPORT_PATH)
+    elif later == "audit":
+        git.paths.update(audited_git().paths)
+    elif later == "sealed":
+        files[f"{TOBIISHI}/trail/{KEY}/change_request.md"] = "sealed"
+    return files, git
+
+
+@pytest.mark.parametrize("later", ["qa-record", "design", "plan", "content", "marker", "changelog",
+                                   "integrity", "security", "audit", "sealed"])
+def test_a_change_already_past_the_two_steps_is_not_entered_at_either(later):
+    files, git = _past_the_spec(later)
+
+    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps())
+
+    assert entry is None or entry.id not in ("spec-review", "spec-fold")
+
+
+def test_a_stub_spec_from_ad_hoc_plan_is_never_reviewed():
+    files, git = _spec_disk(spec="# Change Spec\n\n**Planned by:** ad-hoc-plan\n")
+    files[f"{BRANCH_CHANGE}/change_design.md"] = "# Change Design\n\n**Planned by:** ad-hoc-plan\n"
+    files[f"{BRANCH_CHANGE}/tl_instruction.md"] = "plan"
+    without = tuple(entry for entry in _with_the_spec_steps()
+                    if entry.id not in ("spec-review", "spec-fold"))
+
+    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps())
+
+    assert entry == reader(files, git).entry_step(layout(), without)
+    assert entry.id not in ("spec-review", "spec-fold")
+
+
+def test_a_passed_step_is_not_evidence_of_a_later_run():
+    disk = reader(*_spec_disk())
+    qa = step("red-behaviour")
+
+    assert disk.is_done(layout(), qa)  # the card is not behave, so the walk passes QA's step
+    assert not disk.evidence_on_disk(layout(), qa)
+    assert disk.entry_step(layout(), _with_the_spec_steps()).id == "spec-review"
+
+
+def test_a_change_past_the_two_steps_is_not_entered_at_the_fold_it_owes():
+    """CP-1688, "even where CP-1682 answers that a move is owed": the fold is owed — a committed
+    review of the spec as it stands, with findings, and no mark — but the design's run already
+    left `change_design.md`, so the walk enters at neither of the spec's steps."""
+    files, git = _spec_disk(review=_review_of(_SPEC, "2"), committed=True)
+    files[f"{BRANCH_CHANGE}/change_design.md"] = NO_TEXT_DESIGN
+    disk = reader(files, git)
+
+    assert disk.spec_owed(layout()) is seed_route.SpecMove.FOLD
+    assert disk.entry_step(layout(), _with_the_spec_steps()).id == "plan"
+
+
+def test_a_branch_with_the_spec_and_the_design_and_no_review_is_entered_at_the_plan():
+    """The spec's Example for CP-1688: `change_spec.md` and `change_design.md`, no review →
+    entry `plan`, neither new step."""
+    files, git = _spec_disk()
+    files[f"{BRANCH_CHANGE}/change_design.md"] = NO_TEXT_DESIGN
+
+    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "plan"
+
+
+@pytest.mark.parametrize("none", ["none", "0"])
+def test_a_committed_review_that_found_none_passes_the_review_with_the_describes_line(none):
+    """CP-1685: the `spec-review` pass line for a review on disk that describes the spec covers
+    CP-1682 case 4 (no findings) as well as case 5."""
+    disk = reader(*_spec_disk(review=_review_of(_SPEC, none), committed=True))
+
+    assert disk.is_done(layout(), _REVIEW_STEP)
+    assert disk.spec_pass_line(layout(), _REVIEW_STEP) == (
+        "spec-review passed — spec-review.md describes change_spec.md")
+
+
+def test_each_spec_step_names_what_its_run_failed_to_leave():
+    assert cd._missing(layout(), _REVIEW_STEP) == (
+        f"spec-review.md committed on {KEY} in the change folder — its **Spec digest:** line is "
+        "change_spec.md's digest")
+    assert cd._missing(layout(), _FOLD_STEP) == (
+        f"**Review folded:** line in change_spec.md on {KEY} naming the review on disk — "
+        "written by development-specs's fold run")
 
 
 # --- where a halt left its report ---------------------------------------------------------------
@@ -1082,6 +1340,35 @@ class FakeEnvironmentCheck:
         return outcome
 
 
+class FakeWorktrees:
+    """The change worktree port's fake (`ChangeWorktrees`). It holds the branches and worktrees it
+    has made, in memory, and answers as the real adapter does: both there is ready and changes
+    nothing, a branch without its worktree is not ready, and nothing there is made and ready.
+    `outcome` scripts one answer for every `ensure`; `calls` records each change asked about."""
+
+    def __init__(self, *, outcome=None, branches=(), worktrees=()):
+        self.outcome = outcome
+        self.branches = set(branches)
+        self.worktrees = set(worktrees)
+        self.calls: list = []
+        self.made: list[str] = []
+
+    def ensure(self, change):
+        self.calls.append(change)
+        if self.outcome is not None:
+            return self.outcome
+        has_branch, has_worktree = change.key in self.branches, change.key in self.worktrees
+        if has_branch != has_worktree:
+            return cd.WorktreeOutcome(False, f"half-made: branch {change.key} is "
+                                             f"{'there' if has_branch else 'missing'} and its "
+                                             f"worktree is {'missing' if has_branch else 'there'}")
+        if not has_branch:
+            self.branches.add(change.key)
+            self.worktrees.add(change.key)
+            self.made.append(change.key)
+        return cd.WorktreeOutcome(True, "")
+
+
 CORE = "/core"
 PRODUCT = "/product"
 LOGS = f"{INSTANCE}/system/logs"
@@ -1090,9 +1377,27 @@ ENGINE = "/pinned/chain_development.py"
 SKILL_LAUNCHER = f"{CORE}/launchers/skill/launcher.sh"
 
 
+SUITE_COMMAND = "pytest tests/"
+SUITE_ENVIRONMENT = ("Environment: owners-mac — no CI",)
+
+
+def suite_run(status: int = 0, *, issued: bool = True, lines: tuple = SUITE_ENVIRONMENT,
+              first_error: str = "") -> "cd.SuiteRun":
+    return cd.SuiteRun(issued=issued, status=status, environment_lines=lines,
+                       first_error_line=first_error, command=SUITE_COMMAND)
+
+
+def fake_whole_suite():
+    """The close's whole-suite port, answering a green run unless a test scripts another."""
+    port = create_autospec(cd.WholeSuite, spec_set=True, instance=True)
+    port.run.return_value = suite_run()
+    return port
+
+
 def engine_arguments(files: FakeFiles, *, git=None, processes=None, notifier=None, lock=None,
                      environ=None, log=None, steps=None, provider_port=None, process_table=None,
-                     checkout=None, environment_check=None, behave=None, places=None) -> dict:
+                     checkout=None, environment_check=None, behave=None, places=None,
+                     worktrees=None, whole_suite=None) -> dict:
     """Every collaborator the engine is handed, each a fake. `places` is the path tool's `qa`
     target for a change; none is the fixed `qa_places()`."""
     return dict(
@@ -1113,8 +1418,10 @@ def engine_arguments(files: FakeFiles, *, git=None, processes=None, notifier=Non
         checkout=checkout or FakeCheckout(),
         environment_check=environment_check or FakeEnvironmentCheck(),
         behave=behave or FakeBehave(),
+        whole_suite=fake_whole_suite() if whole_suite is None else whole_suite,
         qa_places=places or (lambda change: qa_places()),
         qa_asks=cd.QaAskStore(files, LOGS),
+        worktrees=worktrees or FakeWorktrees(),
     )
 
 
@@ -1133,7 +1440,7 @@ def identity_file(run: str, chain: str = "change") -> str:
 
 
 def fresh_change() -> dict:
-    return {f"{TOBIISHI}/{KEY}/change_request.md": "req"}
+    return {f"{TOBIISHI}/{KEY}/change_request.md": "req", CARD_ON_MAIN: SUITELESS_CARD}
 
 
 def saved(files: FakeFiles) -> dict:
@@ -1198,8 +1505,32 @@ def _launch_provider(processes: "FakeProcesses", index: int = 0) -> str:
     return processes.calls[index]["env"]["KENSAIAPP_AGENT_PROVIDER"]
 
 
+# A picked seed at the seedbed root, as its cutter proposed it and as each route move leaves it,
+# and the seed's blind review (`seed_route`'s marks).
+ROUTE_SEED = f"{INSTANCE}/system/projects/{PROJECT}/journey/nemawashi/2026-11-19_a-picked-seed.md"
+ROUTE_REVIEW = (f"{INSTANCE}/system/projects/{PROJECT}/docs/stations-blind-review/"
+                "2026-11-19_a-picked-seed_review.md")
+PROPOSED_SEED = "# seed\n\n## Stations — dynamic checklist\n\n- [ ] first — a bar\n"
+CUT_SEED = cd.seed_route.mark(PROPOSED_SEED, cd.datetime(2026, 11, 19).date())
+_DIGEST = f"**Route digest:** {cd.seed_route.route_digest(CUT_SEED)}\n"
+REVIEW_WITH_FINDINGS = (f"# Blind review: the route of 2026-11-19_a-picked-seed\n\n{_DIGEST}"
+                        "**Findings:** 2\n")
+REVIEW_WITH_NONE = REVIEW_WITH_FINDINGS.replace("**Findings:** 2", "**Findings:** none")
+# Folded against the review with findings, which the fold names by its hash.
+FOLDED_SEED = cd.seed_route.mark(PROPOSED_SEED, cd.datetime(2026, 11, 19).date(),
+                                 folded=cd.seed_route.review_hash(REVIEW_WITH_FINDINGS))
+# A review of the route as it stood before a re-cut changed its stations.
+STALE_REVIEW = REVIEW_WITH_NONE.replace(cd.seed_route.route_digest(CUT_SEED), "0123456789abcdef")
+
+
 def _entering_at(step_id: str, steps: tuple) -> tuple[dict, "FakeGit"]:
     """A disk from which a start over `steps` enters at `step_id`."""
+    if step_id == "route":
+        return {ROUTE_SEED: PROPOSED_SEED}, FakeGit()
+    if step_id == "route-review":
+        return {ROUTE_SEED: CUT_SEED}, FakeGit()
+    if step_id == "route-fix":
+        return {ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS}, FakeGit()
     if step_id == "station":
         return {}, FakeGit()
     if step_id == "open":
@@ -1209,12 +1540,17 @@ def _entering_at(step_id: str, steps: tuple) -> tuple[dict, "FakeGit"]:
     order = [entry.id for entry in cd.CHANGE_STEPS]
     previous = order[order.index(step_id) - 1] if order.index(step_id) else None
     disk, git = _through(previous)
+    if step_id == "spec-fold":
+        # The review landed and raised findings, so the fold is the step the disk owes.
+        spec = disk[f"{BRANCH_CHANGE}/change_spec.md"]
+        disk[f"{BRANCH_CHANGE}/spec-review.md"] = _review_of(spec, "2")
     if step_id == "content":
         disk[f"{BRANCH_CHANGE}/change_design.md"] = TEXT_DESIGN
     if step_id == "red-behaviour":
         disk[CARD_PATH] = BEHAVE_CARD
         disk[NFDR_PATH] = WAY_IN_NFDR
         disk[f"{BRANCH_CHANGE}/change_spec.md"] = QA_CHANGING_SPEC
+        _commit_a_review_that_found_none(disk, git)
     if steps is cd.WALK_STEPS:
         disk[STATION] = "station"
     return disk, git
@@ -1413,7 +1749,7 @@ def test_a_forced_start_without_the_file_starts(tmp_path):
 
 def test_a_step_launch_reads_the_instance_file_as_edited_after_the_start():
     """CP-484: a step's provider follows an edit made after the start."""
-    walk = Walk(through="specs")
+    walk = Walk(through="spec-fold")
     walk.provider_port.text = edited_text({"steps.plan": "claude"})
     land(walk.files, walk.git, "design")
 
@@ -1426,7 +1762,7 @@ def test_a_step_launch_reads_the_instance_file_as_edited_after_the_start():
 def test_a_step_launch_halts_when_the_instance_file_is_gone():
     """CP-486: removed after the start, the file halts the walk at the step, naming the copy
     command, and nothing is launched."""
-    walk = Walk(through="specs")
+    walk = Walk(through="spec-fold")
     launched = len(walk.processes.calls)
     walk.provider_port.text = None
     land(walk.files, walk.git, "design")
@@ -1456,7 +1792,7 @@ def test_a_copy_sets_design_and_audit_independently():
 def test_an_entry_removed_before_a_launch_halts_the_walk_naming_it():
     """CP-283 (Ex 16): each launch reads the file as it stands; a launch whose entry has gone is
     not made, and the walk stops saying which entry."""
-    walk = Walk(through="specs")
+    walk = Walk(through="spec-fold")
     launched = len(walk.processes.calls)
     walk.provider_port.text = edited_text({"steps.plan": None})
     land(walk.files, walk.git, "design")
@@ -1507,7 +1843,7 @@ def test_an_audit_fan_out_reads_once():
 ])
 def test_a_provider_file_becoming_invalid_halts_before_the_next_step(text, named):
     """CP-283: invalid values, lost files and invalid TOML stop the next launch by name."""
-    walk = Walk(through="specs")
+    walk = Walk(through="spec-fold")
     launched = len(walk.processes.calls)
     walk.provider_port.text = text
     land(walk.files, walk.git, "design")
@@ -1675,7 +2011,8 @@ def test_launch_argv_is_unchanged_by_telemetry_identity():
 
 @pytest.mark.parametrize("landed_through, skill, role", [
     (None, "development-specs", "product-owner"),
-    ("specs", "development-design", "architect"),
+    ("specs", "change-blind-review", "product-owner"),
+    ("spec-fold", "development-design", "architect"),
     ("design", "development-plan", "tech-lead"),
 ])
 def test_every_other_producer_launch_carries_its_role_without_audit_target(
@@ -1936,7 +2273,8 @@ def describe(engine):
 
 @pytest.mark.parametrize("landed_through, entry", [
     (None, "specs"),
-    ("specs", "design"),
+    ("specs", "spec-review"),
+    ("spec-fold", "design"),
     ("plan", "implementation"),
     ("code-integrity", "security"),
     ("security", "audit"),
@@ -2012,8 +2350,12 @@ def test_describe_writes_launches_locks_and_says_nothing():
 # --- advancing on a run's end -------------------------------------------------------------------
 
 
-def land(files: FakeFiles, git: FakeGit, step_id: str, audited: str | None = None) -> None:
-    """Put on the disk exactly what that step leaves when it succeeds."""
+def land(files: FakeFiles, git: FakeGit, step_id: str, audited: str | None = None,
+         reviewed: bool = True) -> None:
+    """Put on the disk exactly what that step leaves when it succeeds. A landed `specs` is, by
+    default, a spec already reviewed: the committed review that found nothing is there too, so
+    the walk passes the review and the fold with no launch and the test's subject lies past them.
+    `reviewed=False` leaves the spec alone, owing its review."""
     artifacts = {"specs": "change_spec.md", "design": "change_design.md",
                  "plan": "tl_instruction.md", "content": "change_text.md",
                  "code-integrity": "code-integrity-report.md",
@@ -2022,6 +2364,12 @@ def land(files: FakeFiles, git: FakeGit, step_id: str, audited: str | None = Non
         content = {"code-integrity": PASSING_REPORT, "security": PASSING_SECURITY_REPORT,
                    "design": NO_TEXT_DESIGN}.get(step_id, "x")
         files.write_text(f"{BRANCH_CHANGE}/{artifacts[step_id]}", content)
+        if step_id == "specs" and reviewed:
+            _commit_a_review_that_found_none(files, git)
+    elif step_id == "spec-review":
+        _commit_a_review_that_found_none(files, git)
+    elif step_id == "spec-fold":
+        pass  # a review that found none leaves nothing to fold: the step has landed already
     elif step_id == "implementation":
         git.commits.setdefault(KEY, []).append(MARKER)
         git.bodies[MARKER[0]] = MARKER_BODY
@@ -2082,7 +2430,8 @@ class Walk:
                      lock=self.lock, steps=self.steps, provider_port=self.provider_port,
                      process_table=self.table, checkout=self.checkout,
                      environment_check=self.environment_check, environ=self.environ,
-                     behave=self.behave, places=self._places)
+                     behave=self.behave, places=self._places, worktrees=self.worktrees,
+                     whole_suite=self.whole_suite)
 
     def _places(self, change):
         """The path tool's answer, counted: a walk whose card does not say `behave` asks none."""
@@ -2090,6 +2439,20 @@ class Walk:
         if self.places_error is not None:
             raise self.places_error
         return qa_places()
+
+    @property
+    def worktrees(self) -> FakeWorktrees:
+        """The change worktree port every engine of this walk is handed, one per walk — made on
+        first use, because some walks are assembled without `__init__`."""
+        return self.__dict__.setdefault("_worktrees", FakeWorktrees())
+
+    @property
+    def whole_suite(self):
+        """The whole-suite port every engine of this walk is handed, one per walk — made on first
+        use, as the worktree port is."""
+        if "_whole_suite" not in self.__dict__:
+            self.__dict__["_whole_suite"] = fake_whole_suite()
+        return self.__dict__["_whole_suite"]
 
     @property
     def places_calls(self) -> list[str]:
@@ -2109,11 +2472,23 @@ class Walk:
 
 def test_a_landed_artifact_launches_the_next_step_with_the_key():
     walk = Walk()
-    land(walk.files, walk.git, "specs")
+    land(walk.files, walk.git, "specs", reviewed=False)
 
     result = walk.advance("specs")
 
     assert result.acted is True
+    assert walk.processes.launched[-1] == [SKILL_LAUNCHER, "change-blind-review", PROJECT, KEY]
+    assert walk.state["pending"] == {"spec-review": {
+        "step": "spec-review", "audited": None, "identity": identity_file("spec-review"),
+        "checkout_before": []}}
+
+
+def test_a_spec_that_owes_nothing_walks_on_to_the_design_with_the_key():
+    walk = Walk()
+    land(walk.files, walk.git, "specs")
+
+    walk.advance("specs")
+
     assert walk.processes.launched[-1] == [SKILL_LAUNCHER, "development-design", PROJECT, KEY]
     assert walk.state["pending"] == {"design": {"step": "design", "audited": None,
                                                 "identity": identity_file("design"),
@@ -2177,113 +2552,10 @@ def test_the_artifact_wins_over_a_halt_report_an_earlier_run_left_behind():
     assert walk.skills_launched[-1] == "development-design"
 
 
-def test_a_red_suite_on_the_marker_halts_the_walk():
-    """CP-1: the marker's body declares `Suite: red` — the walk ends halted rather than
-    reading the marker's mere presence as green."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Suite: red\n\nLanguage resolution:\n- python\n"
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-
-
-def test_a_marker_with_no_suite_line_halts_as_missing():
-    """CP-2: the marker's body carries a `Language resolution:` line and no `Suite:` line —
-    a distinct halt from `red-suite`, because nothing declared a verdict at all."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Language resolution:\n- python\n"
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: missing-suite" in walk.state["ended_reason"]
-    assert "red-suite" not in walk.state["ended_reason"]
-
-
-def test_a_green_suite_on_the_marker_records_it_and_goes_on():
-    """CP-4's suite half: `Suite: green` plus a `Language resolution:` line — the walk
-    records the verdict and proceeds, rather than halting on it."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-
-    walk.advance("implementation")
-
-    assert walk.state["suite"] == "green"
-    assert walk.state["marker"] == "a1b2c3"
-    assert walk.state["ended"] is None
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
 CARD = f"{INSTANCE}/system/projects/{PROJECT}/project.md"
 BRANCH_CARD = f"{WORKTREE}/system/projects/{PROJECT}/project.md"
 _NO_SUITE_MARKER = ("Suite: none\n\nLanguage resolution:\n- none — no language on the card\n\n"
                     "Environment: none — no suite\n")
-
-
-@pytest.mark.parametrize("card_line", [
-    "**Test command:** none\n",
-    "**Test command:** `none`       <!-- a product with no code -->\n",
-    "**Test command:** None\n",
-])
-def test_a_no_suite_marker_on_a_card_with_no_command_goes_on(card_line):
-    """A product with no code has no suite. Its card says `Test command: none`, the developer
-    declares `Suite: none`, and the walk records that and goes on rather than halting."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = _NO_SUITE_MARKER
-    walk.files.write_text(CARD, "# Project Context — tracker\n\n" + card_line)
-
-    walk.advance("implementation")
-
-    assert walk.state["suite"] == "none"
-    assert walk.state["ended"] is None
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
-@pytest.mark.parametrize("card", [
-    "# Project Context — tracker\n\n**Test command:** pytest tests/\n",
-    "# Project Context — tracker\n\n**Test command:** pytest tests/   <!-- none of these -->\n",
-    "# Project Context — tracker\n\n**Test command:**\n",
-    "# Project Context — tracker\n\n**Test command:** none yet — set once the SDD settles\n",
-    None,
-], ids=["a-command", "none-only-in-the-comment", "blank", "a-stand-in", "no-card"])
-def test_a_no_suite_marker_on_a_card_naming_a_command_halts_as_missing(card):
-    """`Suite: none` is not a way past a red suite. Where the card names a command — or no card
-    can be read — the declaration counts for nothing, and the walk halts `missing-suite`."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = _NO_SUITE_MARKER
-    if card is not None:
-        walk.files.write_text(CARD, card)
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: missing-suite" in walk.state["ended_reason"]
-
-
-@pytest.mark.parametrize("main_card, branch_card, reason", [
-    ("**Test command:** pytest tests/\n", "**Test command:** none\n", "missing-suite"),
-    ("**Test command:** none\n", "**Test command:** pytest tests/\n", None),
-], ids=["the-branch-says-none", "main-says-none-after-the-branch-was-cut"])
-def test_the_card_that_allows_no_suite_is_mains_not_the_branchs(main_card, branch_card, reason):
-    """The card is settled on `main`. A branch cut before that still says `pytest tests/`, and a
-    developer run can edit the branch's card, so only `main`'s copy decides whether `Suite: none`
-    passes."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = _NO_SUITE_MARKER
-    walk.files.write_text(CARD, main_card)
-    walk.files.write_text(BRANCH_CARD, branch_card)
-
-    walk.advance("implementation")
-
-    if reason is None:
-        assert walk.state["ended"] is None
-    else:
-        assert f"stopped at implementation: {reason}" in walk.state["ended_reason"]
 
 
 def test_a_marker_with_no_language_resolution_halts_the_walk():
@@ -2298,77 +2570,6 @@ def test_a_marker_with_no_language_resolution_halts_the_walk():
     assert "stopped at implementation: missing-language" in walk.state["ended_reason"]
 
 
-def test_a_marker_missing_both_lines_reports_the_suite_first():
-    """CP-5: neither line is present — the walk reports `missing-suite`, not
-    `missing-language`, because the suite is read first."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Developer Review Notes:\n- nothing declared\n"
-
-    walk.advance("implementation")
-
-    assert "missing-suite" in walk.state["ended_reason"]
-    assert "missing-language" not in walk.state["ended_reason"]
-
-
-def test_a_suite_line_declaring_nothing_halts_as_missing():
-    """CP-2 again, at the other shape an absent verdict takes: the `Suite:` line is there and
-    declares no value. What CP-2 calls absent is the *verdict*, not the line — a marker whose
-    line says nothing has told the chain nothing, so it halts the same way."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Suite:\n\nLanguage resolution:\n- python\n"
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: missing-suite" in walk.state["ended_reason"]
-
-
-def test_a_verdict_that_is_not_green_never_takes_the_green_path():
-    """CP-4 gates the green path on the marker carrying `Suite: green`. A word that is neither
-    verdict was declared by nobody, so it must not seal: the walk halts, records no suite, and
-    does not launch the next skill."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Suite: passed\n\nLanguage resolution:\n- python\n"
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert "stopped at implementation" in walk.state["ended_reason"]
-    assert walk.state["suite"] is None
-    assert walk.skills_launched[-1] != "development-code-integrity"
-
-
-
-@pytest.mark.parametrize("word", ["passed", "Green", "RED", "None"])
-def test_a_word_that_is_neither_verdict_halts_as_missing_suite(word):
-    """CP-7: only exactly `green`, `red` or `none` is a verdict. Anything else — a synonym, a different
-    capitalisation of either word — was declared by nobody and is read as absent, so it names
-    `missing-suite` rather than a reason of its own."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = f"Suite: {word}\n\nLanguage resolution:\n- python\n"
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: missing-suite" in walk.state["ended_reason"]
-
-
-def test_a_red_suite_is_reported_even_where_the_language_line_is_missing():
-    """CP-5 beyond the both-absent case: a red suite and a missing language resolution both
-    apply, and the suite is decided first, so the reason is `red-suite` and never
-    `missing-language`."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = "Suite: red\n"
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-    assert "missing-language" not in walk.state["ended_reason"]
-
-
 # --- a relaunch refuses on a bad verdict it would walk past (skipped-step verdict reads) ------
 
 
@@ -2377,14 +2578,8 @@ def _bad_verdict_cases() -> list[tuple[object, str]]:
     name for it. Each mutates a world already landed through `audit`, so every later step's
     own evidence is on disk and only the named verdict is bad."""
 
-    def red_suite(files, git):
-        git.bodies[MARKER[0]] = "Suite: red\n\nLanguage resolution:\n- python\n"
-
-    def missing_suite(files, git):
-        git.bodies[MARKER[0]] = "Language resolution:\n- python\n"
-
     def missing_language(files, git):
-        git.bodies[MARKER[0]] = "Suite: green\n"
+        git.bodies[MARKER[0]] = "no declared line here\n"
 
     def integrity_stopped(files, git):
         files[f"{BRANCH_CHANGE}/code-integrity-report.md"] = "Integrity: stopped\n"
@@ -2393,8 +2588,6 @@ def _bad_verdict_cases() -> list[tuple[object, str]]:
         files[f"{BRANCH_CHANGE}/code-integrity-report.md"] = "no such line here\n"
 
     return [
-        (red_suite, "stopped at implementation: red-suite"),
-        (missing_suite, "stopped at implementation: missing-suite"),
         (missing_language, "stopped at implementation: missing-language"),
         (integrity_stopped, "stopped at code-integrity: integrity-stopped"),
         (missing_integrity, "stopped at code-integrity: missing-integrity"),
@@ -2402,8 +2595,7 @@ def _bad_verdict_cases() -> list[tuple[object, str]]:
 
 
 _BAD_VERDICT_CASES = _bad_verdict_cases()
-_BAD_VERDICT_IDS = ["red-suite", "missing-suite", "missing-language", "integrity-stopped",
-                    "missing-integrity"]
+_BAD_VERDICT_IDS = ["missing-language", "integrity-stopped", "missing-integrity"]
 
 
 def _bad_verdict_world(make_bad):
@@ -2435,11 +2627,11 @@ def test_the_earliest_bad_verdict_is_the_one_a_refusal_names():
     """CP-15: both the marker and the report declare bad verdicts — the refusal names the
     earlier step in pipeline order, never the later one."""
     files, git = _through("audit")
-    git.bodies[MARKER[0]] = "Suite: red\n"
+    git.bodies[MARKER[0]] = "no declared line here\n"
     files[f"{BRANCH_CHANGE}/code-integrity-report.md"] = "Integrity: stopped\n"
 
     with pytest.raises(cd.ChainRefused,
-                       match="stopped at implementation: red-suite") as excinfo:
+                       match="stopped at implementation: missing-language") as excinfo:
         start(build(FakeFiles(files), git=git))
 
     assert "code-integrity" not in str(excinfo.value)
@@ -2450,9 +2642,7 @@ def test_the_earliest_bad_verdict_is_the_one_a_refusal_names():
 # halted, so its state file is on disk and the next step's evidence is not: a red marker today
 # enters at `code-integrity`, a stopped report at `audit` (change_request.md).
 _HALTED_WALKS = [
-    ("plan", "implementation", "Suite: red\n\nLanguage resolution:\n- python\n", "red-suite"),
-    ("plan", "implementation", "Language resolution:\n- python\n", "missing-suite"),
-    ("plan", "implementation", "Suite: green\n", "missing-language"),
+    ("plan", "implementation", "no declared line here\n", "missing-language"),
     ("changelog", "code-integrity", "Integrity: stopped\n", "integrity-stopped"),
     ("changelog", "code-integrity", "no verdict here\n", "missing-integrity"),
 ]
@@ -2485,25 +2675,6 @@ def test_a_walk_halted_on_a_bad_verdict_refuses_its_relaunch_and_keeps_its_state
     assert walk.files.files[STATE] == state_before
     assert walk.processes.launched == launched
     assert walk.notifier.messages == messages
-
-
-@pytest.mark.parametrize("marker_body, report, reason", [
-    ("Suite: Green\n\nLanguage resolution:\n- python\n", "Integrity: pass\n",
-     "stopped at implementation: missing-suite"),
-    (MARKER_BODY, "Integrity: passed\n", "stopped at code-integrity: missing-integrity"),
-    (MARKER_BODY, "Integrity: stopped\n\nIntegrity: pass\n",
-     "stopped at code-integrity: integrity-stopped"),
-], ids=["suite-not-exactly-green", "integrity-not-exactly-pass", "first-integrity-line-wins"])
-def test_a_relaunch_reads_a_verdict_exactly_as_declared(marker_body, report, reason):
-    """CP-13: a `Suite:` value other than exactly `green`, `red` or `none` is `missing-suite`. CP-14: a
-    value other than exactly `pass` or `stopped` is `missing-integrity`, and the report's
-    first `Integrity:` line is the one read."""
-    files, git = _through("audit")
-    git.bodies[MARKER[0]] = marker_body
-    files[f"{BRANCH_CHANGE}/code-integrity-report.md"] = report
-
-    with pytest.raises(cd.ChainRefused, match=reason):
-        start(build(FakeFiles(files), git=git))
 
 
 def test_implementation_with_no_marker_stops_after_one_recovery_naming_the_marker():
@@ -2658,34 +2829,6 @@ def test_emphasis_does_not_turn_a_stop_into_a_pass():
     assert "development-audit" not in walk.skills_launched
 
 
-def test_a_suite_verdict_followed_by_its_evidence_still_reads_as_the_verdict():
-    """The developer writes the marker by hand and reaches for the evidence: twice in one day a
-    marker carried `Suite: green — python3 -m pytest … 5083 passed` and halted the walk as
-    missing-suite. The verdict is the value's first word; what follows it is the record."""
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = (
-        "Suite: green — python3 -m pytest core/launchers/ -q, 5083 passed, 1 skipped\n\n"
-        f"Language resolution:\n- python\n\n{ENVIRONMENT_LINE}\n")
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] is None
-    assert walk.state["suite"] == "green"
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
-def test_a_red_verdict_with_its_evidence_still_halts():
-    walk = Walk(through="plan")
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = (
-        "Suite: red — 2 failed, 3645 passed\n\nLanguage resolution:\n- python\n")
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-
-
 def test_a_dressed_marker_declares_its_suite_and_language_too():
     """One parser, two bodies — so the closing marker's own lines read past the same wrappers.
     The developer writes that body by hand and nothing stops them bolding it either."""
@@ -2837,7 +2980,7 @@ def test_a_whole_walk_runs_every_step_in_order_and_speaks_exactly_twice():
         "development-audit", "tobiishi-seal"]
     assert walk.state["ended"] == "sealed"
     assert len(walk.notifier.messages) == 2
-    assert "suite green" in walk.notifier.messages[-1]
+    assert f"sealed {KEY} (marker " in walk.notifier.messages[-1]
 
 
 # --- the real ports, against a real repository and a real file --------------------------------
@@ -2984,16 +3127,15 @@ def test_the_fake_git_reads_a_recorded_author_time_and_none_for_an_unrecorded_sh
     assert git.author_time(INSTANCE, "0ff1ce") is None
 
 
-def test_the_real_disk_reader_reads_both_verdicts_off_a_real_branch(repo):
+def test_the_real_disk_reader_reads_the_marker_off_a_real_branch(repo):
     """The real ports wired to the real reader — the marker found off a real branch the way the
-    seal does, and both verdicts read off its real body."""
+    seal does, and its declared language read off its real body."""
     from chain import Files
 
     reader = cd.DiskReader(files=Files(), git=cd.Git())
     change = cd.ChangeLayout(str(repo), PROJECT, KEY)
 
     assert reader.is_done(change, step("implementation"))
-    assert reader.suite_verdict(change) == "green"
     assert reader.language_resolved(change)
 
 
@@ -3221,40 +3363,6 @@ def test_the_sealed_message_reads_the_way_the_plan_states_it():
         f"instance · {PROJECT} · change chain — sealed {KEY}")
 
 
-def test_a_relaunch_past_implementation_records_the_suite_it_read():
-    """CP-18: a walk entering past `implementation` — over the default green marker — records
-    the suite and marker it read, the same record `_settle` makes when implementation lands,
-    once `start` returns."""
-    walk = Walk(through="audit")
-
-    assert walk.state["suite"] == "green"
-    assert walk.state["marker"] == "a1b2c3"
-
-
-def test_a_relaunch_that_seals_names_its_suite_in_the_sealed_message():
-    """CP-18: a walk entering past `implementation` that goes on to seal names the suite it
-    read at entry in its sealed message — never `unrecorded`, which `_sealed_summary` falls
-    back to only when nothing was ever recorded."""
-    walk = Walk(through="audit")
-    land(walk.files, walk.git, "seal")
-
-    walk.advance("seal")
-
-    assert "suite green (marker a1b2c3)" in walk.notifier.messages[-1]
-    assert "unrecorded" not in walk.notifier.messages[-1]
-
-
-def test_a_relaunch_entering_at_code_integrity_also_records_the_suite_it_read():
-    """CP-18, the nearer edge: `code-integrity` (index 4) is already past the marker step
-    `implementation` (index 3) — the record is not reserved for a walk that skips all the way
-    to `seal`; it is set as soon as the entry is past the marker, whichever step that is."""
-    walk = Walk(through="changelog")
-
-    assert walk.state["suite"] == "green"
-    assert walk.state["marker"] == "a1b2c3"
-    assert "unrecorded" not in walk.notifier.messages[-1]
-
-
 def test_the_stopped_message_reads_the_way_the_plan_states_it():
     """Plan § Design, One terminal writer: the same headline, then
     `— stopped at <step>: <reason>`."""
@@ -3269,7 +3377,7 @@ def test_the_stopped_message_reads_the_way_the_plan_states_it():
 def test_a_walk_that_halted_on_a_missing_artifact_is_re_entered_at_that_step():
     """Plan § Verification 4: the chain stops with one message naming the step, and a re-run of
     the launcher picks up from that step."""
-    walk = Walk(through="specs")
+    walk = Walk(through="spec-fold")
     walk.advance("design")                                      # the run ended, no change_design.md
     assert walk.state["ended"] == "halted"
     assert [message for message in walk.notifier.messages if "stopped at" in message] == [
@@ -3391,13 +3499,18 @@ def test_the_shim_fired_by_the_real_watcher_hook_returns_at_once_and_advances_th
     spec = (instance / ".worktrees" / KEY / "system" / "projects" / PROJECT / "journey"
             / "tobiishi" / KEY)
     spec.mkdir(parents=True)
-    (spec / "change_spec.md").write_text("spec")
+    # The spec is already folded against its review, so the walk passes the review and the fold
+    # with no launch and the next launch is the design.
+    review = _review_of("spec", "2")
+    (spec / "spec-review.md").write_text(review)
+    (spec / "change_spec.md").write_text(seed_route.mark_folded("spec fixed", review, found="spec"))
     elsewhere = tmp_path / "watcher cwd"
     elsewhere.mkdir()
     monkeypatch.chdir(elsewhere)
 
     began = time.monotonic()
-    ran = watch_agent.run_on_complete_hook(str(shim), watch_agent.HookOutcome.COMPLETED)
+    ran = watch_agent.run_on_complete_hook(str(shim), watch_agent.HookOutcome.COMPLETED,
+                                           run=subprocess.run)
     elapsed = time.monotonic() - began
 
     # The design launcher is held until `release` exists, and nothing writes it before the hook
@@ -3431,6 +3544,10 @@ def test_four_audit_ends_arriving_together_release_exactly_one_seal(tmp_path):
     state_path = logs / "state.json"
     logs.mkdir()
     state_path.write_text(json.dumps(state.to_json()))
+    # The close reads this card before the seal: a product with no suite.
+    card = instance / "system" / "projects" / PROJECT / "project.md"
+    card.parent.mkdir(parents=True)
+    card.write_text(SUITELESS_CARD)
 
     def deliver_all():
         runs = [subprocess.Popen([sys.executable, _REAL_ENGINE, "--advance", str(state_path),
@@ -3460,7 +3577,8 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
     engine's `ChangeLayout`:
     - create_change_worktree.py: branch `<key>`, worktree `<repo>/.worktrees/<key>`;
     - development-specs § Outputs: `$WORKTREE/system/projects/<project>/journey/tobiishi/<key>/`;
-    - development-implementation Step 3: subject `developer: <key> — implementation complete`;
+    - development-implementation § *Commit forms*: subject
+      `developer: <key> — implementation complete`;
     - development-code-integrity: `code-integrity-report.md` in that same folder, declaring
       `Integrity: pass`;
     - development-security: `security-report.md` in that same folder, declaring
@@ -3476,7 +3594,9 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
     _git(repo, "init", "-q", "-b", "main")
     (repo / rel / KEY).mkdir(parents=True)
     (repo / rel / KEY / "change_request.md").write_text("req\n")
-    _git(repo, "add", f"{rel}/{KEY}/change_request.md")
+    (repo / "system" / "projects" / PROJECT / "project.md").write_text(SUITELESS_CARD)
+    _git(repo, "add", f"{rel}/{KEY}/change_request.md",
+         f"system/projects/{PROJECT}/project.md")
     _git(repo, "commit", "-q", "-m", f"open: {KEY}")
 
     from chain import Files
@@ -3494,8 +3614,10 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
         steps=cd.CHANGE_STEPS, providers=provider_files(),
         process_table=FakeProcessTable(), checkout=product_checkout.Checkout(),
         environment_check=FakeEnvironmentCheck(), behave=FakeBehave(),
+        whole_suite=fake_whole_suite(),
         qa_places=lambda change: qa_places(),
-        qa_asks=cd.QaAskStore(files, str(tmp_path / "logs")))
+        qa_asks=cd.QaAskStore(files, str(tmp_path / "logs")),
+        worktrees=FakeWorktrees())
     chain.start(instance_root=str(repo), product_path=str(repo / "product"), project=PROJECT,
                 core_dir=CORE, shim_dir=str(tmp_path / "logs"))
 
@@ -3511,6 +3633,13 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
     _git(repo, "worktree", "add", "-q", "-b", KEY, str(worktree))
     commit_in(worktree, "change_spec.md", f"po: {KEY} — change spec")
     chain.advance("specs", "produced_nothing")
+    assert processes.launched[-1][1:] == ["change-blind-review", PROJECT, KEY]
+    # change-blind-review: spec-review.md committed in the same folder, its digest the spec's and
+    # its findings none, so the fold owes nothing and the walk passes it with no launch.
+    commit_in(worktree, "spec-review.md", f"po: {KEY} — spec review",
+              content=_review_of("change_spec.md\n"))
+    chain.advance("spec-review", "completed")
+    assert processes.launched[-1][1] == "development-design"
     commit_in(worktree, "change_design.md", f"architect: {KEY} — design",
               content=NO_TEXT_DESIGN)
     chain.advance("design", "completed")
@@ -3827,6 +3956,207 @@ def test_a_keyless_start_launches_shukuba_open_with_only_the_project():
     assert saved(files)["key"] == ""
 
 
+# --- the route's three moves ahead of the station --------------------------------------------
+
+
+def _route_walk(disk: dict) -> tuple[FakeFiles, FakeProcesses, FakeLock]:
+    files, processes, lock = FakeFiles(dict(disk)), FakeProcesses(), FakeLock()
+    start(walk_build(files, processes=processes, lock=lock))
+    return files, processes, lock
+
+
+def test_a_proposed_route_is_cut_then_reviewed_then_folded_before_the_station_opens():
+    """The owner's call of 2026-11-19: the walk cuts the picked seed's route and reviews it blind
+    before a station opens, and runs the fixing cut on its own when the review found something."""
+    files, processes, lock = _route_walk({ROUTE_SEED: PROPOSED_SEED})
+    assert processes.launched == [[SKILL_LAUNCHER, "stations-from-seed", PROJECT]]
+
+    files.write_text(ROUTE_SEED, CUT_SEED)
+    walk_build(files, processes=processes, lock=lock).advance("route", "completed")
+    assert processes.launched[-1] == [SKILL_LAUNCHER, "stations-blind-review", PROJECT]
+
+    files.write_text(ROUTE_REVIEW, REVIEW_WITH_FINDINGS)
+    walk_build(files, processes=processes, lock=lock).advance("route-review", "completed")
+    assert processes.launched[-1] == [SKILL_LAUNCHER, "stations-from-seed", PROJECT, ROUTE_REVIEW]
+
+    files.write_text(ROUTE_SEED, FOLDED_SEED)
+    walk_build(files, processes=processes, lock=lock).advance("route-fix", "completed")
+    assert processes.launched[-1] == [SKILL_LAUNCHER, "shukuba-open", PROJECT]
+    assert [call["env"]["INSTRUMENT_RUN_ROLE"] for call in processes.calls] == ["pm"] * 4
+
+
+def test_a_review_with_no_findings_passes_the_fixing_cut_with_no_launch():
+    files, processes, lock = _route_walk({ROUTE_SEED: CUT_SEED})
+    files.write_text(ROUTE_REVIEW, REVIEW_WITH_NONE)
+
+    walk_build(files, processes=processes, lock=lock).advance("route-review", "completed")
+
+    assert [argv[1] for argv in processes.launched] == ["stations-blind-review", "shukuba-open"]
+    assert "route-fix passed — **Findings:** none" in saved(files)["history"]
+
+
+def test_a_cut_that_reads_a_standing_review_and_folds_it_passes_the_other_two():
+    files, processes, lock = _route_walk(
+        {ROUTE_SEED: PROPOSED_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS})
+    files.write_text(ROUTE_SEED, FOLDED_SEED)
+
+    walk_build(files, processes=processes, lock=lock).advance("route", "completed")
+
+    assert [argv[1] for argv in processes.launched] == ["stations-from-seed", "shukuba-open"]
+    history = saved(files)["history"]
+    folded = f"**Route:** {cd.seed_route.route_line(FOLDED_SEED)}"
+    assert f"route-review passed — {folded}" in history
+    assert f"route-fix passed — {folded}" in history
+
+
+@pytest.mark.parametrize("step_id, before, missing", [
+    ("route", PROPOSED_SEED, "**Route:** mark for the route as it stands in the seed"),
+    ("route-fix", CUT_SEED, "'review folded' mark naming the review on disk in the seed"),
+])
+def test_a_route_move_that_leaves_no_mark_halts_at_its_step(step_id, before, missing):
+    disk = {ROUTE_SEED: before}
+    if step_id == "route-fix":
+        disk[ROUTE_REVIEW] = REVIEW_WITH_FINDINGS
+    files, processes, lock = _route_walk(disk)
+
+    walk_build(files, processes=processes, lock=lock).advance(step_id, "completed")
+
+    state = saved(files)
+    assert state["ended"] == "halted"
+    assert state["ended_reason"].startswith(f"stopped at {step_id}: no {missing}")
+    assert len(processes.launched) == 1
+
+
+def test_a_review_with_no_findings_line_is_folded():
+    """A review that does not say how many findings it raised is read as findings: folding one
+    that found nothing costs a run, and skipping one that found something opens a refused route."""
+    _, processes, _ = _route_walk({ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: f"# Blind review\n{_DIGEST}"})
+
+    assert processes.launched == [[SKILL_LAUNCHER, "stations-from-seed", PROJECT, ROUTE_REVIEW]]
+
+
+def test_the_route_launch_names_the_project_alone_even_with_a_review_standing():
+    """A review of another route stands on disk: the cut is the owed move, and the review is not
+    handed to it, because the cut has no review to fold."""
+    _, processes, _ = _route_walk({ROUTE_SEED: PROPOSED_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS})
+
+    assert processes.launched[0] == [SKILL_LAUNCHER, "stations-from-seed", PROJECT]
+
+
+def test_only_route_fix_hands_the_review():
+    assert [entry.id for entry in cd.WALK_STEPS if entry.hands_review] == ["route-fix"]
+    assert not any(entry.hands_review for entry in cd.CHANGE_STEPS)
+
+
+def test_the_route_review_path_is_the_path_the_walk_reads():
+    files = FakeFiles({ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS})
+    assert cd.DiskReader(files=files, git=FakeGit()).route_review_path(layout("")) == ROUTE_REVIEW
+
+    two_seeds = FakeFiles({ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS,
+                           ROUTE_SEED.replace("a-picked-seed", "another-seed"): CUT_SEED})
+    assert cd.DiskReader(files=two_seeds, git=FakeGit()).route_review_path(layout("")) is None
+
+    no_review = FakeFiles({ROUTE_SEED: CUT_SEED})
+    assert cd.DiskReader(files=no_review, git=FakeGit()).route_review_path(layout("")) is None
+
+
+def _checked_reader(real: cd.DiskReader, **answers):
+    """A checked mock of the reader, built from `DiskReader`'s class, that answers every reading by
+    `real` except each one `answers` names, which it answers with the value given."""
+    reader = create_autospec(cd.DiskReader, spec_set=True, instance=True)
+    for name, member in vars(cd.DiskReader).items():
+        if callable(member) and not name.startswith("__"):
+            getattr(reader, name).side_effect = getattr(real, name)
+    for name, value in answers.items():
+        getattr(reader, name).side_effect = None
+        getattr(reader, name).return_value = value
+    return reader
+
+
+def test_a_fold_launch_with_no_review_to_hand_halts_and_launches_nothing():
+    """No walk built from disk alone reaches the fold's launch with no review, because the fold is
+    owed only once a review was read: the review on disk owes the fold, and the reader is told to
+    name no review when the launch asks for one."""
+    files = FakeFiles({ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: REVIEW_WITH_FINDINGS})
+    processes = FakeProcesses()
+    arguments = engine_arguments(files, processes=processes, steps=cd.WALK_STEPS)
+    reader = _checked_reader(arguments["reader"], route_review_path=None)
+    arguments["reader"] = reader
+
+    start(cd.DevelopmentChain(**arguments))
+
+    state = saved(files)
+    assert state["ended"] == "halted"
+    assert state["ended_reason"] == (
+        "stopped at route-fix: no-review-to-hand — the walk cannot name the seed's blind review, "
+        "so it starts no fold run. It reads that review for the single seed at the project's "
+        "seedbed root.")
+    assert call.route_review_path(layout("")) in reader.mock_calls
+    assert processes.launched == []
+    assert state["pending"] == {}
+    assert not any(path.startswith(f"{LOGS}/") and path.endswith("-route-fix.sh")
+                   for path in files.files)
+
+
+@pytest.mark.parametrize("review", [STALE_REVIEW, "# Blind review\n**Findings:** none\n"],
+                         ids=["another-routes-digest", "no-digest"])
+def test_a_review_of_another_route_is_no_review_and_a_fresh_one_runs(review):
+    """A review written before an un-pick and a re-cut describes a route that is gone: the walk
+    reviews the route as it stands rather than folding, or passing, the old one."""
+    _, processes, _ = _route_walk({ROUTE_SEED: CUT_SEED, ROUTE_REVIEW: review})
+
+    assert processes.launched == [[SKILL_LAUNCHER, "stations-blind-review", PROJECT]]
+
+
+def test_a_review_run_that_writes_no_review_halts_at_its_step():
+    files, processes, lock = _route_walk({ROUTE_SEED: CUT_SEED})
+
+    walk_build(files, processes=processes, lock=lock).advance("route-review", "completed")
+
+    state = saved(files)
+    assert state["ended"] == "halted"
+    assert state["ended_reason"].startswith(
+        "stopped at route-review: no review of the route as it stands under system/projects/")
+    assert len(processes.launched) == 1
+
+
+@pytest.mark.parametrize("disk, first", [
+    ({ROUTE_SEED: PROPOSED_SEED.replace("- [ ] first", "- [x] zeroth — done\n- [ ] first")},
+     "shukuba-open"),
+    ({ROUTE_SEED: CUT_SEED.replace("- [ ] first", "- [x] zeroth — done\n- [ ] first"),
+      ROUTE_REVIEW: REVIEW_WITH_NONE}, "shukuba-open"),
+    ({ROUTE_SEED: PROPOSED_SEED, STATION: "station"}, "tobiishi-open"),
+    ({ROUTE_SEED: PROPOSED_SEED, STATION: "station", f"{TOBIISHI}/{KEY}/change_request.md": "req"},
+     "development-specs"),
+    ({ROUTE_SEED: PROPOSED_SEED,
+      ROUTE_SEED.replace("2026-11-19_a-picked-seed", "2026-11-19_another-seed"): PROPOSED_SEED},
+     "shukuba-open"),
+    ({ROUTE_SEED: PROPOSED_SEED,
+      f"{SHUKUBA}/parked/2026-11-19_third.md": "*Item 3 on `tracker · nemawashi · "
+                                               "2026-11-19_a-picked-seed`.*\n"},
+     "shukuba-open"),
+], ids=["walked-before-the-marks", "cut-reviewed-and-walked-a-station", "a-station-is-open",
+        "a-change-is-open",
+        "two-seeds-at-the-root", "a-station-of-the-seed-is-parked"])
+def test_no_route_move_is_owed_on_a_walked_route_or_an_ambiguous_root(disk, first):
+    _, processes, _ = _route_walk(disk)
+
+    assert processes.launched[0][1] == first
+    assert not {"stations-from-seed", "stations-blind-review"} & {
+        argv[1] for argv in processes.launched}
+
+
+def test_a_parked_station_of_another_seed_that_cites_this_one_is_not_this_seeds():
+    """The walk and `shukuba-open` read a parked station one way, `seed_route.parked_of_seed`: a
+    station of another seed that only mentions this one leaves this route owed its cut."""
+    _, processes, _ = _route_walk({
+        ROUTE_SEED: PROPOSED_SEED,
+        f"{SHUKUBA}/parked/2026-11-19_other.md": ("*Item 1 on `tracker · nemawashi · 2026-11-01_x`.*"
+                                                  "\n\nSee 2026-11-19_a-picked-seed.\n")})
+
+    assert processes.launched == [[SKILL_LAUNCHER, "stations-from-seed", PROJECT]]
+
+
 def test_the_change_step_landing_writes_the_key_and_hands_it_to_specs():
     """The one moment the key arrives. `development-specs` is launched without it — it finds the
     change itself — but every step after reads `state.key`, so it has to be on the state before
@@ -3987,7 +4317,8 @@ def test_describe_says_which_provider_each_step_would_run_on(tmp_path, capsys):
     forced = capsys.readouterr().out.splitlines()[2]
 
     steps = [step.id for step in cd.CHANGE_STEPS]
-    assert own == ("providers=specs=claude red-behaviour=claude design=claude plan=claude "
+    assert own == ("providers=specs=claude spec-review=claude spec-fold=claude "
+                   "red-behaviour=claude design=claude plan=claude "
                    "content=claude "
                    "implementation=claude changelog=claude code-integrity=claude "
                    "security=claude audit=claude seal=claude")
@@ -4017,7 +4348,8 @@ def test_describe_over_the_change_table_prints_every_steps_provider(tmp_path, ca
 
     assert code == 0
     assert capsys.readouterr().out.splitlines()[2] == (
-        "providers=station=claude open=claude specs=claude red-behaviour=claude design=claude "
+        "providers=route=claude route-review=claude route-fix=claude station=claude open=claude "
+        "specs=claude spec-review=claude spec-fold=claude red-behaviour=claude design=claude "
         "plan=claude "
         "content=claude implementation=claude changelog=claude code-integrity=claude "
         "security=claude audit=claude seal=claude refine=claude")
@@ -4130,18 +4462,19 @@ def test_an_advance_whose_flag_contradicts_its_state_follows_the_state(tmp_path,
     assert "stopped at station" in log.read_text()
 
 
-def test_a_crash_with_no_message_still_names_what_raised(tmp_path, notifier_log, monkeypatch):
+def test_a_crash_with_no_message_still_names_what_raised():
     """`StopIteration` carries no text, so the satellite's crash message ended in a bare dash."""
-    script, log = notifier_log
-    path = _state_file(tmp_path, notifier=str(script),
-                       pending={"specs": {"step": "specs", "audited": None}})
+    chain = create_autospec(cd.DevelopmentChain, spec_set=True, instance=True)
+    chain.advance.side_effect = StopIteration
+    notifier = create_autospec(cd.Notifier, spec_set=True, instance=True)
 
-    def boom(self, run, outcome):
-        raise StopIteration
+    answer = cd.advance_walk(chain, notifier=notifier, walk="change", run="specs",
+                             outcome="completed", out=io.StringIO(), err=io.StringIO())
 
-    monkeypatch.setattr(cd.DevelopmentChain, "advance", boom)
-    assert cd.main(["--advance", str(path), "specs", "completed"]) == 5
-    assert log.read_text().rstrip().endswith("— StopIteration")
+    assert answer == 5
+    chain.advance.assert_called_once_with("specs", "completed")
+    [sent] = notifier.send.call_args_list
+    assert sent.args[0].endswith("— StopIteration")
 
 
 # --- the walk chain refines the route after the seal -------------------------------------------
@@ -5154,12 +5487,66 @@ def test_a_first_step_started_from_a_capped_environment_carries_no_cap():
     assert CAP_VARIABLE not in processes.calls[0]["env"]
 
 
+# --- the plan step's served skills: marked on the plan launch and on no other -------------------
+
+
+SERVED_VARIABLE = "KENSAIAPP_SERVED_SKILLS"
+
+
+@pytest.mark.parametrize("inherited", [{}, {SERVED_VARIABLE: ""}, {SERVED_VARIABLE: "0"}],
+                         ids=["unset", "empty", "another-value"])
+def test_the_plan_launch_carries_served_skills_with_its_argv_unchanged(inherited):
+    files, git = _through("design")
+    processes = FakeProcesses()
+
+    start(build(FakeFiles(files), git=git, processes=processes,
+                environ={"PATH": "/usr/bin", **inherited}))
+
+    assert processes.launched == [[SKILL_LAUNCHER, "development-plan", PROJECT, KEY]]
+    assert processes.calls[0]["env"][SERVED_VARIABLE] == "1"
+
+
+@pytest.mark.parametrize("through, skills", [
+    pytest.param(None, {"development-specs"}, id="specs"),
+    pytest.param("spec-fold", {"development-design"}, id="design"),
+    pytest.param("plan", {"development-implementation"}, id="implementation"),
+    pytest.param("implementation", {"changelog-line"}, id="changelog"),
+    # The audit's runs include the one that audits `development-plan`, which is no plan step.
+    pytest.param("security", {"development-audit"}, id="audit"),
+])
+def test_no_other_step_inherits_served_skills(through, skills):
+    """The engine's environment is the previous run's, so a step launched from one that holds the
+    variable must not pass it on."""
+    walk = Walk(through=through, environ={"PATH": "/usr/bin", SERVED_VARIABLE: "1"})
+
+    assert {call["argv"][1] for call in walk.processes.calls} == skills
+    assert [call["argv"] for call in walk.processes.calls if SERVED_VARIABLE in call["env"]] == []
+
+
+def test_the_sweep_launch_carries_no_served_skills():
+    walk = _owed_walk(environ={"PATH": "/usr/bin", SERVED_VARIABLE: "1"})
+
+    walk.advance("specs")
+
+    (launch,) = _sweep_launches(walk)
+    assert launch["env"]["PATH"] == "/usr/bin"
+    assert SERVED_VARIABLE not in launch["env"]
+
+
+def test_the_chains_served_skills_variable_is_the_one_the_skill_launcher_reads():
+    """A rule over two committed files: the chain's name for the variable and the launcher's."""
+    launcher = (_REPO / "core" / "launchers" / "skill" / "launcher.sh").read_text(encoding="utf-8")
+
+    assert f'served_skills="${{{cd.SERVED_SKILLS_VARIABLE}:-}}"' in launcher
+    assert f"unset {cd.SERVED_SKILLS_VARIABLE}\n" in launcher
+
+
 # --- a pause is not an end: the developer run that stopped at the cap is relaunched --------------
 
 
 def _pause(after: int, sha: str = "9a75e0") -> tuple[str, str]:
-    """The pause commit a developer run past the cap leaves — `SKILL.md` Step 2 § Pausing at the
-    context cap: an empty commit whose subject names the last task that landed."""
+    """The pause commit a developer run past the cap leaves — `SKILL.md` § *Commit forms*, the
+    pause commit: an empty commit whose subject names the last task that landed."""
     return (sha, f"developer: {KEY} — implementation paused after task {after}")
 
 
@@ -5227,7 +5614,7 @@ def test_two_pauses_then_a_close_reaches_code_integrity():
     walk.advance("implementation")
     walk.git.commits[KEY] = [second, *later, first, *TASK_COMMITS]
     walk.advance("implementation")
-    assert walk.processes.launched[-1][-1] == "6"
+    assert walk.processes.launched[-1][-2:] == ["6", "3"]
 
     walk.git.commits[KEY] = [MARKER, second, *later, first, *TASK_COMMITS]
     walk.git.bodies[MARKER[0]] = ("Suite: green\n\n"
@@ -5398,16 +5785,16 @@ def test_a_state_without_a_halt_baseline_preserves_explicit_halts():
     assert "halt_report.md" in walk.state["ended_reason"]
 
 
-def test_a_recovered_marker_still_requires_a_good_suite_verdict():
+def test_a_recovered_marker_still_requires_its_declared_language():
     walk = Walk(through="plan")
     walk.advance("implementation")
     land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = MARKER_BODY.replace("Suite: green", "Suite: red")
+    walk.git.bodies[MARKER[0]] = "no declared line here\n"
 
     walk.advance("implementation-recovery")
 
     assert walk.state["ended"] == "halted"
-    assert "red-suite" in walk.state["ended_reason"]
+    assert "missing-language" in walk.state["ended_reason"]
     assert len(walk.processes.launched) == 2
 
 
@@ -5632,11 +6019,9 @@ def test_a_relaunch_whose_launcher_fails_halts_naming_it():
 
 # --- a blocked task is deferred, and the marker that says so lands ---------------------------------
 #
-# The closing marker's body carries one `Deferred:` line per deferred task and, when the suite is
-# red, one `Failing:` line per failing case naming its task
-# (`.claude/skills/development-implementation/SKILL.md` Step 3). The engine runs no tests, so it can
-# only compare those declarations: a red suite lands only when every failing case belongs to a task
-# some `Deferred:` line names.
+# The closing marker's body carries one `Deferred:` line per deferred task
+# (`.claude/skills/development-implementation/SKILL.md` § *Commit forms*). Such a line halts
+# nothing here: the marker lands and the walk advances.
 
 _LANGUAGE = "Language resolution:\n- python — declared in project.md\n"
 _DEFERRED_THREE = "Deferred: task 3 — the CP-15 case — docs/record.md § halts\n"
@@ -5686,44 +6071,6 @@ def test_a_start_over_a_deferred_red_marker_enters_past_it():
     assert plan.entry == "changelog"
 
 
-@pytest.mark.parametrize("failing", [
-    ["Failing: tests/test_a.py::test_a — task 3", "Failing: tests/test_b.py::test_b — task 1"],
-    ["Failing: tests/test_a.py::test_a — task 3", "Failing: tests/test_b.py::test_b — no task"],
-], ids=["a-failing-case-of-an-undeferred-task", "a-failing-case-of-no-task"])
-def test_a_failing_case_outside_the_deferred_tasks_halts_red_suite(failing):
-    walk = _walk_with_marker(_marker_with(_DEFERRED_THREE.strip(), *failing))
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-
-
-def test_failing_lines_do_not_rescue_a_red_marker_with_no_deferral():
-    walk = _walk_with_marker(_marker_with("Failing: tests/test_a.py::test_a — task 3"))
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-
-
-def test_a_red_marker_with_deferrals_and_no_failing_line_halts():
-    walk = _walk_with_marker(_marker_with(_DEFERRED_THREE.strip()))
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-
-
-def test_an_unparseable_failing_task_halts():
-    walk = _walk_with_marker(_marker_with(_DEFERRED_THREE.strip(),
-                                          "Failing: tests/test_a.py::test_a — task x"))
-
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
-
-
 def test_an_unparseable_deferred_line_is_not_a_halt():
     walk = _walk_with_marker(_marker_with("Deferred: nonsense", suite="green"))
 
@@ -5734,30 +6081,24 @@ def test_an_unparseable_deferred_line_is_not_a_halt():
 
 
 def test_task_numbers_match_as_whole_tokens():
-    walk = _walk_with_marker(_marker_with(_DEFERRED_THREE.strip(),
-                                          "Failing: tests/test_a.py::test_a — task 30"))
+    lines = ["Deferred: task 30 — a case — record.md", "Deferred: task x — a case — record.md"]
 
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
+    assert cd._task_numbers(lines, "Deferred:") == [30]
 
 
-def test_deferred_and_failing_lines_are_read_past_emphasis_and_only_at_line_start():
+def test_deferred_lines_are_read_past_emphasis_and_only_at_line_start():
     body = _marker_with(
         "**Deferred: task 3 — the CP-15 case — docs/record.md**",
-        "`Failing: tests/test_a.py::test_a — task 3`",
         "Developer Review Notes: I wrote Deferred: task 9 — mid-line — nowhere here")
     disk = reader(git=FakeGit(commits={KEY: [MARKER]}, bodies={MARKER[0]: body}))
 
     assert disk.deferrals(layout()) == ["Deferred: task 3 — the CP-15 case — docs/record.md"]
-    assert disk.failing_cases(layout()) == ["Failing: tests/test_a.py::test_a — task 3"]
 
 
-def test_a_reader_with_no_marker_reads_no_deferrals_and_no_failing_cases():
+def test_a_reader_with_no_marker_reads_no_deferrals():
     disk = reader(git=FakeGit())
 
     assert disk.deferrals(layout()) == []
-    assert disk.failing_cases(layout()) == []
 
 
 # --- the deferrals are kept on the walk's state and named in the sealed message -------------------
@@ -5813,7 +6154,7 @@ def test_a_walk_sealed_without_deferrals_sends_todays_message():
     walk = _sealed_over(MARKER_BODY)
 
     assert walk.notifier.messages[-1] == (
-        f"instance · {PROJECT} · change chain — sealed {KEY} — suite green "
+        f"instance · {PROJECT} · change chain — sealed {KEY} "
         "(marker a1b2c3); audits: none recorded")
 
 
@@ -5850,10 +6191,13 @@ def _task(number: int, suffix: str = "", slug: str = "x", form: str = "task {n}"
 
 
 def _launched_after(commits: list, numbers=(1, 2, 3, 4, 5), *, git=None,
-                    product_path: str = PRODUCT) -> list[str]:
+                    product_path: str = PRODUCT, design: str | None = None) -> list[str]:
     """The argv a start at implementation launches, for a branch holding `commits` (newest
-    first) over an instruction listing `numbers`."""
+    first) over an instruction listing `numbers`. `design` replaces the change's
+    `change_design.md`."""
     files, scripted = _through("plan")
+    if design is not None:
+        files[DESIGN_PATH] = design
     files[f"{BRANCH_CHANGE}/tl_instruction.md"] = _instruction(*numbers)
     scripted.commits[KEY] = list(commits)
     processes = FakeProcesses()
@@ -6287,7 +6631,7 @@ def test_a_relaunched_run_that_lands_a_task_and_ends_bare_recovers_once_from_the
     walk.advance("implementation")
 
     assert walk.state["ended"] is None
-    assert walk.processes.launched[-1] == [*_HEAD, "4"]
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "3"]
     assert walk.state["pending"] == {
         "implementation-recovery": {"step": "implementation", "audited": None,
                                     "identity": identity_file("implementation-recovery"),
@@ -6298,12 +6642,13 @@ def test_a_relaunched_run_that_lands_a_task_and_ends_bare_recovers_once_from_the
 
 def test_a_fresh_walk_does_not_relaunch_after_a_pause_a_task_commit_has_passed():
     walk = _walk_started_on(BURIED_PAUSE)
-    assert walk.processes.launched[-1] == [*_HEAD, "4"]
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "3"]
 
     walk.advance("implementation")
 
-    assert all(argv[-1] != "3" for argv in walk.processes.launched)
-    assert walk.processes.launched[-1] == [*_HEAD, "4"]
+    # The resume position is the first number after the key; the second is the checked tasks.
+    assert all(argv[len(_HEAD):len(_HEAD) + 1] != ["3"] for argv in walk.processes.launched)
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "3"]
     assert list(walk.state["pending"]) == ["implementation-recovery"]
     assert walk.state["paused_after"] is None
 
@@ -6313,9 +6658,10 @@ def test_a_failed_run_over_a_buried_pause_resumes_from_the_newest_landed_task():
 
     walk.advance("implementation", "failed")
 
-    assert walk.processes.launched[-1] == [*_HEAD, "4"]
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "3"]
     assert walk.state["failure_resumes"] == 1
-    assert all(argv[-1] != "3" for argv in walk.processes.launched)
+    # The resume position is the first number after the key; the second is the checked tasks.
+    assert all(argv[len(_HEAD):len(_HEAD) + 1] != ["3"] for argv in walk.processes.launched)
 
 
 @pytest.mark.parametrize("above", [
@@ -6413,7 +6759,7 @@ def test_a_failed_external_run_over_a_buried_pause_resumes_from_the_product_bran
 
     walk.advance("implementation", "failed")
 
-    assert walk.processes.launched[-1] == [*_HEAD, "4"]
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "3"]
     assert walk.state["failure_resumes"] == 1
 
 
@@ -6520,19 +6866,197 @@ def test_a_pause_after_the_last_task_relaunches_and_the_walk_seals():
                                     *("development-audit" for _ in PRODUCERS), "tobiishi-seal"]
 
 
+# --- a resumed run checks only what no earlier one checked, and the close is never capped ------
+#
+# `development-implementation/prompts/resume.md`: a resumed run checks the landed tasks before it
+# builds a later one. A task landing after a pause of `N`, numbered above `N`, is the proof the run
+# resumed there finished that check, so tasks 1–`N` need no second one. Without this, every resume
+# checked every landed task again, the last resume cost the most, and a run with only the close left
+# spent its cap on the check and paused on the same task — the halt of 2026-11-27, in two walks.
+
+
+def _landed(*numbers: int) -> list[tuple[str, str]]:
+    """A landing commit per number, newest first as `commits_ahead` lists them, each sha unique."""
+    return [(f"land-{number}", f"developer: task {number} x — green") for number in numbers]
+
+
+def test_a_relaunch_names_the_tasks_a_resumed_run_already_checked():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4, 5, 6))
+    walk.git.commits[KEY] = [_pause(4, "p4"), *_landed(4, 3), _pause(2, "p2"), *_landed(2),
+                             _pause(1, "p1"), *_landed(1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.launched[-1] == [*_HEAD, "4", "2"]
+
+
+def test_a_first_relaunch_names_no_checked_tasks():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4))
+    walk.git.commits[KEY] = [_pause(2, "p2"), *_landed(2, 1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.launched[-1] == [*_HEAD, "2"]
+
+
+def test_a_task_relanded_at_or_below_the_pause_is_no_proof_of_the_check():
+    """A run that reopens task 2 while checking lands it again above the pause of 2; that landing
+    comes before its check is finished, so only a task above the pause's number proves the check."""
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4))
+    walk.git.commits[KEY] = [_pause(2, "p2b"), ("reland-2", "developer: task 2 x — green"),
+                             _pause(2, "p2"), *_landed(2, 1)]
+
+    assert reader(walk.files.files, walk.git).checked_through(layout(), PRODUCT) == 0
+
+
+def test_a_restarted_walk_reads_the_checked_tasks_off_the_branch():
+    """The case both halted walks are in: every task landed, the last two pauses on the same task,
+    and the walk started afresh — no state remembers the earlier launches, the branch does."""
+    commits = [_pause(5, "p5b"), _pause(5, "p5"), *_landed(5, 4, 3), _pause(2, "p2"),
+               *_landed(2), _pause(1, "p1"), *_landed(1)]
+
+    assert _launched_after(commits) == [*_HEAD, "5", "2"]
+
+
+@pytest.mark.parametrize("times, checked", [
+    ({"p3": 100, "land-4": 200}, 3),
+    ({"p3": 100, "land-4": 100}, 0),
+    ({"p3": 100}, 0),
+], ids=["landing-strictly-later", "tie", "landing-time-unread"])
+def test_an_external_products_check_is_read_by_author_time(times, checked):
+    git = FakeGit(repos={INSTANCE: {KEY: [_pause(3, "p3")]}, PRODUCT: {KEY: _landed(4, 3, 2, 1)}},
+                  times=times)
+
+    assert reader(git=git).checked_through(layout(), PRODUCT) == checked
+
+
+def test_a_run_with_no_task_left_is_launched_without_the_cap():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3))
+    walk.git.commits[KEY] = [_pause(3), *_landed(3, 2, 1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.launched[-1] == [*_HEAD, "3"]
+    assert CAP_VARIABLE not in walk.processes.calls[-1]["env"]
+
+
+def test_a_run_with_a_task_left_keeps_the_cap():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4))
+    walk.git.commits[KEY] = [_pause(3), *_landed(3, 2, 1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.calls[-1]["env"][CAP_VARIABLE] == str(cd.DEFAULT_CONTEXT_CAP)
+
+
+def test_a_task_deferred_is_not_a_task_left():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3))
+    walk.git.commits[KEY] = [_pause(2), ("def-3", "developer: task 3 x — deferred"),
+                             *_landed(2, 1)]
+
+    walk.advance("implementation")
+
+    assert CAP_VARIABLE not in walk.processes.calls[-1]["env"]
+
+
+def test_a_task_landed_again_after_a_proved_pause_is_checked_again():
+    """The run resumed after the pause of 5 reopened task 2 and built it anew, then landed 6: tasks
+    1–5 were checked, but task 2's new code by no run that did not build it, so the next run is
+    told only task 1 is checked."""
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4, 5, 6, 7))
+    walk.git.commits[KEY] = [_pause(6, "p6"), *_landed(6),
+                             ("reland-2", "developer: task 2 x — green"),
+                             _pause(5, "p5"), *_landed(5, 4, 3, 2, 1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.launched[-1] == [*_HEAD, "6", "1"]
+
+
+def test_a_task_reopened_but_not_yet_landed_again_is_checked_again():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4, 5, 6, 7))
+    walk.git.commits[KEY] = [_pause(6, "p6"), *_landed(6), ("red-2", "developer: task 2 x — red"),
+                             _pause(5, "p5"), *_landed(5, 4, 3, 2, 1)]
+
+    walk.advance("implementation")
+
+    assert walk.processes.launched[-1] == [*_HEAD, "6", "1"]
+
+
+def test_no_checked_number_is_given_at_or_above_the_resume():
+    """Task 2 has only its red, so a start resumes after task 1 though tasks 1–3 were checked: there
+    is no range to name, and the run checks every landed task."""
+    commits = [*_landed(4), _pause(3, "p3"), *_landed(3), ("red-2", "developer: task 2 x — red"),
+               *_landed(1)]
+
+    assert _launched_after(commits, numbers=(1, 2, 3, 4)) == [*_HEAD, "1"]
+
+
+def test_a_start_with_every_task_landed_is_launched_without_the_cap():
+    """A start or a re-entry — a re-close after integrity, a return from QA — reaches the developer
+    through `_launch_step`, not a pause's relaunch, and is uncapped on the same reading."""
+    files, git = _through("plan")
+    files[f"{BRANCH_CHANGE}/tl_instruction.md"] = _instruction(1, 2)
+    git.commits[KEY] = _landed(2, 1)
+    processes = FakeProcesses()
+
+    start(build(FakeFiles(files), git=git, processes=processes), context_cap=80000)
+
+    assert processes.launched[-1] == [*_HEAD, "2"]
+    assert CAP_VARIABLE not in processes.calls[-1]["env"]
+
+
+def test_a_change_that_writes_no_plan_has_no_task_left_to_read():
+    request = f"{TOBIISHI}/{KEY}/change_request.md"
+    files = {request: "**Lane:** small\n", f"{BRANCH_CHANGE}/tl_instruction.md": _instruction(1)}
+
+    assert not reader(files, FakeGit(commits={KEY: _landed(1)})).has_no_task_left(layout(), PRODUCT)
+
+
+def test_a_failed_resume_that_lands_no_task_halts_naming_the_failure():
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2, 3, 4))
+    walk.git.commits[KEY] = [_pause(3), *_landed(3, 2, 1)]
+    walk.advance("implementation")
+
+    walk.advance("implementation", "failed")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].endswith("because the resumed run failed first")
+
+
+@pytest.mark.parametrize("plan", [None, "x"], ids=["no-plan-file", "plan-lists-no-task"])
+def test_a_change_whose_work_is_not_counted_in_tasks_keeps_the_cap(plan):
+    walk = Walk(through="plan")
+    if plan is None:
+        walk.files.files.pop(f"{BRANCH_CHANGE}/tl_instruction.md")
+    else:
+        walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", plan)
+
+    assert not reader(walk.files.files, walk.git).has_no_task_left(layout(), PRODUCT)
+
+
 # --- the commit shape is checked too: a TDD-lane task lands only after its red commit ------------
 #
-# `development-implementation/SKILL.md` Step 2 routes a task into one of six lanes by its gate
-# header and its `#### Implement` marker. Only lane (e), the TDD lane, owes a red commit before its
-# landing; the other five land as one plain commit. The engine reads the lane off the change's own
-# `tl_instruction.md`, so these plans are written in the real heading shape `development-plan`
-# writes.
+# `development-implementation/prompts/build.md` § *Work and repair*, step 2, routes a task into one
+# of six lanes by its gate header and its `#### Implement` marker. Only lane (e), the TDD lane, owes
+# a red commit before its landing; the other five land as one plain commit. The engine reads the
+# lane off the change's own `tl_instruction.md`, so these plans are written in the real heading
+# shape `development-plan` writes.
 
 _BEHAVIOURS = ("#### Behaviours to verify (developer adds tests to `tests/test_parse.py`)\n\n"
                "- `test_parse_reads_the_flag` — the flag is read\n\n")
 _VERIFICATION = "#### Verification gate\n\nRun `python3 -m pytest -q`.\n\n"
 _INFER = "Infer from failing tests."
-# The five one-commit markers, verbatim from `development-implementation/SKILL.md` Step 2.
+# The five one-commit markers, verbatim from `development-implementation/prompts/build.md`.
 _ONE_COMMIT_MARKERS = ("No spec tests — implement per project layout above.",
                        "Verified by review — no test.",
                        "Tests cannot go red.",
@@ -6677,7 +7201,7 @@ def _marker_reader(*note_lines: str) -> cd.DiskReader:
 
 
 def test_lane_d_note_for_a_task_relanes_it():
-    """Row 10: the lane-(d) note form `development-implementation/SKILL.md` Step 3 fixes."""
+    """Row 10: the lane-(d) note form `development-implementation` § *Commit forms* fixes."""
     notes = _marker_reader("- Task 1 no red (lane d) — the flag already parsed, confirmed")
 
     assert notes.relaned_tasks(layout()) == {1}
@@ -7102,20 +7626,6 @@ def test_a_task_in_no_lane_passes_on_one_plain_commit():
     plan = _plan(_plan_task(1, _implement(_INFER), _VERIFICATION))
 
     assert _passed(_shape_walk(plan, [_task(1)]))
-
-
-def test_missing_suite_is_reported_before_missing_red_commit():
-    """Row 16."""
-    walk = _shape_walk(_TDD_ONE, [_task(1)], "Language resolution:\n- python\n")
-
-    assert walk.state["ended_reason"] == "stopped at implementation: missing-suite"
-
-
-def test_red_suite_is_reported_before_missing_red_commit():
-    """Row 29: a red no deferral owns."""
-    walk = _shape_walk(_TDD_ONE, [_task(1)], "Suite: red\n\nLanguage resolution:\n- python\n")
-
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
 
 
 def test_missing_language_is_reported_before_missing_red_commit():
@@ -7709,14 +8219,15 @@ def test_the_content_step_is_in_both_tables_with_the_content_editor_role():
             "content", "changelog"]
         assert [entry.id for entry in table if entry.id != "content"] == [
             entry.id for entry in table if entry.id in
-            {"station", "open", "specs", "red-behaviour", "design", "plan", "implementation",
+            {"route", "route-review", "route-fix", "station", "open", "specs", "spec-review",
+             "spec-fold", "red-behaviour", "design", "plan", "implementation",
              "changelog", "code-integrity", "security", "audit", "seal", "refine"}]
-    eight = ["specs", "red-behaviour", "design", "plan", "implementation", "changelog",
-             "code-integrity", "security", "audit", "seal"]
+    eight = ["specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan",
+             "implementation", "changelog", "code-integrity", "security", "audit", "seal"]
     assert [entry.id for entry in cd.CHANGE_STEPS if entry.id != "content"] == eight
     assert [entry.id for entry in cd.WALK_STEPS if entry.id != "content"] == [
-        "station", "open", *eight, "refine"]
-    assert cd.WALK_STEPS[2:-1] == cd.CHANGE_STEPS
+        "route", "route-review", "route-fix", "station", "open", *eight, "refine"]
+    assert cd.WALK_STEPS[5:-1] == cd.CHANGE_STEPS
 
 
 def test_a_no_text_change_passes_the_content_step_without_a_launch():
@@ -7764,10 +8275,10 @@ def test_a_text_change_whose_text_landed_is_not_run_again():
 
 
 _UNSETTLED = [
-    pytest.param(NO_VERDICT_DESIGN, id="no-line"),
-    pytest.param("**Publishes text:** maybe\n", id="maybe"),
-    pytest.param("**Publishes text:** Yes\n", id="capitalised"),
-    pytest.param("**Publishes text:**\n", id="empty-value"),
+    pytest.param(NO_VERDICT_DESIGN + PLAN_YES, id="no-line"),
+    pytest.param("**Publishes text:** maybe\n" + PLAN_YES, id="maybe"),
+    pytest.param("**Publishes text:** Yes\n" + PLAN_YES, id="capitalised"),
+    pytest.param("**Publishes text:**\n" + PLAN_YES, id="empty-value"),
     pytest.param(None, id="no-design-file"),
 ]
 
@@ -7956,6 +8467,309 @@ def test_a_no_text_change_audits_only_the_four_steps_it_ran():
         "development-code-integrity", "development-security", *["development-audit"] * 4,
         "tobiishi-seal"]
     assert walk.state["ended"] is None
+
+
+# --- the plan step: gated on the design's `Needs a plan:` line ------------------------------------
+
+PLAN_REPORT_MOVED = f"{STATE}.plan-halt-report.md"
+_PLAN_TABLE = cd.CHANGE_STEPS[[entry.id for entry in cd.CHANGE_STEPS].index("plan"):]
+
+
+def _walk_at_plan(design: str | None, walk_arguments: dict | None = None,
+                  **extra_files) -> Walk:
+    """A walk started on a change whose design has landed and whose plan has not: it enters at the
+    plan, and the gate reads `design`. `None` is no design file, which only a table that opens at
+    the plan can walk: with the design step in front of it, a missing design is that step's."""
+    def prepare(walk: Walk) -> None:
+        if design is None:
+            del walk.files.files[os.path.normpath(DESIGN_PATH)]
+        else:
+            walk.files.write_text(DESIGN_PATH, design)
+        for path, text in extra_files.items():
+            walk.files.write_text(path, text)
+    return Walk(through="design", before_start=prepare, steps=None if design else _PLAN_TABLE,
+                **(walk_arguments or {}))
+
+
+def test_a_design_that_needs_a_plan_launches_the_plan_once():
+    walk = _walk_at_plan(NO_TEXT_DESIGN)
+
+    assert walk.skills_launched == ["development-plan"]
+    assert walk.state["ended"] is None
+    assert "plan passed — Needs a plan: no" not in walk.state["history"]
+
+
+def test_a_design_that_needs_no_plan_passes_the_plan_with_no_launch():
+    walk = _walk_at_plan(NO_PLAN_NO_TEXT_DESIGN)
+
+    assert walk.skills_launched == ["development-implementation"]
+    history = walk.state["history"]
+    assert history.index("plan passed — Needs a plan: no") < history.index(
+        "content passed — Publishes text: no")
+    assert walk.state["ended"] is None
+    assert not walk.files.is_file(f"{BRANCH_CHANGE}/tl_instruction.md")
+
+
+def test_the_plan_verdict_reads_through_emphasis():
+    def verdict(design: str) -> cd.RunVerdict:
+        return reader({DESIGN_PATH: design}).run_verdict(layout(), step("plan"))
+
+    assert verdict("Needs a plan: **no**\n") is cd.RunVerdict.PASS
+    assert verdict("**Needs a plan:** no — x\n") is cd.RunVerdict.PASS
+    assert verdict("**Needs a plan:** yes\n") is cd.RunVerdict.RUN
+    # The first line that starts with the prefix is the verdict; a `no` further down is body.
+    assert verdict("**Needs a plan:** yes\n\nNeeds a plan: no\n") is cd.RunVerdict.RUN
+    assert verdict("# Design\n\nThe design says Needs a plan: no somewhere inside.\n"
+                   ) is cd.RunVerdict.UNSETTLED
+
+
+_PLAN_UNSETTLED = [
+    pytest.param(NO_VERDICT_DESIGN, id="no-line"),
+    pytest.param("**Needs a plan:** maybe\n", id="maybe"),
+    pytest.param("**Needs a plan:** Yes\n", id="capitalised"),
+    pytest.param("**Needs a plan:**\n", id="empty-value"),
+    pytest.param(None, id="no-design-file"),
+]
+
+
+@pytest.mark.parametrize("design", _PLAN_UNSETTLED)
+def test_an_unsettled_plan_line_halts_at_plan_before_any_launch(design):
+    walk = _walk_at_plan(design)
+
+    assert walk.processes.calls == []
+    assert walk.state["ended"] == "halted"
+    assert "stopped at plan: missing-plan-verdict — " in walk.state["ended_reason"]
+    assert " in change_design.md; " in walk.state["ended_reason"]
+    assert f"halt_report.md at {ENGINE_REPORT}" in walk.state["ended_reason"]
+    report = walk.files.read_text(ENGINE_REPORT)
+    assert report.splitlines()[0] == cd.engine_report_marker(step("plan"))
+    assert "Needs a plan:" in report
+
+
+@pytest.mark.parametrize("design, found", [
+    pytest.param(None, "no change_design.md", id="no-design-file"),
+    pytest.param(NO_VERDICT_DESIGN, 'no "Needs a plan:" line', id="no-line"),
+    pytest.param("**Needs a plan:** maybe\n", 'maybe", which is neither yes nor no',
+                 id="maybe"),
+])
+def test_the_plan_halt_names_what_it_found_in_the_design(design, found):
+    # CP-1788 fixes the reason's shape: `missing-plan-verdict — <what was found> in
+    # change_design.md; halt_report.md at <the report's path>`, with three forms of what was found.
+    walk = _walk_at_plan(design)
+
+    assert (f"{found} in change_design.md; halt_report.md at {ENGINE_REPORT}"
+            in walk.state["ended_reason"])
+    assert "stopped at plan: missing-plan-verdict — " in walk.state["ended_reason"]
+
+
+def test_the_plan_report_says_where_the_line_goes_and_what_the_reason_is_for():
+    walk = _walk_at_plan(NO_VERDICT_DESIGN)
+
+    report = walk.files.read_text(ENGINE_REPORT)
+    assert "after the `**Publishes text:**` line and its comment" in report
+    assert "    **Needs a plan:** yes — <why the build has to be ordered across several parts " \
+           "or layers>" in report
+    assert "    **Needs a plan:** no — <why the design already says plainly what to build>" in report
+    assert "after `**Behaviour:**`" not in report
+
+
+def test_the_content_report_keeps_its_own_phrases():
+    walk = Walk(through="plan", before_start=lambda w: w.files.write_text(
+        DESIGN_PATH, NO_VERDICT_DESIGN + PLAN_YES))
+
+    report = walk.files.read_text(ENGINE_REPORT)
+    assert "after `**Behaviour:**`" in report
+    assert "    **Publishes text:** yes — <the places the words live>" in report
+    assert "    **Publishes text:** no\n" in report
+
+
+def test_a_seats_own_halt_report_is_not_overwritten_by_the_plan_halt():
+    other = "wrong-posture\n"
+    walk = _walk_at_plan(NO_VERDICT_DESIGN, **{ENGINE_REPORT: other})
+
+    assert walk.files.read_text(ENGINE_REPORT) == other
+    assert walk.processes.calls == []
+    assert walk.state["ended"] == "halted"
+    assert f"halt_report.md at {ENGINE_REPORT}" in walk.state["ended_reason"]
+
+
+@pytest.mark.parametrize("design, launches", [
+    pytest.param(NO_TEXT_DESIGN, ["development-plan"], id="yes"),
+    pytest.param(NO_PLAN_NO_TEXT_DESIGN, ["development-implementation"], id="no"),
+])
+def test_a_settled_restart_moves_the_engines_plan_report_aside(design, launches):
+    own = cd.engine_report_marker(step("plan")) + "\n\nthe engine's report\n"
+    walk = _walk_at_plan(design, **{ENGINE_REPORT: own})
+
+    assert not walk.files.is_file(ENGINE_REPORT)
+    assert walk.files.read_text(PLAN_REPORT_MOVED) == own
+    assert walk.skills_launched == launches
+
+
+def test_a_fresh_start_on_a_no_plan_change_enters_at_the_plan():
+    files, git = _through("design")
+    files[DESIGN_PATH] = NO_PLAN_NO_TEXT_DESIGN
+    assert f"{BRANCH_CHANGE}/tl_instruction.md" not in files
+
+    assert describe(build(FakeFiles(files), git=git)).entry == "plan"
+    disk, processes = FakeFiles(files), FakeProcesses()
+    start(build(disk, git=git, processes=processes))
+
+    assert saved(disk)["history"][:2] == ["plan passed — Needs a plan: no",
+                                          "content passed — Publishes text: no"]
+    assert [argv[1] for argv in processes.launched] == ["development-implementation"]
+    assert not disk.is_file(f"{BRANCH_CHANGE}/tl_instruction.md")
+
+
+@pytest.mark.parametrize("landed_through, entry", [
+    pytest.param("implementation", "changelog", id="marker"),
+    pytest.param("changelog", "code-integrity", id="changelog-report"),
+    pytest.param("code-integrity", "security", id="integrity-report"),
+    pytest.param("security", "audit", id="security-report"),
+    pytest.param("audit", "seal", id="audits"),
+])
+def test_a_change_already_past_the_plan_is_never_entered_at_it(landed_through, entry):
+    files, git = _through(landed_through)
+    files[DESIGN_PATH] = NO_PLAN_NO_TEXT_DESIGN
+    del files[f"{BRANCH_CHANGE}/tl_instruction.md"]
+
+    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS).id == entry
+    assert describe(build(FakeFiles(files), git=git)).entry == entry
+
+
+def test_a_no_plan_no_text_change_audits_only_specs_design_and_implementation():
+    walk = _walk_at_plan(NO_PLAN_NO_TEXT_DESIGN)
+    for step_id in ("implementation", "changelog", "code-integrity", "security"):
+        land(walk.files, walk.git, step_id)
+        walk.advance(step_id)
+    for skill in ("development-specs", "development-design", "development-implementation"):
+        land(walk.files, walk.git, "audit", skill)
+        walk.advance(f"audit-{skill}")
+
+    assert walk.skills_launched == [
+        "development-implementation", "changelog-line", "development-code-integrity",
+        "development-security", *["development-audit"] * 3, "tobiishi-seal"]
+    assert walk.state["ended"] is None
+    assert not walk.files.is_file(f"{BRANCH_CHANGE}/tl_instruction.md")
+
+
+def test_a_no_plan_no_text_change_is_audited_for_specs_design_and_implementation_only():
+    files, git = _through("security")
+    files[DESIGN_PATH] = NO_PLAN_NO_TEXT_DESIGN
+
+    assert reader(files, git).audited(layout(), step("audit")) == (
+        "development-specs", "development-design", "development-implementation")
+
+
+def test_an_unsettled_plan_line_keeps_the_plan_in_the_audit():
+    # An `ad-hoc-plan` change's stub design carries no plan line, and its plan is still audited.
+    files, git = _through("security")
+    files[DESIGN_PATH] = NO_VERDICT_DESIGN
+
+    assert "development-plan" in reader(files, git).audited(layout(), step("audit"))
+
+
+def test_the_plan_row_carries_the_gate_and_the_table_names_the_line():
+    assert step("plan").runs_when.prefix == cd.record_declarations.NEEDS_A_PLAN.prefix
+    assert set(cd._GATED_BY_SKILL) == {"development-content", "development-plan"}
+    source = Path(cd.__file__).read_text().splitlines()
+    table = next(number for number, line in enumerate(source)
+                 if line.startswith("CHANGE_STEPS") and line.endswith("= ("))
+    assert source[table - 1].startswith("#")
+    assert "Needs a plan:" in source[table - 1]
+
+
+@pytest.mark.parametrize("design, writes_no_plan", [
+    pytest.param(NO_PLAN_NO_TEXT_DESIGN, True, id="no"),
+    pytest.param(NO_TEXT_DESIGN, False, id="yes"),
+    pytest.param("**Needs a plan:** maybe\n", False, id="maybe"),
+    pytest.param(NO_VERDICT_DESIGN, False, id="no-line"),
+])
+def test_writes_no_plan_is_the_plan_verdict_pass(design, writes_no_plan):
+    assert reader({DESIGN_PATH: design}).writes_no_plan(layout()) is writes_no_plan
+
+
+def test_writes_no_plan_is_true_on_a_small_unit():
+    request = f"{TOBIISHI}/{KEY}/change_request.md"
+    small = reader({request: "**Lane:** small\n"})
+
+    assert small.writes_no_plan(layout()) is True
+
+
+# --- a change with no plan is read by the checks after the plan ----------------------------------
+#
+# `DiskReader.writes_no_plan` is the one reading: the commit-shape check, the environment check,
+# `resume_after` and `current_task` ask it, where they read `tl_instruction.md` for a change that
+# has one.
+
+_NO_PLAN_INSTRUCTION = {DESIGN_PATH: NO_PLAN_NO_TEXT_DESIGN,
+                        f"{BRANCH_CHANGE}/tl_instruction.md": _instruction(1, 2, 3)}
+
+
+def test_a_no_plan_change_has_no_commit_shape_verdict():
+    disk = reader({DESIGN_PATH: NO_PLAN_NO_TEXT_DESIGN}, FakeGit(commits={KEY: [MARKER]}))
+
+    assert cd.commit_shape_verdict(disk, layout(), PRODUCT) is None
+    assert _shape_check([MARKER], MARKER_BODY, plan=None, design=NO_PLAN_NO_TEXT_DESIGN) == (
+        0, "", "")
+
+
+def test_a_small_unit_keeps_its_commit_shape_ok():
+    # The small lane is unchanged (CP-1802): its check still prints `commit shape: ok`, and only a
+    # full-lane change whose design reads `Needs a plan: no` prints nothing (CP-1792).
+    status, out, err = _shape_check([MARKER], MARKER_BODY, plan=None,
+                                    request="# Request\n**Lane:** small\n")
+
+    assert (status, out, err) == (0, "commit shape: ok\n", "")
+
+
+@pytest.mark.parametrize("design", [
+    pytest.param(NO_TEXT_DESIGN, id="yes"),
+    pytest.param("# Change Design\n\n**Needs a plan:** maybe\n", id="maybe"),
+    pytest.param(NO_VERDICT_DESIGN, id="no-line"),
+])
+def test_a_line_that_is_not_no_with_no_plan_file_is_still_unreadable_plan(design):
+    status, out, _ = _shape_check([MARKER], MARKER_BODY, plan=None, design=design)
+
+    assert (status, out) == (1, "unreadable-plan\n")
+
+
+def test_the_environment_check_is_not_asked_of_a_no_plan_change():
+    checker = FakeEnvironmentCheck(cd.EnvironmentCheckUnavailable("no plan"))
+
+    walk = _walk_at_plan(NO_PLAN_NO_TEXT_DESIGN, {"environment_check": checker})
+
+    assert checker.calls == []
+    assert walk.skills_launched == ["development-implementation"]
+    assert walk.state["ended"] is None
+
+
+def test_the_environment_check_is_still_asked_of_a_change_that_has_a_plan():
+    checker = FakeEnvironmentCheck()
+
+    Walk(through="plan", environment_check=checker)
+
+    assert len(checker.calls) == 1
+
+
+def test_resume_after_and_current_task_read_nothing_on_a_no_plan_change():
+    git = FakeGit(commits={KEY: [_task(1, "green")]})
+    planless = reader(dict(_NO_PLAN_INSTRUCTION), git)
+    planned = reader({**_NO_PLAN_INSTRUCTION, DESIGN_PATH: NO_TEXT_DESIGN}, git)
+
+    # The same plan and commits answer when the design reads `yes`, so a `None` here is the
+    # design's line and not an empty input.
+    assert (planned.resume_after(layout(), PRODUCT), planned.current_task(layout(), PRODUCT)) == (
+        1, (2, 3))
+    assert planless.resume_after(layout(), PRODUCT) is None
+    assert planless.current_task(layout(), PRODUCT) is None
+
+
+def test_a_developer_relaunch_on_a_no_plan_change_carries_no_resume_after():
+    commits = [_task(1, "green")]
+
+    assert _launched_after(commits, design=NO_PLAN_NO_TEXT_DESIGN) == _HEAD
+    assert _launched_after(commits, design=NO_TEXT_DESIGN) == [*_HEAD, "1"]
 
 
 AD_HOC_SPEC = ("# Change Spec\n\n**Behaviour:** changing\n"
@@ -8241,15 +9055,6 @@ _REAL_ENVIRONMENTS = [
     "Environment: owners-mac — no CI",
     "Environment: owners-mac — owner's ask",
 ]
-_NOT_ENVIRONMENTS = [
-    "",
-    "Environment:",
-    "Environment: vm — somewhere",
-    "Environment: Container — python:3.12, arm64",
-    "Environment: OWNERS-MAC — no CI",
-    "Environment: unresolved — the runner cannot be read from the product's CI configuration",
-    "Environment: none — no suite",  # `none` passes only beside a card on main reading `none`
-]
 _NO_COMMAND_CARD = "# Project Context — tracker\n\n**Test command:** none\n"
 
 
@@ -8282,23 +9087,6 @@ def _went_on(walk: Walk) -> bool:
     return walk.state["ended"] is None
 
 
-MISSING_ENVIRONMENT = "missing-environment"
-
-
-@pytest.mark.parametrize("environment", _NOT_ENVIRONMENTS)
-def test_marker_requires_a_real_environment_kind(environment):
-    walk = _marker_walk(_ENV_HEAD + environment + "\n")
-
-    assert f"stopped at implementation: {MISSING_ENVIRONMENT}" in _reason(walk)
-
-
-@pytest.mark.parametrize("environment", _NOT_ENVIRONMENTS)
-def test_report_requires_a_real_environment_kind(environment):
-    walk = _report_walk("Integrity: pass\n" + environment + "\n")
-
-    assert f"stopped at code-integrity: {MISSING_ENVIRONMENT}" in _reason(walk)
-
-
 @pytest.mark.parametrize("environment", _REAL_ENVIRONMENTS)
 def test_each_real_environment_kind_passes_without_a_fresh_resolution(environment):
     assert _went_on(_marker_walk(_ENV_HEAD + environment + "\n"))
@@ -8317,83 +9105,8 @@ def test_a_dressed_environment_declaration_counts(line):
     assert _went_on(_report_walk("Integrity: pass\n" + line + "\n"))
 
 
-@pytest.mark.parametrize("line", [
-    "The Environment: owners-mac — no CI line is what a record carries.",
-    "- Environment: owners-mac — no CI",
-    "> Environment: owners-mac — no CI",
-    "## Environment: owners-mac — no CI",
-    "| Environment: owners-mac — no CI |",
-])
-def test_a_mention_that_is_not_a_declaration_does_not_declare(line):
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + line + "\n"))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + line + "\n"))
-
-
-def test_the_first_environment_declaration_wins_over_a_later_one():
-    # CP-780 retires the good-then-bad acceptance: every declared kind is read, so a later bad
-    # declaration refuses as an earlier one does.
-    bad_then_good = ("Environment: unresolved — the runner cannot be read\n"
-                     "Environment: owners-mac — no CI\n")
-    good_then_bad = ("Environment: owners-mac — no CI\n"
-                     "Environment: unresolved — the runner cannot be read\n")
-
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + bad_then_good))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + bad_then_good))
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + good_then_bad))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + good_then_bad))
-
-
 _CELL = "Environment: container — python:{v}, arm64\n"
 _THREE_CELLS = "".join(_CELL.format(v=v) for v in ("3.11", "3.12", "3.13"))
-
-
-def test_each_marker_and_report_environment_kind_is_validated():
-    # Several valid declarations pass, duplicates and emphasis included.
-    dressed = "**Environment: container — python:3.12, arm64**\n"
-    for declared in (_THREE_CELLS, _THREE_CELLS + _THREE_CELLS, dressed + _THREE_CELLS):
-        assert _went_on(_marker_walk(_ENV_HEAD + declared))
-        assert _went_on(_report_walk("Integrity: pass\n" + declared))
-
-    # A bad kind refuses in the first, middle or last position; a mention declares nothing.
-    for bad in ("", "Environment:", "Environment: unresolved — x", "Environment: Container — y",
-                "Environment: vm — z"):
-        for position in range(3):
-            cells = [_CELL.format(v=v) for v in ("3.11", "3.12", "3.13")]
-            cells[position] = bad + "\n" if bad else "Environment:\n"
-            declared = "".join(cells)
-            reason = _reason(_marker_walk(_ENV_HEAD + declared))
-            assert MISSING_ENVIRONMENT in reason, (bad, position)
-            assert MISSING_ENVIRONMENT in _reason(
-                _report_walk("Integrity: pass\n" + declared)), (bad, position)
-    mention = "- Environment: unresolved — a bullet\n> Environment: Container — a quote\n"
-    assert _went_on(_marker_walk(_ENV_HEAD + _THREE_CELLS + mention))
-    assert _went_on(_report_walk("Integrity: pass\n" + _THREE_CELLS + mention))
-
-
-def test_environment_validation_is_still_last_over_several_declarations():
-    bad_cells = _CELL.format(v="3.11") + "Environment: unresolved — x\n"
-
-    assert "red-suite" in _reason(_marker_walk("Suite: red\n\nLanguage resolution:\n- python — "
-                                               "declared in project.md\n" + bad_cells))
-    assert "missing-integrity" in _reason(_report_walk("Integrity: passed\n" + bad_cells))
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + bad_cells))
-
-
-def test_none_beside_other_kinds_obeys_the_card_for_marker_and_report():
-    mixed = "Environment: none — no suite\n" + _CELL.format(v="3.12")
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + mixed))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + mixed))
-    assert _went_on(_marker_walk(_NO_SUITE_MARKER + "Environment: none — no suite\n",
-                                 card=_NO_COMMAND_CARD))
-
-
-def test_environment_reader_returns_every_declared_kind_and_keeps_the_singular_query():
-    walk = _marker_walk(_ENV_HEAD + _THREE_CELLS)
-    reader = cd.DiskReader(files=walk.files, git=walk.git)
-    change = layout()
-
-    assert reader.marker_environment_kinds(change) == ["container"] * 3
-    assert reader.marker_environment_kind(change) == "container"
 
 
 # `none` is a kind only beside the card on main that has no command.
@@ -8407,47 +9120,7 @@ def test_none_environment_passes_beside_a_main_card_with_no_command():
                                  marker=_NO_SUITE_MARKER + none))
 
 
-@pytest.mark.parametrize("card", [
-    "# Project Context — tracker\n\n**Test command:** pytest tests/\n",
-    None,
-], ids=["a-command", "no-card"])
-def test_none_environment_fails_beside_a_card_with_a_command_or_no_card(card):
-    none = "Environment: none — no suite\n"
-
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + none, card=card))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + none, card=card))
-
-
-def test_the_card_that_allows_a_none_environment_is_mains_not_the_branchs():
-    none = "Environment: none — no suite\n"
-    command = "# Project Context — tracker\n\n**Test command:** pytest tests/\n"
-
-    assert MISSING_ENVIRONMENT in _reason(
-        _marker_walk(_ENV_HEAD + none, card=command, branch_card=_NO_COMMAND_CARD))
-    assert _went_on(_marker_walk(_NO_SUITE_MARKER + none, card=_NO_COMMAND_CARD,
-                                 branch_card=command))
-
-
 # Every halt reason the chain gives today keeps its trigger and its order.
-
-
-@pytest.mark.parametrize("body, reason", [
-    ("Suite: red\n\nLanguage resolution:\n- python\n", "red-suite"),
-    ("Language resolution:\n- python\n", "missing-suite"),
-    ("Suite: green\n", "missing-language"),
-    ("Suite: none\n\nLanguage resolution:\n- python\n", "missing-suite"),
-], ids=["red-suite", "missing-suite-line", "missing-language", "none-beside-a-command-card"])
-def test_existing_marker_failures_precede_environment(body, reason):
-    # Each marker has no environment line, so the reason stays today's own.
-    assert f"stopped at implementation: {reason}" in _reason(_marker_walk(body))
-
-
-def test_a_deferred_red_marker_with_no_environment_reaches_the_new_gate():
-    body = ("Suite: red\n\nLanguage resolution:\n- python\n"
-            "Deferred: task 1 — the blocked case — docs/record.md § halts\n"
-            "Failing: tests/test_parse.py::test_flag — task 1\n")
-
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(body))
 
 
 def test_an_unreadable_plan_and_a_missing_red_commit_precede_environment():
@@ -8456,12 +9129,6 @@ def test_an_unreadable_plan_and_a_missing_red_commit_precede_environment():
 
     assert _reason(unreadable) == "stopped at implementation: unreadable-plan"
     assert _reason(no_red) == f"{_MISSING_RED} — task 1"
-
-
-def test_a_marker_that_passes_every_check_but_names_no_environment_halts_after_commit_shape():
-    walk = _shape_walk(_TDD_ONE, [_task(1, "green"), _task(1, "red")], _ENV_HEAD)
-
-    assert _reason(walk) == f"stopped at implementation: {MISSING_ENVIRONMENT}"
 
 
 @pytest.mark.parametrize("report, reason", [
@@ -8473,126 +9140,25 @@ def test_existing_integrity_failures_precede_environment(report, reason):
     assert f"stopped at code-integrity: {reason}" in _reason(_report_walk(report))
 
 
-def test_only_a_previously_passing_report_reaches_the_environment_refusal():
-    assert f"stopped at code-integrity: {MISSING_ENVIRONMENT}" in _reason(
-        _report_walk("Integrity: pass\n"))
-
-
 # The refusal holds on a settle and on a start or describe that enters beyond the step.
-
-
-def _world_beyond(step_id: str, *, steps: tuple, marker: str | None = None,
-                  report: str | None = None) -> tuple[dict, "FakeGit"]:
-    disk, git = _entering_at("seal", steps)
-    if marker is not None:
-        git.bodies[MARKER[0]] = marker
-    if report is not None:
-        disk[f"{BRANCH_CHANGE}/code-integrity-report.md"] = report
-    return disk, git
-
-
-@pytest.mark.parametrize("steps", [cd.CHANGE_STEPS, cd.WALK_STEPS],
-                         ids=["development-table", "change-table"])
-@pytest.mark.parametrize("which, reason", [
-    ("marker", "stopped at implementation: missing-environment"),
-    ("report", "stopped at code-integrity: missing-environment"),
-])
-def test_missing_environment_refuses_start_and_describe_past_the_step(steps, which, reason):
-    marker = _ENV_HEAD if which == "marker" else None
-    report = "Integrity: pass\n" if which == "report" else None
-    disk, git = _world_beyond("seal", steps=steps, marker=marker, report=report)
-
-    with pytest.raises(cd.ChainRefused, match=reason):
-        start(build(FakeFiles(dict(disk)), git=git, steps=steps))
-    with pytest.raises(cd.ChainRefused, match=reason):
-        describe(build(FakeFiles(dict(disk)), git=git, steps=steps))
-
-
-def test_a_walk_launcher_walk_settles_a_missing_environment_in_the_change_table_too():
-    walk = _shape_walk(_TDD_ONE, [_task(1, "green"), _task(1, "red")], _ENV_HEAD,
-                       steps=cd.WALK_STEPS)
-
-    assert _reason(walk) == f"stopped at implementation: {MISSING_ENVIRONMENT}"
-
-
-def test_the_newest_own_marker_is_the_one_the_environment_is_read_from():
-    older = ("z9y8x7", f"developer: {KEY} — implementation complete")
-    named = _ENV_HEAD + "Environment: owners-mac — no CI\n"
-
-    files, git = _through("audit")
-    git.commits[KEY] = [MARKER, older]
-    git.bodies[MARKER[0]], git.bodies[older[0]] = _ENV_HEAD, named
-    with pytest.raises(cd.ChainRefused, match=MISSING_ENVIRONMENT):
-        start(build(FakeFiles(dict(files)), git=git))
-
-    files, git = _through("audit")
-    git.commits[KEY] = [MARKER, older]
-    git.bodies[MARKER[0]], git.bodies[older[0]] = named, _ENV_HEAD
-    assert describe(build(FakeFiles(dict(files)), git=git)).entry == "seal"
 
 
 def test_a_re_close_is_not_grandfathered_by_the_marker_it_supersedes():
     superseded = ("z9y8x7", f"developer: {KEY} — implementation complete")
     walk = Walk(through="plan")
     walk.git.commits[KEY] = [MARKER, superseded]
-    walk.git.bodies[superseded[0]] = _ENV_HEAD + "Environment: owners-mac — no CI\n"
-    walk.git.bodies[MARKER[0]] = _ENV_HEAD
+    walk.git.bodies[superseded[0]] = "Language resolution:\n- python\n"
+    walk.git.bodies[MARKER[0]] = "no declared line here\n"
 
     walk.advance("implementation")
 
-    assert f"stopped at implementation: {MISSING_ENVIRONMENT}" in _reason(walk)
+    assert "stopped at implementation: missing-language" in walk.state["ended_reason"]
 
 
 # --- a not-ready environment halts by name, ahead of the verdicts a missing run would read -------
 
-NOT_READY = "environment-not-ready"
 _NOT_READY_LINE = ("Environment: not-ready — python:3.12, arm64: "
                    "the python packet states no install\n")
-_RED_HEAD = "Suite: red\n\nLanguage resolution:\n- python — declared in project.md\n"
-
-
-def test_marker_with_a_not_ready_line_halts_environment_not_ready():
-    walk = _marker_walk(_RED_HEAD + _CELL.format(v="3.12") + _NOT_READY_LINE)
-
-    assert f"stopped at implementation: {NOT_READY}" in _reason(walk)
-    assert "red-suite" not in _reason(walk)
-
-
-def test_not_ready_halts_even_beside_suite_green():
-    walk = _marker_walk(_ENV_HEAD + _CELL.format(v="3.12") + _NOT_READY_LINE)
-
-    assert f"stopped at implementation: {NOT_READY}" in _reason(walk)
-
-
-def test_report_with_a_not_ready_line_halts_before_integrity_stopped():
-    walk = _report_walk("Integrity: stopped\n" + _CELL.format(v="3.12") + _NOT_READY_LINE)
-
-    assert f"stopped at code-integrity: {NOT_READY}" in _reason(walk)
-    assert "integrity-stopped" not in _reason(walk)
-
-
-def test_a_dressed_not_ready_line_counts():
-    dressed = ("**Environment: not-ready — python:3.12, arm64: "
-               "the python packet states no install**\n")
-
-    assert NOT_READY in _reason(_marker_walk(_ENV_HEAD + dressed))
-    assert NOT_READY in _reason(_report_walk("Integrity: pass\n" + dressed))
-
-
-def test_a_marker_without_not_ready_keeps_todays_verdicts():
-    # A regression guard: green on main.
-    assert "red-suite" in _reason(_marker_walk(_RED_HEAD + _CELL.format(v="3.12")))
-    assert MISSING_ENVIRONMENT in _reason(
-        _marker_walk(_ENV_HEAD + "Environment: unresolved — the runner cannot be read\n"))
-    assert _went_on(_marker_walk(_ENV_HEAD + _CELL.format(v="3.12")))
-
-
-def test_describe_refuses_a_relaunch_past_a_not_ready_marker():
-    marker = _ENV_HEAD + _NOT_READY_LINE
-    disk, git = _world_beyond("seal", steps=cd.CHANGE_STEPS, marker=marker)
-
-    with pytest.raises(cd.ChainRefused, match=f"stopped at implementation: {NOT_READY}"):
-        describe(build(FakeFiles(dict(disk)), git=git, steps=cd.CHANGE_STEPS))
 
 
 # --- only the first run of `Environment:` / `Failing:` lines is read (CP-854 to CP-857) -----
@@ -8613,44 +9179,12 @@ def test_a_report_whose_block_is_followed_by_a_wrapped_mention_walks_on():
     assert _went_on(_report_walk(report))
 
 
-def test_a_marker_whose_block_is_followed_by_a_wrapped_mention_walks_on():
-    marker = _ENV_HEAD + _THREE_CELLS + "\nProse about the run; the\n" + _MENTION
-
-    walk = _marker_walk(marker)
-
-    assert _went_on(walk)
-    reader = cd.DiskReader(files=walk.files, git=walk.git)
-    assert reader.marker_environment_kinds(layout()) == ["container"] * 3
-
-
-def test_a_bad_line_inside_the_first_run_still_halts():
-    unresolved = "Environment: unresolved — the runner cannot be read\n"
-    for line, reason in ((unresolved, MISSING_ENVIRONMENT), (_NOT_READY_LINE, NOT_READY)):
-        block = _CELL.format(v="3.12") + line + _CELL.format(v="3.13")
-        assert reason in _reason(_marker_walk(_ENV_HEAD + block + "\nprose\n" + _MENTION)), line
-        assert reason in _reason(
-            _report_walk("Integrity: pass\n" + block + "\nprose\n" + _MENTION)), line
-
-
 def test_a_bad_line_after_the_first_run_halts_nothing():
     unresolved = "Environment: unresolved — the runner cannot be read\n"
     for line in (unresolved, _NOT_READY_LINE):
         after = _THREE_CELLS + "\nprose\n" + line
         assert _went_on(_marker_walk(_ENV_HEAD + after)), line
         assert _went_on(_report_walk("Integrity: pass\n" + after)), line
-
-
-@pytest.mark.parametrize("line", [
-    *(environment for environment in _NOT_ENVIRONMENTS if environment),
-    # A mention written directly under the block, with no line between, is inside the run
-    # (CP-854, CP-856): its kind, `lines`, is judged, and it halts.
-    _MENTION.rstrip("\n"),
-])
-def test_a_line_naming_no_kind_inside_the_first_run_still_halts(line):
-    # CP-857: every line inside the run is judged as today, whatever its position in it.
-    block = _CELL.format(v="3.12") + line + "\n" + _CELL.format(v="3.13")
-    assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + block + "\nprose\n"))
-    assert MISSING_ENVIRONMENT in _reason(_report_walk("Integrity: pass\n" + block + "\nprose\n"))
 
 
 def test_a_later_failing_mention_does_not_keep_a_red():
@@ -8664,18 +9198,6 @@ def test_a_later_failing_mention_does_not_keep_a_red():
 
     assert walk.state["ended"] is None
     assert walk.skills_launched[-1] == "changelog-line"
-
-
-def test_a_failing_line_inside_the_run_naming_no_deferred_task_still_halts():
-    marker = _marker_with(_DEFERRED_THREE.strip(),
-                          "Failing: tests/test_a.py::test_a — task 3",
-                          "Failing: tests/test_b.py::test_b — task 1",
-                          "A later prose line.")
-
-    walk = _walk_with_marker(marker)
-    walk.advance("implementation")
-
-    assert "stopped at implementation: red-suite" in walk.state["ended_reason"]
 
 
 def test_positive_fixture_updates_preserve_existing_assertions():
@@ -8693,7 +9215,6 @@ def test_positive_fixture_updates_preserve_existing_assertions():
 
 
 ASK_VARIABLE = "KENSAIAPP_GATE_OWNERS_MAC"
-_ASK_CONSUMERS = ("implementation", "code-integrity", "security", "seal")
 
 
 def _a_walk_state(**overrides) -> "cd.WalkState":
@@ -8721,27 +9242,6 @@ def _ask_in(processes, index: int = -1):
     return processes.calls[index]["env"].get(ASK_VARIABLE)
 
 
-@pytest.mark.parametrize("steps", [cd.CHANGE_STEPS, cd.WALK_STEPS])
-@pytest.mark.parametrize("step_id", [entry.id for entry in cd.WALK_STEPS])
-def test_only_gate_consumers_receive_stored_ask(steps, step_id):
-    if step_id in {"station", "open", "refine"} and steps is cd.CHANGE_STEPS:
-        pytest.skip("not a step of the change table")
-    disk, git = _entering_at(step_id, steps)
-    asked, unasked, stale = FakeProcesses(), FakeProcesses(), FakeProcesses()
-
-    start(build(FakeFiles(dict(disk)), git=git, processes=asked, steps=steps),
-          gate_owners_mac=True)
-    start(build(FakeFiles(dict(disk)), git=git, processes=unasked, steps=steps))
-    # The engine's own environment is the previous run's: it may hold the ask the walk never made.
-    start(build(FakeFiles(dict(disk)), git=git, processes=stale, steps=steps,
-                environ={"PATH": "/usr/bin", ASK_VARIABLE: "1"}))
-
-    assert {call["env"].get(ASK_VARIABLE) for call in asked.calls} == (
-        {"1"} if step_id in _ASK_CONSUMERS else {None})
-    assert {call["env"].get(ASK_VARIABLE) for call in unasked.calls} == {None}
-    assert {call["env"].get(ASK_VARIABLE) for call in stale.calls} == {None}
-
-
 def test_every_audit_run_drops_an_inherited_ask_even_when_the_walk_asked():
     walk = Walk(through="changelog", gate_owners_mac=True)
     land(walk.files, walk.git, "code-integrity")
@@ -8761,20 +9261,23 @@ def test_every_audit_run_drops_an_inherited_ask_even_when_the_walk_asked():
 def test_advance_resume_and_recovery_keep_walk_ask():
     ambient = {"PATH": "/usr/bin"}
     walk = Walk(through="plan", gate_owners_mac=True)
-    assert _ask_in(walk.processes) == "1"
+    assert walk.state["gate_owners_mac"] is True
+    assert _ask_in(walk.processes) is None
 
     # A fresh process over the same state, whose own environment says nothing of the ask.
     walk.git.commits[KEY] = [_pause(3), *TASK_COMMITS]
     build(walk.files, git=walk.git, processes=walk.processes, environ=ambient).advance(
         "implementation", "completed")
     assert walk.processes.launched[-1][-1] == "3"
-    assert _ask_in(walk.processes) == "1"
+    assert walk.state["gate_owners_mac"] is True
+    assert _ask_in(walk.processes) is None
 
     # A failed run resumed from its last commit.
     walk.git.commits[KEY] = [_pause(3), *TASK_COMMITS]
     build(walk.files, git=walk.git, processes=walk.processes, environ=ambient).advance(
         "implementation", "failed")
-    assert _ask_in(walk.processes) == "1"
+    assert walk.state["gate_owners_mac"] is True
+    assert _ask_in(walk.processes) is None
 
     # A missing marker recovered once.
     recovery = Walk(through="plan", gate_owners_mac=True)
@@ -8783,7 +9286,8 @@ def test_advance_resume_and_recovery_keep_walk_ask():
     build(recovery.files, git=recovery.git, processes=recovery.processes,
           environ=ambient).advance("implementation", "completed")
     assert recovery.state["marker_recoveries"] == 1
-    assert _ask_in(recovery.processes) == "1"
+    assert recovery.state["gate_owners_mac"] is True
+    assert _ask_in(recovery.processes) is None
 
     # An ordinary advance past the developer: the changelog step is no consumer, so its launch
     # carries no ask, and the next consumer after it carries the walk's stored one again.
@@ -8797,7 +9301,8 @@ def test_advance_resume_and_recovery_keep_walk_ask():
     build(landed.files, git=landed.git, processes=landed.processes, environ=ambient).advance(
         "changelog", "completed")
     assert landed.processes.launched[-1][1] == "development-code-integrity"
-    assert _ask_in(landed.processes) == "1"
+    assert landed.state["gate_owners_mac"] is True
+    assert _ask_in(landed.processes) is None
 
     # A walk that never asked stays unasked whatever its later environment holds.
     unasked = Walk(through="plan")
@@ -8942,7 +9447,7 @@ def test_only_the_walks_stored_ask_bypasses_the_check():
 
     assert asked.state["ended"] is None
     assert asked.check.calls == []
-    assert asked.processes.calls[-1]["env"][ASK_VARIABLE] == "1"
+    assert ASK_VARIABLE not in asked.processes.calls[-1]["env"]
 
     # An ambient variable of the engine's own environment is no ask: the walk still stops.
     disk, git = _entering_at("implementation", cd.CHANGE_STEPS)
@@ -9146,6 +9651,7 @@ class RealChange:
         adapter.setdefault("contract", cd._real_contract)
         adapter.setdefault("tracked_files", cd._real_tracked_files)
         adapter.setdefault("record_reader", gate_suite.GitRecordReader())
+        adapter.setdefault("gate_check", gate_suite.check_gate)
         return cd.GateEnvironmentCheck(files=RealFiles(), **adapter).check(
             self.change, CORE_DIRECTORY)
 
@@ -9178,20 +9684,17 @@ def _undeclared_python(ci, **changes) -> dict:
     return raw
 
 
-def test_the_adapter_hands_its_login_job_to_the_gate_check(tmp_path, monkeypatch):
+def test_the_adapter_hands_its_login_job_to_the_gate_check(tmp_path):
     change = RealChange(tmp_path, ".", worktree_files=PRODUCT_FILES)
     change.plan(_plan_with(raw_input(ci=CI_NONE, languages=("python",), candidates=[],
                                      guest=None)))
-    job, seen = NoGuestJob(), []
-    real = cd.gate_suite.check_gate
+    job = NoGuestJob()
+    gate_check = create_autospec(gate_suite.check_gate, side_effect=gate_suite.check_gate)
 
-    def spy(*args, **kwargs):
-        seen.append(kwargs.get("guest_job"))
-        return real(*args, **kwargs)
+    change.check(guest_job=job, gate_check=gate_check)
 
-    monkeypatch.setattr(cd.gate_suite, "check_gate", spy)
-    change.check(guest_job=job)
-    assert seen == [job]
+    gate_check.assert_called_once()
+    assert gate_check.call_args.kwargs["guest_job"] is job
 
 
 @pytest.mark.parametrize("layout_name", LAYOUTS)
@@ -9343,23 +9846,24 @@ def test_walk_resumes_after_main_records_environment(tmp_path, layout_name):
     # The gates read the same decision at their own asks: real acquisition and resolution, with
     # only the execution handed in, and no owner's ask.
     raw = _undeclared_python(change.linux_ci())
-    for gate in ("developer", "code-integrity"):
-        processes, out, err = IssuingProcesses(status=3), io.StringIO(), io.StringIO()
-        host = gate_suite.Host(
-            files=gate_suite.build_host().files,
-            contract=lambda worktree, project, key: cd._real_contract(change.change),
-            processes=processes, new_token=lambda: "token", core_root=Path(CORE_DIRECTORY),
-            guest_lock=NoGuestLock(), record_reader=gate_suite.GitRecordReader(),
-            guest_job=NoGuestJob())
-        result = gate_suite.run_gate(
-            gate=gate, worktree=change.change.worktree, project=PROJECT, key=KEY, inputs=raw,
-            owners_ask=False, host=host, out=out, err=err)
-        assert result.environment_line == GATE_LINE_ON_MAIN
-        assert out.getvalue().splitlines()[0] == GATE_LINE_ON_MAIN
-        assert result.suite_issued and result.status == 3
-        assert result.command == "python3 -m pytest -q"
-        assert result.cwd == str(change.product_root if change.external else change.worktree)
-        assert [cwd for _, cwd in processes.issued] == [result.cwd]
+    processes, out, err = IssuingProcesses(status=3), io.StringIO(), io.StringIO()
+    pools = create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True)
+    host = gate_suite.Host(
+        files=gate_suite.build_host().files,
+        contract=lambda worktree, project, key: cd._real_contract(change.change),
+        processes=processes, new_token=lambda: "token", core_root=Path(CORE_DIRECTORY),
+        guest_lock=NoGuestLock(), record_reader=gate_suite.GitRecordReader(),
+        guest_job=NoGuestJob(), pools=pools)
+    result = gate_suite.run_gate(
+        gate="close", step="close", worktree=change.change.worktree, project=PROJECT,
+        key=KEY, inputs=raw, owners_ask=False, host=host, out=out, err=err)
+    assert pools.mock_calls == []
+    assert result.environment_line == GATE_LINE_ON_MAIN
+    assert out.getvalue().splitlines()[0] == GATE_LINE_ON_MAIN
+    assert result.suite_issued and result.status == 3
+    assert result.command == "python3 -m pytest -q"
+    assert result.cwd == str(change.product_root if change.external else change.worktree)
+    assert [cwd for _, cwd in processes.issued] == [result.cwd]
 
 
 NO_DECISION_ON_MAIN = {
@@ -9547,256 +10051,31 @@ def test_an_empty_tracked_inventory_is_a_valid_snapshot(tmp_path):
     assert "no language was resolved" in answer.detail
 
 
-# --- a body another change left behind cannot close this one ------------------------------------
-# The leaked-body shape, through the real connection: A's gate run is made by the real gate CLI over a
-# fake suite process, its record is kept by the real store, and the closing commit is attempted by
-# the real builder in a real repository. The chain then reads that repository's real history; only
-# its disk, its processes and its notifier stay scripted around the commit.
+# --- a Linux matrix resolves before implementation (CP-781) -------------------------------------
 
-import subprocess  # noqa: E402
-
-import commit_builder  # noqa: E402
-
-CORE_ROOT = Path(gate_suite.__file__).resolve().parent.parent
-REAL_GATE_PROJECT = "tracker"
-GATE_INPUTS = {
-    "languages": {"declared": [], "invoked": None},
-    "ci": {"finding": "none", "inventory": "ls -d .github .gitlab-ci.yml: no such file"},
-    "decisions": {"override": None, "amd64": None},
-    "candidates": [],
-    "guest": None,
-}
-STALE_BODY = (f"Suite: red\n\nLanguage resolution:\n- python — declared in project.md\n\n"
-              f"{ENVIRONMENT_LINE}\n\nFailing: tests/test_b.py::test_two — task 2\n"
-              f"Deferred: task 2 — the blocked case — system/projects/{PROJECT}/journey/x.md\n")
-GREEN_BODY = ("Suite: green\n\nLanguage resolution:\n- python — declared in project.md\n\n"
-              f"{ENVIRONMENT_LINE}\n")
-
-
-class FakeSuiteProcesses:
-    """The gate's process port with a suite that passes; nothing real starts."""
-
-    def probe(self, argv):
-        return gate_suite.Completed(0, "", "")
-
-    def issue(self, argv, *, cwd):
-        return gate_suite.Completed(0, "tests/test_a.py::test_one PASSED\n5 passed\n", "")
-
-
-class RealRepoGit(FakeGit):
-    """The chain's git questions, answered from a real repository for the instance."""
-
-    def __init__(self, repo: Path):
-        super().__init__()
-        self.repo = str(repo)
-
-    def commits_ahead(self, repo: str, base: str, branch: str):
-        return cd.Git().commits_ahead(self.repo, base, branch)
-
-    def commit_body(self, repo: str, sha: str) -> str:
-        return cd.Git().commit_body(self.repo, sha)
-
-
-def _repo_git(repo: Path, *args: str) -> str:
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True,
-                          check=True).stdout
-
-
-def _change_checkout(tmp_path: Path) -> Path:
-    """A real repository with `main` and the change branch, holding the project's card."""
-    repo = tmp_path / "instance"
-    repo.mkdir()
-    for step in (["init", "-q", "-b", "main"], ["config", "user.name", "Test"],
-                 ["config", "user.email", "test@example.com"],
-                 ["config", "commit.gpgsign", "false"]):
-        _repo_git(repo, *step)
-    card = repo / "system" / "projects" / REAL_GATE_PROJECT / "project.md"
-    card.parent.mkdir(parents=True)
-    card.write_text("**Product path:** .claude\n**Test command:** pytest -q\n")
-    (repo / "kensaiapp.md").write_text("# instance\n")
-    _repo_git(repo, "add", "-A")
-    _repo_git(repo, "commit", "-q", "-m", "seed")
-    _repo_git(repo, "checkout", "-q", "-b", KEY)
-    return repo
-
-
-def _run_the_gate(repo: Path, store, tmp_path: Path, gate: str = "developer") -> int:
-    inputs = tmp_path / "gate-inputs.json"
-    inputs.write_text(json.dumps(GATE_INPUTS))
-    paths = {"kind": "relative", "product_worktree": str(repo), "pipeline_worktree": str(repo),
-             "code_worktree": str(repo), "product_repo": str(repo), "product_path": ".claude",
-             "instance_worktree": str(repo)}
-    host = gate_suite.Host(files=gate_suite._RealFiles(), contract=lambda *_: paths,
-                           processes=FakeSuiteProcesses(), new_token=lambda: "tok",
-                           core_root=CORE_ROOT, guest_lock=None, run_records=store,
-                           guest_job=NoGuestJob())
-    return gate_suite.main(
-        ["run", "--worktree", str(repo), "--project", REAL_GATE_PROJECT, "--key", KEY,
-         "--gate", gate, "--inputs", str(inputs)],
-        host=host, stdout=io.StringIO(), stderr=io.StringIO())
-
-
-def _attempt_the_closing_commit(repo: Path, store, route: str, body: str, where: Path) -> int:
-    source = where / "shared-body.txt"
-    source.write_text(body)
-    body_args = ["--body-file", str(source)] if route == "file" else ["--body", source.read_text()]
-    return commit_builder.main(
-        ["--repo", str(repo), "commit", "--subject", MARKER[1], "--actor", "developer",
-         "--directional", "Michi: none — close the change", "--surface", "Claude Code",
-         "--co-authored-by", "Claude Sonnet 5.5 <noreply@anthropic.com>", "--allow-empty",
-         *body_args], gate_run_records=store)
-
-
-def _settle(repo: Path):
-    walk = Walk(through="plan")
-    walk.git = RealRepoGit(repo)
-    land_files = walk.files
-    walk.advance("implementation")
-    return walk, land_files
-
-
-@pytest.mark.parametrize("route", ["file", "inline"])
-def test_another_changes_stale_red_body_cannot_close_this_change(tmp_path, route):
-    repo = _change_checkout(tmp_path)
-    store = gate_suite.FileRunRecords(tmp_path / "gate-runs")
-    assert _run_the_gate(repo, store, tmp_path) == 0
-    shared = tmp_path / "shared"
-    shared.mkdir()
-    history_before = _repo_git(repo, "log", "--format=%H %s", f"main..{KEY}")
-
-    exit_code = _attempt_the_closing_commit(repo, store, route, STALE_BODY, shared)
-
-    assert exit_code != 0
-    assert _repo_git(repo, "log", "--format=%H %s", f"main..{KEY}") == history_before
-    assert "implementation complete" not in _repo_git(repo, "log", "--format=%s", f"main..{KEY}")
-    assert (shared / "shared-body.txt").read_text() == STALE_BODY
-    walk, _ = _settle(repo)
-    assert "red-suite" not in (walk.state["ended_reason"] or "")
-    assert walk.state["suite"] != "red"
-
-
-@pytest.mark.parametrize("route", ["file", "inline"])
-def test_matching_green_body_really_closes_the_same_chain_setup(tmp_path, route):
-    repo = _change_checkout(tmp_path)
-    store = gate_suite.FileRunRecords(tmp_path / "gate-runs")
-    assert _run_the_gate(repo, store, tmp_path) == 0
-    shared = tmp_path / "shared"
-    shared.mkdir()
-
-    exit_code = _attempt_the_closing_commit(repo, store, route, GREEN_BODY, shared)
-
-    assert exit_code == 0
-    assert _repo_git(repo, "log", "--format=%s", f"main..{KEY}").splitlines() == [MARKER[1]]
-    assert (shared / "shared-body.txt").exists() is (route == "inline")
-    walk, _ = _settle(repo)
-    assert walk.state["suite"] == "green" and walk.state["ended"] is None
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
-# --- a Linux matrix, through the real gate, run store, builder and chain (CP-781, CP-785) -----
-
-from test_gate_suite import (  # noqa: E402
-    CELL_DECLARATIONS, MATRIX_CI_TEXT, Events, FakeWorkspaces, MatrixProcesses, matrix_inputs)
+from test_gate_suite import MATRIX_CI_TEXT, matrix_inputs  # noqa: E402
 
 MATRIX_TABLES = [cd.CHANGE_STEPS, cd.WALK_STEPS]
 MATRIX_TABLE_IDS = ["development-table", "change-table"]
 
 
-def _matrix_checkout(tmp_path: Path) -> Path:
-    """The real change checkout, with the product's CI file on `main` and on the branch."""
-    repo = _change_checkout(tmp_path)
-    ci = repo / CI_FILE
-    ci.parent.mkdir(parents=True)
-    ci.write_text(MATRIX_CI_TEXT)
-    _repo_git(repo, "add", "-A")
-    _repo_git(repo, "commit", "-q", "-m", "ci")
-    _repo_git(repo, "branch", "-f", "main", KEY)
-    return repo
-
-
-def _run_the_matrix_gate(repo: Path, store, tmp_path: Path, statuses=(0, 0, 0)) -> int:
-    events = Events()
-    results = {f"python:{tag}": gate_suite.Completed(status, f"python:{tag} out\n", "")
-               for tag, status in zip(("3.11", "3.12", "3.13"), statuses)}
-    inputs = tmp_path / "matrix-inputs.json"
-    inputs.write_text(json.dumps(matrix_inputs()))
-    paths = {"kind": "relative", "product_worktree": str(repo), "pipeline_worktree": str(repo),
-             "code_worktree": str(repo), "product_repo": str(repo), "product_path": ".claude",
-             "instance_worktree": str(repo)}
-    host = gate_suite.Host(files=gate_suite._RealFiles(), contract=lambda *_: paths,
-                           processes=MatrixProcesses(events, results), new_token=lambda: "tok",
-                           core_root=CORE_ROOT, guest_lock=None, run_records=store,
-                           workspaces=FakeWorkspaces(events), guest_job=NoGuestJob())
-    return gate_suite.main(
-        ["run", "--worktree", str(repo), "--project", REAL_GATE_PROJECT, "--key", KEY,
-         "--gate", "developer", "--inputs", str(inputs)],
-        host=host, stdout=io.StringIO(), stderr=io.StringIO())
-
-
-def _matrix_marker(*declarations: str) -> str:
-    return ("Suite: green\n\nLanguage resolution:\n- python — declared in project.md\n\n"
-            + "".join(f"{line}\n" for line in declarations))
-
-
-def _settle_matrix(repo: Path, steps) -> Walk:
-    walk = Walk(through="plan") if steps is cd.CHANGE_STEPS else _walk_launcher_walk()
-    walk.git = RealRepoGit(repo)
-    walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", _instruction(1, 2))
-    walk.advance("implementation")
-    return walk
-
-
 @pytest.mark.parametrize("steps", MATRIX_TABLES, ids=MATRIX_TABLE_IDS)
-def test_three_cell_gate_builder_chain_walk_and_mismatch_halt(tmp_path, steps):
+def test_a_three_cell_matrix_resolves_before_implementation_launches(tmp_path, steps):
     # The production pre-check resolves the three-version CI and the walk launches implementation.
-    change = RealChange(tmp_path / "pre", ".", worktree_files={CI_FILE: MATRIX_CI_TEXT})
+    change = RealChange(tmp_path, ".", worktree_files={CI_FILE: MATRIX_CI_TEXT})
     change.plan(_plan_with(matrix_inputs()))
-    pre = Guarded(steps, "start", RealCheck(change))
+
+    guarded = Guarded(steps, "start", RealCheck(change))
+
     assert change.check().answer is gate_suite.CheckAnswer.RESOLVES
-    assert pre.state["ended"] is None and pre.launched[-1] == "development-implementation"
-
-    # The gate runs every cell; its stored declarations are the three actual lines.
-    repo = _matrix_checkout(tmp_path)
-    store = gate_suite.FileRunRecords(tmp_path / "gate-runs")
-    assert _run_the_matrix_gate(repo, store, tmp_path) == 0
-    shared = tmp_path / "shared"
-    shared.mkdir()
-
-    # A marker carrying all three lines is committed by the real builder and the chain goes on to
-    # code integrity.
-    whole = _matrix_marker(*CELL_DECLARATIONS)
-    assert _attempt_the_closing_commit(repo, store, "file", whole, shared) == 0
-    landed = _settle_matrix(repo, steps)
-    assert landed.state["suite"] == "green" and landed.state["ended"] is None
-    assert landed.skills_launched[-1] == "changelog-line"
-
-    # A marker missing a cell, or naming a different one, is refused: no marker lands, the
-    # one recovery is spent, and implementation halts with code integrity never launched.
-    different = [CELL_DECLARATIONS[0], CELL_DECLARATIONS[1],
-                 "Environment: container — python:3.14, arm64"]
-    for name, lines in (("missing", CELL_DECLARATIONS[:2]), ("different", different)):
-        (tmp_path / name).mkdir()
-        other = _matrix_checkout(tmp_path / name)
-        other_store = gate_suite.FileRunRecords(tmp_path / name / "gate-runs")
-        assert _run_the_matrix_gate(other, other_store, tmp_path / name) == 0
-        assert _attempt_the_closing_commit(
-            other, other_store, "file", _matrix_marker(*lines), shared) != 0
-        assert "implementation complete" not in _repo_git(other, "log", "--format=%s",
-                                                          f"main..{KEY}")
-        walk = _settle_matrix(other, steps)
-        walk.advance("implementation-recovery")
-        assert walk.state["ended"] == "halted" and "closing marker" in walk.state["ended_reason"]
-        assert "development-code-integrity" not in walk.skills_launched
+    assert guarded.state["ended"] is None
+    assert guarded.launched[-1] == "development-implementation"
 
 
 # --- mixed cells, through the existing readers (CP-791, CP-792, design T14) -------------------
 
 from test_gate_suite import (  # noqa: E402
     GUEST_LINES, LINUX_LINES, MIXED_CI_TEXT, MIXED_VERSIONS, mixed_raw)
-
-MIXED_DECLARATIONS = [*LINUX_LINES, *GUEST_LINES]
-_MIXED_KINDS = ["container", "container", "macos-guest"]
-
 
 @pytest.mark.parametrize("steps", MATRIX_TABLES, ids=MATRIX_TABLE_IDS)
 def test_mixed_evidence_check_allows_implementation_launch(tmp_path, steps):
@@ -9811,27 +10090,6 @@ def test_mixed_evidence_check_allows_implementation_launch(tmp_path, steps):
     assert answer.answer is gate_suite.CheckAnswer.RESOLVES and answer.status == 0
     assert guarded.state["ended"] is None
     assert guarded.launched[-1] == "development-implementation"
-
-
-def test_marker_and_integrity_report_accept_all_mixed_kinds():
-    # CP-792/T14: two container and one versioned guest declaration pass each reader, and every
-    # declaration is read, so a bad kind refuses in any of the three positions.
-    declared = "".join(f"{line}\n" for line in MIXED_DECLARATIONS)
-    assert _went_on(_marker_walk(_ENV_HEAD + declared))
-    assert _went_on(_report_walk("Integrity: pass\n" + declared))
-    walk = _marker_walk(_ENV_HEAD + declared)
-    reader = cd.DiskReader(files=walk.files, git=walk.git)
-    assert reader.marker_environment_kinds(layout()) == _MIXED_KINDS
-
-    for bad in ("Environment: unresolved — x", "Environment: Container — y",
-                "Environment: vm — z", "Environment:"):
-        for position in range(len(MIXED_DECLARATIONS)):
-            lines = list(MIXED_DECLARATIONS)
-            lines[position] = bad
-            broken = "".join(f"{line}\n" for line in lines)
-            assert MISSING_ENVIRONMENT in _reason(_marker_walk(_ENV_HEAD + broken)), (bad, position)
-            assert MISSING_ENVIRONMENT in _reason(
-                _report_walk("Integrity: pass\n" + broken)), (bad, position)
 
 
 # --- the security step (development-security), 2026-10-23 --------------------------------------
@@ -9964,22 +10222,6 @@ def test_a_bad_integrity_verdict_beside_a_bad_security_verdict_is_the_one_named(
     assert "security" not in str(described.value)
 
 
-def test_the_security_launch_carries_the_owners_ask_only_when_the_walk_does():
-    asked = Walk(through="changelog", gate_owners_mac=True)
-    land(asked.files, asked.git, "code-integrity")
-    asked.advance("code-integrity")
-    stale = Walk(through="changelog")
-    land(stale.files, stale.git, "code-integrity")
-    build(stale.files, git=stale.git, processes=stale.processes, notifier=stale.notifier,
-          lock=stale.lock, environ={"PATH": "/usr/bin", ASK_VARIABLE: "1"}).advance(
-        "code-integrity", "completed")
-
-    assert asked.processes.launched[-1][1] == "development-security"
-    assert asked.processes.calls[-1]["env"].get(ASK_VARIABLE) == "1"
-    assert stale.processes.launched[-1][1] == "development-security"
-    assert ASK_VARIABLE not in stale.processes.calls[-1]["env"]
-
-
 # --- a red that is `main`'s: the reader's three questions (CP-860, CP-862) ---------------------
 
 
@@ -10049,67 +10291,16 @@ def test_repair_verdict_of_a_report_with_no_repair_line_or_no_file_is_none():
 # --- a red that is `main`'s: the walk launches the repair and reads its end (CP-860–CP-866) ----
 
 
-_RED_BODY = "Suite: red\n\nLanguage resolution:\n- python\n"
 _OLD_REPORT = f"{REPAIR_DIR}/2026-10-01_dependency-repair_report.md"
 _NEW_REPORT = f"{REPAIR_DIR}/2026-10-24_dependency-repair_report.md"
-_NEW_WORKTREE_REPORT = f"{REPAIR_WORKTREE_DIR}/2026-10-24_dependency-repair_report.md"
 _IN_INSTANCE_PRODUCT = f"{INSTANCE}/core/tools"
 _ADVANCE = [f"{CORE}/tools/locked_python.sh", f"{CORE}/tools/commit_builder.py", "--repo", WORKTREE, "advance",
             "--from", "main", "--actor", "senior-engineer", "--surface", "Claude Code"]
 _REPAIR_LAUNCH = [SKILL_LAUNCHER, "dependency-repair", PROJECT]
 
 
-def _implementation_launch() -> list[str]:
-    return [SKILL_LAUNCHER, step("implementation").skill, PROJECT, KEY]
-
-
-def _red_walk(*, nfdr: bool = True, product_path: str = PRODUCT) -> Walk:
-    """A walk whose implementation run has just closed on `Suite: red`, no deferral owning it."""
-    walk = Walk(through="plan", product_path=product_path)
-    land(walk.files, walk.git, "implementation")
-    walk.git.bodies[MARKER[0]] = _RED_BODY
-    walk.files.write_text(CARD, _card_with_product_path(product_path))
-    if nfdr:
-        walk.files.write_text(f"{product_path}/docs/nfdr.md", "nfdr")
-    walk.files.write_text(_OLD_REPORT, "Repair: merged\n")
-    return walk
-
-
-def _repairing(**arguments) -> Walk:
-    """The red walk once its marker has been read and `dependency-repair` is out."""
-    walk = _red_walk(**arguments)
-    walk.advance("implementation")
-    return walk
-
-
-def _reclose(walk: Walk, body: str) -> None:
-    """The developer's re-close: a newer marker on the branch, declaring `body`."""
-    newer = ("d4e5f6", f"developer: {KEY} — implementation complete")
-    walk.git.commits[KEY].insert(0, newer)
-    walk.git.bodies[newer[0]] = body
-
-
-def test_a_red_marker_on_a_product_with_no_nfdr_halts_red_suite_at_once():
-    walk = _red_walk(nfdr=False)
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
-    assert "dependency-repair" not in walk.skills_launched
-
-
-def test_a_red_marker_on_an_nfdr_product_launches_dependency_repair():
-    walk = _repairing()
-
-    assert walk.processes.launched[-1] == _REPAIR_LAUNCH
-    assert walk.state["ended"] is None
-    assert "repair" in walk.state["pending"]
-    assert walk.state["pending"]["repair"]["step"] == "repair"
-
-
 def test_the_repair_is_a_senior_engineer_run_and_no_step_the_tables_hold():
-    walk = _repairing()
+    walk = _qa_repairing()
 
     assert walk.processes.calls[-1]["env"]["INSTRUMENT_RUN_ROLE"] == "senior-engineer"
     assert "repair" not in [entry.id for entry in cd.CHANGE_STEPS + cd.WALK_STEPS]
@@ -10117,125 +10308,33 @@ def test_the_repair_is_a_senior_engineer_run_and_no_step_the_tables_hold():
                                        + cd.WALK_STEPS]
 
 
-def test_a_merged_repair_advances_the_change_and_relaunches_implementation():
-    walk = _repairing(product_path=_IN_INSTANCE_PRODUCT)
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-
-    walk.advance("repair")
-
-    *_, advance, relaunch = walk.processes.calls
-    assert advance["argv"] == _ADVANCE
-    assert advance["cwd"] == WORKTREE
-    assert relaunch["argv"] == _implementation_launch()
-    assert walk.state["ended"] is None
-    assert "implementation" in walk.state["pending"]
-
-
 def test_a_merged_repair_on_an_external_product_advances_its_worktree_too():
-    walk = _repairing()
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
+    walk = _qa_repairing()
+    _main_mends(walk)
 
     walk.advance("repair")
 
-    *_, instance_advance, product_advance, relaunch = walk.processes.calls
+    instance_advance, product_advance = [
+        call for call in walk.processes.calls if call["argv"][:2] == _ADVANCE[:2]]
     assert (instance_advance["argv"], instance_advance["cwd"]) == (_ADVANCE, WORKTREE)
     product_worktree = f"{PRODUCT}/.worktrees/{KEY}"
     assert product_advance["argv"] == _ADVANCE[:3] + [product_worktree] + _ADVANCE[4:]
     assert product_advance["cwd"] == product_worktree
-    assert relaunch["argv"] == _implementation_launch()
-
-
-def test_a_green_re_close_after_a_merged_repair_walks_on():
-    walk = _repairing(product_path=_IN_INSTANCE_PRODUCT)
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-    walk.advance("repair")
-    _reclose(walk, MARKER_BODY)
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] is None
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
-@pytest.mark.parametrize("word, report", [
-    ("unmerged", _NEW_WORKTREE_REPORT),
-    ("stopped", _NEW_REPORT),
-])
-def test_an_unmerged_or_stopped_repair_halts_naming_its_report(word, report):
-    walk = _repairing()
-    walk.files.write_text(report, f"Repair: {word}\n")
-
-    walk.advance("repair")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == (
-        f"stopped at implementation: red-suite — dependency-repair {word}: {report}")
-    assert walk.skills_launched[-1] == "dependency-repair"
 
 
 def test_a_repair_report_with_no_verdict_line_halts_saying_so():
-    walk = _repairing()
+    walk = _qa_repairing()
     walk.files.write_text(_NEW_REPORT, "# report with no verdict line\n")
 
     walk.advance("repair")
 
     assert walk.state["ended_reason"] == (
-        f"stopped at implementation: red-suite — dependency-repair declared no verdict: "
+        f"stopped at red-behaviour: qa-main-red — dependency-repair declared no verdict: "
         f"{_NEW_REPORT}")
 
 
-def test_a_repair_that_wrote_no_report_halts_red_suite():
-    """The older report was there at launch, so it is not this run's."""
-    walk = _repairing()
-
-    walk.advance("repair")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
-    assert walk.skills_launched[-1] == "dependency-repair"
-
-
-def test_a_second_red_after_a_repair_halts_red_suite():
-    walk = _repairing(product_path=_IN_INSTANCE_PRODUCT)
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-    walk.advance("repair")
-    _reclose(walk, _RED_BODY)
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
-    assert walk.skills_launched.count("dependency-repair") == 1
-
-
-def test_a_refused_advance_halts_and_relaunches_nothing():
-    walk = _repairing(product_path=_IN_INSTANCE_PRODUCT)
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-    walk.processes.codes = [3]
-    launched_before = len(walk.processes.calls)
-
-    walk.advance("repair")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == (
-        "stopped at implementation: red-suite — main's advance refused after "
-        "dependency-repair merged (exit 3)")
-    assert [call["argv"] for call in walk.processes.calls[launched_before:]] == [_ADVANCE]
-
-
-def test_a_repair_run_that_failed_halts_red_suite():
-    walk = _repairing()
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-
-    walk.advance("repair", "failed")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
-    assert walk.skills_launched[-1] == "dependency-repair"
-
-
 def test_a_state_without_the_repair_fields_still_loads():
-    saved_state = _repairing().state
+    saved_state = _qa_repairing().state
     for name in ("repairs", "repair_reports_before"):
         assert name in saved_state
         del saved_state[name]
@@ -10255,7 +10354,7 @@ def test_a_card_with_an_empty_product_path_has_no_nfdr():
 
 def test_one_merged_report_among_several_new_ones_does_not_hide_one_that_is_not():
     """Which of two new reports is the run's own is not decided by their names' order."""
-    walk = _repairing()
+    walk = _qa_repairing()
     unmerged = f"{REPAIR_DIR}/2026-10-24_dependency-repair_report.md"
     walk.files.write_text(unmerged, "Repair: unmerged\n")
     walk.files.write_text(f"{REPAIR_DIR}/2026-10-24_dependency-repair-2_report.md",
@@ -10264,7 +10363,7 @@ def test_one_merged_report_among_several_new_ones_does_not_hide_one_that_is_not(
     walk.advance("repair")
 
     assert walk.state["ended_reason"] == (
-        f"stopped at implementation: red-suite — dependency-repair unmerged: {unmerged}")
+        f"stopped at red-behaviour: qa-main-red — dependency-repair unmerged: {unmerged}")
 
 
 @pytest.mark.parametrize("provider, surface", [
@@ -10278,63 +10377,33 @@ def test_one_merged_report_among_several_new_ones_does_not_hide_one_that_is_not(
 ])
 def test_a_merged_repair_advances_on_every_provider_the_file_accepts(provider, surface):
     """CP-863 holds whichever provider the repair ran on: every provider the provider file
-    accepts takes `main`'s advance and the re-close, with the surface that provider runs as."""
-    walk = _red_walk(product_path=_IN_INSTANCE_PRODUCT)
+    accepts takes `main`'s advance, with the surface that provider runs as."""
+    walk = _qa_repairing()
     walk.provider_port.text = edited_text({"steps.code-integrity": provider})
-    walk.advance("implementation")
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
+    _main_mends(walk)
 
     walk.advance("repair")
 
-    *_, advance, relaunch = walk.processes.calls
-    assert advance["argv"] == _ADVANCE[:-1] + [surface]
-    assert relaunch["argv"] == _implementation_launch()
+    advances = [call["argv"] for call in walk.processes.calls
+                if call["argv"][:2] == _ADVANCE[:2]]
+    assert advances[0] == _ADVANCE[:-1] + [surface]
+    assert [argv[-1] for argv in advances] == [surface, surface]
     assert walk.state["ended"] is None
 
 
-def test_a_red_owned_by_deferrals_on_an_nfdr_product_walks_on_with_no_repair():
-    """CP-860 launches the repair only on a marker that would halt `red-suite`: a red the
-    deferrals own walks on, NFDR or not."""
-    walk = _red_walk(product_path=_IN_INSTANCE_PRODUCT)
-    walk.git.bodies[MARKER[0]] = _marker_with(
-        _DEFERRED_THREE.strip(), "Failing: tests/test_bundle.py::test_cp_15 — task 3")
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] is None
-    assert "dependency-repair" not in walk.skills_launched
-    assert walk.skills_launched[-1] == "changelog-line"
-
-
-def test_a_not_ready_red_marker_on_an_nfdr_product_halts_by_its_environment_with_no_repair():
-    """Every other halt reason is unchanged (the spec's Out of Scope): a red beside a not-ready
-    environment never ran its suite, so it halts by the environment and launches no repair."""
-    walk = _red_walk(product_path=_IN_INSTANCE_PRODUCT)
-    walk.git.bodies[MARKER[0]] = _RED_HEAD + _CELL.format(v="3.12") + _NOT_READY_LINE
-
-    walk.advance("implementation")
-
-    assert walk.state["ended"] == "halted"
-    assert walk.state["ended_reason"].startswith(f"stopped at implementation: {NOT_READY}")
-    assert "dependency-repair" not in walk.skills_launched
-
-
-def test_an_nfdr_only_on_the_change_branch_launches_no_repair():
+def test_an_nfdr_only_on_the_change_branch_is_not_mains():
     """CP-860 reads the NFDR on `main`: one the change's own branch adds is not `main`'s."""
-    walk = _red_walk(nfdr=False, product_path=_IN_INSTANCE_PRODUCT)
-    walk.files.write_text(f"{WORKTREE}/core/tools/docs/nfdr.md", "nfdr on the branch")
+    files = {CARD: _card_with_product_path(_IN_INSTANCE_PRODUCT),
+             f"{WORKTREE}/core/tools/docs/nfdr.md": "nfdr on the branch"}
 
-    walk.advance("implementation")
-
-    assert walk.state["ended_reason"] == "stopped at implementation: red-suite"
-    assert "dependency-repair" not in walk.skills_launched
+    assert reader(files).has_nfdr(layout()) is False
 
 
 def test_a_refused_advance_in_the_products_worktree_halts_and_relaunches_nothing():
     """CP-866 holds in each repository the change commits in: the instance's advance landed, the
     external product's was refused, and nothing is relaunched."""
-    walk = _repairing()
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
+    walk = _qa_repairing()
+    _main_mends(walk)
     walk.processes.codes = [0, 4]
     launched_before = len(walk.processes.calls)
 
@@ -10342,7 +10411,7 @@ def test_a_refused_advance_in_the_products_worktree_halts_and_relaunches_nothing
 
     assert walk.state["ended"] == "halted"
     assert walk.state["ended_reason"] == (
-        "stopped at implementation: red-suite — main's advance refused after "
+        f"stopped at red-behaviour: qa-main-red — main's advance refused after "
         "dependency-repair merged (exit 4)")
     after = [call["argv"] for call in walk.processes.calls[launched_before:]]
     assert len(after) == 2
@@ -10359,10 +10428,16 @@ _RED_VERDICT = "missing-red-commit"
 def _shape_check(task_commits: list, draft: str, plan: str | None = _TDD_ONE,
                  product_path: str = PRODUCT, *, card_line: str | None = None,
                  instance_root: str = INSTANCE, key: str = KEY,
-                 bodies: dict | None = None) -> tuple[int, str, str]:
+                 bodies: dict | None = None, design: str | None = None,
+                 request: str | None = None) -> tuple[int, str, str]:
     """The check run on a branch carrying `task_commits` (newest first) over the draft body
-    `draft`, the card naming `product_path`: (exit status, stdout, stderr)."""
+    `draft`, the card naming `product_path`: (exit status, stdout, stderr). `design` replaces the
+    change's `change_design.md`, and `request` the branch's `change_request.md`."""
     walk = Walk(through="plan", product_path=product_path)
+    if design is not None:
+        walk.files.write_text(DESIGN_PATH, design)
+    if request is not None:
+        walk.files.write_text(f"{BRANCH_CHANGE}/change_request.md", request)
     walk.files.write_text(CARD, f"# {PROJECT}\n\n" + (
         card_line if card_line is not None else f"**Product path:** {product_path}   <!-- c -->")
         + "\n")
@@ -10535,8 +10610,9 @@ def test_changelog_runs_between_implementation_and_integrity():
     assert changelog.runs_when is None
     assert changelog.fans_out_over == ()
     assert changelog.declared_prefix == ""
-    assert cd.WALK_STEPS[2:-1] == cd.CHANGE_STEPS
-    assert [entry.id for entry in cd.WALK_STEPS[:2]] == ["station", "open"]
+    assert cd.WALK_STEPS[5:-1] == cd.CHANGE_STEPS
+    assert [entry.id for entry in cd.WALK_STEPS[:5]] == [
+        "route", "route-review", "route-fix", "station", "open"]
     assert cd.WALK_STEPS[-1].id == "refine"
 
 
@@ -10547,9 +10623,11 @@ def test_every_other_step_keeps_the_fields_it_had_before_the_changelog_step():
 
     assert kept == {
         "specs": ("development-specs", "product-owner", False, True, (), "", False),
+        "spec-review": ("change-blind-review", "product-owner", True, True, (), "", False),
+        "spec-fold": ("development-specs", "product-owner", True, True, (), "", False),
         "red-behaviour": ("red-behaviour", "qa", True, True, (), "", False),
         "design": ("development-design", "architect", True, True, (), "", False),
-        "plan": ("development-plan", "tech-lead", True, True, (), "", False),
+        "plan": ("development-plan", "tech-lead", True, True, (), "", True),
         "content": ("development-content", "content-editor", True, True, (), "", True),
         "implementation": ("development-implementation", "developer", True, True, (), "", False),
         "code-integrity": ("development-code-integrity", "senior-engineer", True, True, (),
@@ -10983,7 +11061,7 @@ SWEEP_LAUNCHER = f"{CORE}/launchers/product-docs/launcher.sh"
 SWEEP_SHIM = f"{LOGS}/chain-change-{PROJECT}-records-sweep.sh"
 SWEEP_HOOK = shlex.quote(SWEEP_SHIM)
 UNREADABLE_ITEM = "SDD_open_issues.md 5.2 the export slice"
-_HALTING_STEPS = {"specs": None, "design": "specs", "plan": "design"}
+_HALTING_STEPS = {"specs": None, "design": "spec-fold", "plan": "design"}
 
 
 def _records_owed_report(items=(RECORDS_ITEM,), reason: str = "records-owed",
@@ -11243,17 +11321,6 @@ def test_a_launcher_that_exits_non_zero_halts_and_leaves_nothing_pending():
     assert len(walk.processes.calls) == 2
 
 
-def test_a_red_marker_on_an_nfdr_product_still_launches_dependency_repair():
-    walk = _red_walk()
-    walk.files.write_text(CARD, FULL_CARD)
-    walk.files.write_text(f"{INSTANCE}/core/tools/docs/nfdr.md", "nfdr")
-
-    walk.advance("implementation")
-
-    assert walk.processes.launched[-1] == _REPAIR_LAUNCH
-    assert _sweep_launches(walk) == []
-
-
 def test_a_state_file_without_the_new_fields_loads_and_advances():
     walk = Walk()
     old = {name: value for name, value in walk.state.items()
@@ -11320,7 +11387,12 @@ def _not_folded(*values: str) -> str:
     return f"stopped at specs: records-owed — not folded: {'; '.join(values)}"
 
 
-def _sweep_ends(walk: Walk, end: str = "sealed", *, companion: str | None = NOTHING_RAISED):
+# The end the document chain reports when it settles, read off its own enum so the sweep tests
+# send the word `product-docs` really hands back through `--on-end`.
+SWEEP_SETTLED = chain.CycleEnd.SETTLED.value
+
+
+def _sweep_ends(walk: Walk, end: str = SWEEP_SETTLED, *, companion: str | None = NOTHING_RAISED):
     """The sweep leaves the companion reading `companion` (`None` deletes it) and ends `end`."""
     if companion is None:
         walk.files.files.pop(COMPANION_FILE, None)
@@ -11331,7 +11403,7 @@ def _sweep_ends(walk: Walk, end: str = "sealed", *, companion: str | None = NOTH
     return since
 
 
-def test_a_sealed_sweep_that_folded_every_item_clears_the_old_change_and_re_enters_at_specs():
+def test_a_settled_sweep_that_folded_every_item_clears_the_old_change_and_re_enters_at_specs():
     walk = _sweeping()
     _apply_git(walk)
 
@@ -11425,7 +11497,7 @@ def test_a_removal_that_fails_halts_and_launches_nothing(codes, keep, why):
     assert walk.files.read_text(f"{TOBIISHI}/{KEY}/change_request.md") == "req"
 
 
-def test_a_sealed_sweep_that_left_an_item_open_halts_naming_it():
+def test_a_settled_sweep_that_left_an_item_open_halts_naming_it():
     walk = _sweeping()
 
     since = _sweep_ends(walk, companion=RAISED_SECTION)
@@ -11492,8 +11564,12 @@ def test_an_unfolded_item_names_not_folded_even_when_the_sweep_ended_halted():
     assert walk.state["ended_reason"] == _not_folded(RECORDS_ITEM)
 
 
-@pytest.mark.parametrize("end", ["halted", "stopped", "surprise"])
-def test_a_sweep_that_folded_everything_but_did_not_seal_deletes_nothing(end):
+@pytest.mark.parametrize("end", [
+    *(end.value for end in chain.CycleEnd if end is not chain.CycleEnd.SETTLED),
+    "sealed", "halted", "stopped", "surprise"])
+def test_a_sweep_that_folded_everything_but_did_not_settle_deletes_nothing(end):
+    """CP-1110: every end but the document chain's `settled` halts, each of its other ends and
+    the change walk's own `sealed` among them."""
     walk = _sweeping()
 
     since = _sweep_ends(walk, end)
@@ -11519,14 +11595,14 @@ def test_a_second_records_owed_halt_in_the_same_walk_does_not_launch_the_sweep_a
     assert len(_sweep_launches(walk)) == 1
 
 
-def test_advancing_the_sweep_with_sealed_settles_it():
+def test_advancing_the_sweep_with_settled_settles_it():
     walk = _sweeping()
     _apply_git(walk)
     walk.files.write_text(COMPANION_FILE, _companion(NOTHING_RAISED))
 
-    first = walk.advance("records-sweep", "sealed")
+    first = walk.advance("records-sweep", SWEEP_SETTLED)
     launches = len(walk.processes.calls)
-    again = walk.advance("records-sweep", "sealed")
+    again = walk.advance("records-sweep", SWEEP_SETTLED)
 
     assert first.acted is True
     assert walk.skills_launched[-1] == "development-specs"
@@ -11547,7 +11623,7 @@ def test_a_sweep_end_that_arrives_before_the_launcher_returns_is_not_halted_by_i
             apply_git(argv)
             return
         walk.files.write_text(COMPANION_FILE, _companion(NOTHING_RAISED))
-        walk.advance("records-sweep", "sealed")
+        walk.advance("records-sweep", SWEEP_SETTLED)
     walk.processes.on_run = on_run
 
     walk.advance("specs")
@@ -11562,7 +11638,7 @@ def test_a_sweep_end_after_the_walk_was_stopped_acts_on_nothing():
     walk.engine().stop("a test")
     launches = len(walk.processes.calls)
 
-    result = walk.advance("records-sweep", "sealed")
+    result = walk.advance("records-sweep", SWEEP_SETTLED)
 
     assert result.acted is False
     assert walk.state["ended"] == "stopped"
@@ -12409,7 +12485,8 @@ class _RealCarryWorld:
             process_table=FakeProcessTable(), checkout=FakeCheckout(),
             environment_check=FakeEnvironmentCheck(), behave=FakeBehave(),
             qa_places=lambda change: qa_places(),
-            qa_asks=cd.QaAskStore(Files(), str(tmp_path / "logs")))
+            qa_asks=cd.QaAskStore(Files(), str(tmp_path / "logs")),
+            worktrees=FakeWorktrees(), whole_suite=fake_whole_suite())
         self.chain.start(instance_root=str(self.repo), product_path=str(self.repo / "core/tools"),
                          project=PROJECT, core_dir=str(_REPO / "core"),
                          shim_dir=str(tmp_path / "logs"))
@@ -12479,7 +12556,7 @@ def test_a_sweep_that_folds_the_carried_item_re_enters_at_specs(tmp_path):
     _git(world.repo, "add", MAIN_COMPANION_REL)
     _git(world.repo, "commit", "-q", "-m", "product-docs folds the item")
 
-    world.chain.advance("records-sweep", "sealed")
+    world.chain.advance("records-sweep", SWEEP_SETTLED)
 
     assert not world.worktree.exists()
     assert subprocess.run(["git", "-C", str(world.repo), "rev-parse", "--verify", "--quiet",
@@ -12591,8 +12668,10 @@ def test_a_refused_carry_commit_leaves_the_main_companion_clean_and_byte_for_byt
 # --- the guards: a walk QA's step does not apply to is the walk it always was (CP-1323) -----------
 
 CARD_PATH = f"{INSTANCE}/system/projects/{PROJECT}/project.md"
-NONE_CARD = "# Project Context\n\n**Behave:** none — a CLI with no user scenarios\n"
-BEHAVE_CARD = f"# Project Context\n\n**Product path:** {PRODUCT}\n**Behave:** behave\n"
+NONE_CARD = ("# Project Context\n\n**Test command:** none\n"
+             "**Behave:** none — a CLI with no user scenarios\n")
+BEHAVE_CARD = (f"# Project Context\n\n**Product path:** {PRODUCT}\n**Test command:** none\n"
+               "**Behave:** behave\n")
 # The product's NFDR once its architecture run has recorded a way in (CP-1321).
 NFDR_PATH = f"{PRODUCT}/docs/nfdr.md"
 WAY_IN_NFDR = "## 9\n\n**Behave:** behave\n**Behave way in:** command\n"
@@ -12618,6 +12697,7 @@ def _walk_to_the_seal(card: str | None, spec: str, environ=None) -> tuple[Walk, 
     _give_the_close_its_report(walk)
     land(walk.files, walk.git, "specs")
     walk.files.write_text(f"{BRANCH_CHANGE}/change_spec.md", spec)
+    _commit_a_review_that_found_none(walk.files, walk.git)
     walk.advance("specs")
     for step_id in ("design", "plan", "implementation", "changelog", "code-integrity",
                     "security"):
@@ -12629,8 +12709,8 @@ def _walk_to_the_seal(card: str | None, spec: str, environ=None) -> tuple[Walk, 
     land(walk.files, walk.git, "seal")
     walk.advance("seal")
     landed = {os.path.normpath(f"{BRANCH_CHANGE}/{name}") for name in (
-        "change_spec.md", "change_design.md", "tl_instruction.md", "code-integrity-report.md",
-        "security-report.md")}
+        "change_spec.md", "spec-review.md", "change_design.md", "tl_instruction.md",
+        "code-integrity-report.md", "security-report.md")}
     return walk, landed
 
 
@@ -12801,7 +12881,9 @@ def _walk_past_specs(card: str | None, spec: str = QA_CHANGING_SPEC,
     on the branch as given — the moment the walk reaches QA's step. `asks` is the per-change
     record already on disk, and `launcher_codes` the exit statuses the launches that follow get."""
     walk = Walk()
-    if card is not None:
+    if card is None:
+        walk.files.remove(CARD_PATH)
+    else:
         walk.files.write_text(CARD_PATH, card)
     if nfdr is not None:
         walk.files.write_text(NFDR_PATH, nfdr)
@@ -12811,11 +12893,12 @@ def _walk_past_specs(card: str | None, spec: str = QA_CHANGING_SPEC,
         walk.processes.codes = list(launcher_codes)
     land(walk.files, walk.git, "specs")
     walk.files.write_text(f"{BRANCH_CHANGE}/change_spec.md", spec)
+    _commit_a_review_that_found_none(walk.files, walk.git)
     walk.advance("specs")
     return walk
 
 
-def test_describe_on_a_fresh_change_lists_red_behaviour_between_specs_and_design(tmp_path, capsys):
+def test_describe_on_a_fresh_change_lists_red_behaviour_after_the_spec_steps(tmp_path, capsys):
     instance = _instance_with_one_change(tmp_path)
 
     code = cd.main(["--describe", str(tmp_path / "state.json"), "--instance-root", str(instance),
@@ -12823,7 +12906,8 @@ def test_describe_on_a_fresh_change_lists_red_behaviour_between_specs_and_design
 
     assert code == 0
     providers_line = capsys.readouterr().out.splitlines()[2].removeprefix("providers=").split()
-    assert providers_line[:3] == ["specs=claude", "red-behaviour=claude", "design=claude"]
+    assert providers_line[:5] == ["specs=claude", "spec-review=claude", "spec-fold=claude",
+                                  "red-behaviour=claude", "design=claude"]
 
 
 def test_describe_refuses_with_exit_3_naming_a_missing_red_behaviour_entry(tmp_path, capsys):
@@ -12883,7 +12967,7 @@ def test_the_stamped_card_value_passes_with_no_halt_and_no_question():
 
 
 def test_a_restart_after_the_pass_enters_past_red_behaviour():
-    files, git = _through("specs")
+    files, git = _through("spec-fold")
     files[CARD_PATH] = NONE_CARD
     processes = FakeProcesses()
 
@@ -12896,6 +12980,7 @@ def test_a_change_with_its_design_on_the_branch_is_never_entered_at_red_behaviou
     files, git = _through("design")
     files[CARD_PATH] = BEHAVE_CARD
     files[f"{BRANCH_CHANGE}/change_spec.md"] = QA_CHANGING_SPEC
+    _commit_a_review_that_found_none(files, git)
 
     entry = reader(files, git).entry_step(layout(), cd.CHANGE_STEPS)
 
@@ -13592,23 +13677,6 @@ def test_a_state_written_before_the_qa_fields_loads_with_their_defaults():
             loaded.qa_rerun_retries) == (0, "", "", 0)
 
 
-def test_a_marker_repair_over_an_old_state_settles_as_it_does_today():
-    walk = _repairing(product_path=_IN_INSTANCE_PRODUCT)
-    old = walk.state
-    for name in _QA_FIELDS:
-        assert name in old
-        del old[name]
-    walk.files.write_text(STATE, json.dumps(old))
-    walk.files.write_text(_NEW_REPORT, "Repair: merged\n")
-
-    walk.advance("repair")
-
-    *_, advance, relaunch = walk.processes.calls
-    assert advance["argv"] == _ADVANCE
-    assert relaunch["argv"] == _implementation_launch()
-    assert walk.state["ended"] is None
-
-
 def test_a_passed_qa_step_never_asks_behave():
     walk = _walk_past_specs(NONE_CARD)
 
@@ -14082,21 +14150,6 @@ def test_a_product_whose_nfdr_is_not_on_main_halts_without_a_repair():
     assert "dependency-repair" not in walk.skills_launched
 
 
-def test_the_markers_existing_repair_tests_stay_green():
-    walk = _repairing()
-
-    assert walk.state["repair_step"] == ""
-    assert walk.state["qa_main_red"] == ""
-
-
-def test_the_markers_repair_notice_still_names_the_marker_step():
-    # The owner's notice for the marker's repair is the one it was before QA's step existed.
-    walk = _repairing()
-
-    assert any(message.endswith(" — implementation red — launching dependency-repair")
-               for message in walk.notifier.messages)
-
-
 def test_qas_repair_notice_names_its_step_as_its_history_line_does():
     walk = _qa_repairing()
 
@@ -14110,9 +14163,10 @@ def _landed_qa(*, card: str = BEHAVE_CARD, committed: bool = True, design: bool 
                **world) -> tuple[dict, FakeGit, FakeBehave]:
     """The disk and git of a change whose specs have landed, whose card, spec and NFDR make QA's
     step apply, and whose QA record is (or is not) committed on the branch."""
-    files, git = _through("specs")
+    files, git = _through("spec-fold")
     files.update({CARD_PATH: card, NFDR_PATH: WAY_IN_NFDR,
                   f"{BRANCH_CHANGE}/change_spec.md": QA_CHANGING_SPEC})
+    _commit_a_review_that_found_none(files, git)
     if design:
         files[f"{BRANCH_CHANGE}/change_design.md"] = NO_TEXT_DESIGN
     if committed:
@@ -14562,6 +14616,7 @@ def _no_way_in_walk(way: str) -> Walk:
         walk.engine().stop(STOP_AT)
         land(walk.files, walk.git, "specs")
         walk.files.write_text(f"{BRANCH_CHANGE}/change_spec.md", QA_CHANGING_SPEC)
+        _commit_a_review_that_found_none(walk.files, walk.git)
         start(walk.engine())
         return walk
     walk = _walk_past_specs(BEHAVE_CARD, nfdr=nfdr)
@@ -16045,6 +16100,14 @@ def test_disk_reader_behave_card_reads_mains_card_through_the_card_half():
 
 # --- the close: its verdict (Task 3) ------------------------------------------------------------
 
+def _scenarios_verdict(*, git, behave, places, environ) -> "cd.CloseVerdict":
+    """The close's two scenario checks in its order, with the suite run between them left out."""
+    refused = cd.close_refusal(git=git, places=places)
+    if refused.refusal is not None:
+        return refused
+    return cd.close_behave(git=git, behave=behave, places=places, environ=environ)
+
+
 CLOSE_TIP = "1a2b3c4" + "d" * 33
 CLOSE_SHORT = "1a2b3c4"
 DEVELOPER_ROLE_BODY = "developer: task 1\n\nRole: Developer\nSurface: Claude Code\n"
@@ -16063,7 +16126,8 @@ def _close(*, commits=(), bodies=None, touches=None, report=FIVE_PASSED, tip: st
     git = FakeGit(repos={QA_REPO: {KEY: list(commits)}}, bodies=bodies or {},
                   touches=touches or {}, tips={QA_REPO: {KEY: tip}} if tip else None)
     behave = behave or FakeBehave({(tip, None): (report, None)} if report is not None else {})
-    verdict = cd.close_verdict(git=git, behave=behave, places=qa_places(), environ=QA_ENVIRON)
+    verdict = _scenarios_verdict(git=git, behave=behave, places=qa_places(),
+                                 environ=QA_ENVIRON)
     return verdict, behave
 
 
@@ -16245,7 +16309,7 @@ class RealClose:
                       _git(root, "rev-parse", "HEAD")) for root in (self.repo, self.worktree))
 
     def verdict(self) -> "cd.CloseVerdict":
-        return cd.close_verdict(
+        return _scenarios_verdict(
             git=cd.Git(), behave=behave_run.ThrowawayBehave(temp_parent=str(self.parent)),
             places={"repo": str(self.repo), "worktree": str(self.worktree), "branch": KEY,
                     "scenario_folder": str(self.worktree / QA_FOLDER_REL),
@@ -16310,7 +16374,7 @@ def test_no_close_test_is_skipped_or_marked_to_skip_or_expected_to_fail():
 
 # --- the close in the engine's launch door (Task 5) ---------------------------------------------
 
-CLOSE_PASS_LINE = f"close passed — 5 scenarios passed at {CLOSE_SHORT}"
+CLOSE_PASS_LINE = f"close passed — Test command: none; 5 scenarios passed at {CLOSE_SHORT}"
 CLOSE_NONE_READ = "**Behave:** none — a CLI with no user scenarios"
 CLOSE_DEVELOPER = "d3" * 20
 THE_AUDIT_RUNS = [f"audit-{skill}" for skill in PRODUCERS]
@@ -16340,6 +16404,7 @@ def _walk_to_security(card: str | None = BEHAVE_CARD, spec: str = PRESERVING_SPE
     walk = Walk(before_start=lambda started: _prepare(started, card, report, tip))
     land(walk.files, walk.git, "specs")
     walk.files.write_text(f"{BRANCH_CHANGE}/change_spec.md", spec)
+    _commit_a_review_that_found_none(walk.files, walk.git)
     walk.advance("specs")
     for step_id in ("design", "plan", "implementation", "changelog", "code-integrity"):
         land(walk.files, walk.git, step_id)
@@ -16350,7 +16415,9 @@ def _walk_to_security(card: str | None = BEHAVE_CARD, spec: str = PRESERVING_SPE
 
 
 def _prepare(walk: Walk, card: str | None, report, tip: str) -> None:
-    if card is not None:
+    if card is None:
+        walk.files.remove(CARD_PATH)
+    else:
         walk.files.write_text(CARD_PATH, card)
     _give_the_close_its_report(walk, report, tip)
 
@@ -16388,24 +16455,30 @@ def test_a_behave_card_beside_a_preserving_spec_runs_the_close_at_the_branch_tip
 def test_a_none_card_close_passes_launching_running_and_writing_nothing():
     walk, landed = _walk_to_the_seal(NONE_CARD, "# Change Spec\n\n**Behaviour:** changing\n")
 
-    assert f"close passed — {CLOSE_NONE_READ}" in walk.state["history"]
+    assert f"close passed — Test command: none; {CLOSE_NONE_READ}" in walk.state["history"]
     assert walk.behave.calls == []
     assert walk.places_calls == []
     assert _written_beyond(walk, landed) == set()
     assert walk.skills_launched == TODAYS_SKILLS
 
 
-@pytest.mark.parametrize("card", [
-    pytest.param(_card("**Behave:** none — a CLI with no user scenarios"), id="none"),
-    pytest.param(_card("**Behave:** behave", "**Behave:** behave"), id="two-lines"),
-    pytest.param(_card("**Type:** software"), id="no-line"),
-    pytest.param(_card("**Behave:** maybe"), id="another-value"),
-    pytest.param(None, id="no-card"),
-])
+def _suiteless(*lines: str) -> str:
+    """A card on `main` for a product with no suite, holding `lines` beside that."""
+    return _card("**Test command:** none", *lines)
+
+
+CLOSE_NOT_BEHAVE_CARDS = [
+    pytest.param(NONE_CARD, id="none"),
+    pytest.param(_suiteless("**Behave:** behave", "**Behave:** behave"), id="two-lines"),
+    pytest.param(_suiteless("**Type:** software"), id="no-line"),
+    pytest.param(_suiteless("**Behave:** maybe"), id="another-value"),
+]
+@pytest.mark.parametrize("card", CLOSE_NOT_BEHAVE_CARDS)
 def test_every_card_that_does_not_say_behave_passes_the_close_with_qas_step_words_for_that_card(card):
     walk = _security_lands(_walk_to_security(card))
 
-    assert f"close passed — {cd.qa_step_applies(card, None).read}" in walk.state["history"]
+    read = cd.qa_step_applies(card, None).read
+    assert f"close passed — Test command: none; {read}" in walk.state["history"]
     assert walk.behave.calls == []
     assert walk.skills_launched[-4:] == ["development-audit"] * 4
 
@@ -16550,13 +16623,6 @@ def test_the_developers_missing_red_commit_halt_is_where_it_was():
 
 # --- the close's line, handed to the seal launch alone (CP-1393 to CP-1398) -----------------------
 
-NOT_BEHAVE_CARDS = [
-    pytest.param(NONE_CARD, id="none"),
-    pytest.param(_card("**Behave:** behave", "**Behave:** behave"), id="two-lines"),
-    pytest.param(_card("**Type:** software"), id="no-line"),
-    pytest.param(_card("**Behave:** maybe"), id="another-value"),
-    pytest.param(None, id="no-card"),
-]
 STALE_LINE = "close passed — 9 scenarios passed at 0ld0000"
 
 
@@ -16599,7 +16665,8 @@ def test_a_one_scenario_close_hands_the_singular_line():
     walk = Walk(through="audit", before_start=audited)
 
     (seal,) = _seal_launches(walk)
-    assert seal["env"][VERDICT_VARIABLE] == f"close passed — 1 scenario passed at {CLOSE_SHORT}"
+    assert seal["env"][VERDICT_VARIABLE] == (
+        f"close passed — Test command: none; 1 scenario passed at {CLOSE_SHORT}")
 
 
 def test_a_reentered_walk_hands_its_own_close_never_an_earlier_one():
@@ -16619,12 +16686,12 @@ def test_a_reentered_walk_hands_its_own_close_never_an_earlier_one():
     second = [call for call in walk.processes.calls[first:]
               if call["argv"][1:2] == ["tobiishi-seal"]]
     assert [call["env"][VERDICT_VARIABLE] for call in second] == [
-        "close passed — 5 scenarios passed at bbbbbbb"]
+        "close passed — Test command: none; 5 scenarios passed at bbbbbbb"]
     assert not [call for call in walk.processes.calls[first:]
                 if "aaaaaaa" in " ".join(call["env"].values())]
 
 
-@pytest.mark.parametrize("card", NOT_BEHAVE_CARDS)
+@pytest.mark.parametrize("card", CLOSE_NOT_BEHAVE_CARDS)
 def test_a_walk_on_a_card_that_does_not_say_behave_hands_the_seal_nothing(card):
     walk, _ = _walk_to_the_seal(card, "# Change Spec\n\n**Behaviour:** changing\n")
 
@@ -16658,15 +16725,15 @@ def test_the_end_hook_and_the_sweep_launch_drop_the_variable():
     assert sweep["env"]["PATH"] == "/usr/bin"
 
 
-def test_close_line_round_trips_the_walk_state_and_survives_an_advance():
+def test_close_record_round_trips_the_walk_state_and_survives_an_advance():
     walk, _ = _walk_to_the_seal(BEHAVE_CARD, PRESERVING_SPEC)
 
     state = cd.WalkState.from_json(walk.state)
-    older = {name: value for name, value in walk.state.items() if name != "close_line"}
+    older = {name: value for name, value in walk.state.items() if name != "close_record"}
 
-    assert state.close_line == CLOSE_PASS_LINE
-    assert state.to_json()["close_line"] == CLOSE_PASS_LINE
-    assert cd.WalkState.from_json(older).close_line == ""
+    assert state.close_record == CLOSE_PASS_LINE
+    assert state.to_json()["close_record"] == CLOSE_PASS_LINE
+    assert cd.WalkState.from_json(older).close_record == ""
     assert _seal_launches(walk)[0]["env"][VERDICT_VARIABLE] == CLOSE_PASS_LINE
 
 
@@ -16737,7 +16804,8 @@ def test_the_close_refuses_a_developer_commit_touching_a_scenario_path_git_would
 
 @pytest.mark.parametrize("card, line, calls", [
     pytest.param(BEHAVE_CARD, CLOSE_PASS_LINE, [(CLOSE_TIP, None)], id="behave-card"),
-    pytest.param(NONE_CARD, f"close passed — {CLOSE_NONE_READ}", [], id="none-card"),
+    pytest.param(NONE_CARD, f"close passed — Test command: none; {CLOSE_NONE_READ}", [],
+                 id="none-card"),
 ])
 def test_a_walk_reaching_the_audit_and_the_seal_runs_the_close_once_in_front_of_the_audit(
         card, line, calls):
@@ -17358,3 +17426,2560 @@ class TestTheRealFiles(FilesContract):
 class TestTheFakeFiles(FilesContract):
     def make(self, tmp_path):
         return FakeFiles(), "/fake"
+
+
+# --- the small lane: what the tracked doctrine, templates and skills say ------------------
+
+
+def _tracked_text(relative: str) -> str:
+    """A tracked file of the checkout, read whole. These tests read the real text on purpose:
+    what a document says is what the seats that read it act on."""
+    return (_REPO / relative).read_text(encoding="utf-8")
+
+
+def _small_lane_section() -> str:
+    flow = _tracked_text("core/doctrine/flow/development_flow.md")
+    start = flow.index("## The small lane")
+    end = flow.index("\n## ", start + 1)
+    return flow[start:end]
+
+
+_SIX_CLAUSES = (
+    "1. **The request settles the result, or the work is mechanical.**",
+    "2. **The request leaves nothing open about what is built.**",
+    "3. **Its premises hold.**",
+    "4. **It builds nothing new.**",
+    "5. **It touches no risky ground**",
+    "6. **The product's documents ask nothing more of it.**",
+)
+
+
+def test_development_flow_no_longer_says_the_chain_does_not_carry_the_small_lane():
+    flow = _tracked_text("core/doctrine/flow/development_flow.md").lower()
+    assert "does not carry the small lane" not in flow
+    assert "the owner's ruling does not place" not in flow
+
+
+def test_the_small_lane_section_places_each_stage_with_its_reason():
+    section = _small_lane_section()
+    placements = {
+        "Stage 1a": ("passed on a small change", "No scenario is written first",
+                     "the suite the product already has"),
+        "Stage 4": ("is passed", "words the change publishes", "already written"),
+        "Stage 5": ("runs", "stage that writes the change", "instruction is the request"),
+        "Stage 6": ("runs", "changelog and the what-left file stay true", "every"),
+        "The close": ("runs", "launches no run", "every scenario the product has"),
+    }
+    for stage, words in placements.items():
+        # the bullet naming the stage, up to the next bullet
+        marker = f"**{stage}"
+        if stage == "The close":
+            marker = "**The close runs"
+        bullet_start = section.index(marker)
+        bullet_end = section.find("\n- ", bullet_start + 1)
+        bullet = section[bullet_start:bullet_end if bullet_end != -1 else len(section)]
+        for word in words:
+            assert word in bullet, f"{stage} lacks {word!r}"
+    assert "Stage 1a, QA's `red-behaviour`, is passed on a small change." in section
+    assert "`red-behaviour passed — Lane: small`" in section
+    assert "`content passed — Lane: small`" in section
+
+
+def test_the_small_lane_section_keeps_the_six_clauses_as_written():
+    section = _small_lane_section()
+    for clause in _SIX_CLAUSES:
+        assert clause in section
+    assert "\n7. " not in section
+    assert "Size is no clause." in section
+    assert "`short_path_evidence.md`" in section
+    assert "**No size limit is set.**" in section
+    assert ("The relabel runs one way only: a change on the full lane is never\nrelabelled small."
+            in section)
+
+
+def test_the_small_lane_section_says_what_the_pm_reads_for_clauses_three_and_six():
+    flat = " ".join(_small_lane_section().split())
+    assert "Clauses 3 and 6 are judged at open, before any spec exists." in flat
+    assert "the PM reads each place the request names, as it stands on `main`" in flat
+    assert "every premise the request states about it holds" in flat
+    assert "the PM may run it on `main`" in flat
+    assert "caught by Stage 7's lane check, and the change is relabelled" in flat
+    assert "the PM reads the product's definition documents" in flat
+    assert "(its FDR, NFDR, SDD, ADR records, `DESIGN.md` and `CONTENT.md`, whichever it has)" in flat
+    assert ("Clauses 1 and 4 are read off the request, and clauses 2 and 5 off the request and the "
+            "places it names. Clause 2 is read off those places because a choice the existing code "
+            "already forces shows only in the code at those places.") in flat
+    assert "Clauses 1, 2 and 4 are read off the request" not in flat
+
+
+def test_the_small_lane_judges_the_least_change_that_reaches_the_station():
+    flat = " ".join(_small_lane_section().split())
+    assert "**The lane is judged on the least change that reaches the station.**" in flat
+    assert "stays out of the request and out of the lane" in flat
+    assert "The station's requirements stay in the request" in flat
+    assert "it is not a fallback: it is part of the change and is judged with it" in flat
+    assert "a fallback in any other file relabels the change full" in flat
+
+
+def test_the_small_lane_section_names_the_relabel_and_the_size_record():
+    section = _small_lane_section()
+    flat = " ".join(section.split())
+    assert "`files_and_lines.md`" in section
+    assert "rewrites the request's `**Lane:** small` to `**Lane:** full`" in flat
+    assert "Every full-lane stage then runs" in flat
+    # Stage 1 is the spec; the design, the plan and the audit are the full lane's stages after it.
+    assert "Stage 1 is launched next" in flat
+    assert "Stages 5 to 8 again and the audit after the close" in flat
+    assert "`worktree-not-created`" in section
+
+
+def test_the_small_lane_section_states_the_label_line():
+    section = _small_lane_section()
+    flat = " ".join(section.split())
+    assert "`**Lane:** small` or `**Lane:** full`" in flat
+    assert "Exactly `small` puts the change on the small lane." in flat
+    assert "Every other reading puts it on the full lane" in flat
+
+
+_SMALL_LANE_CLAUSE_FOUR = (
+    "4. **It builds nothing new.** No first code in an area, no new package or module, and no "
+    "work across\n"
+    "   several layers that has to be ordered. A test file, or a file a mechanical change needs, "
+    "is not\n"
+    "   something new."
+)
+
+
+def test_the_small_lane_clause_four_stays_as_ruled():
+    section = _small_lane_section()
+    assert _SMALL_LANE_CLAUSE_FOUR in section
+    assert "all six of these clauses hold together" in " ".join(section.split())
+
+
+def _small_lane_clause_spans() -> list[str]:
+    """Each clause's body, from its opening to the next opening (clause 6 to `Size is no clause.`),
+    whitespace flattened inside that span only."""
+    section = _small_lane_section()
+    openings = (*_SIX_CLAUSES, "Size is no clause.")
+    bounds = [section.index(opening) for opening in openings]
+    return [" ".join(section[bounds[n]:bounds[n + 1]].split()) for n in range(len(_SIX_CLAUSES))]
+
+
+_CLAUSE_ONE_RULING = (
+    "or a proving run. A proving run runs machinery the product already has on a real case and "
+    "records what it did."
+)
+_CLAUSE_TWO_RULINGS = (
+    "The form a record takes is the developer's choice, and is not a decision left open about "
+    "what is built.",
+    "A request for a record or a proving run that leaves the record's form (its file, its "
+    "headings, its layout) to a later step does not fail this clause for that.",
+    "The record meant here is the one the change writes as its work.",
+    "A line, a mark or a file format that the product's own code writes or reads is not such a "
+    "record.",
+    "A request that leaves the form of such a line, mark or format open still fails this clause.",
+    "A choice the existing code already forces is not an open decision.",
+    "Where a request leaves a choice to a later step, and the code on `main` at the places the "
+    "request names allows only one way, this clause does not fail for that choice.",
+    "A prose, template or doctrine change leaves nothing open about where it applies when its "
+    "request names every file and place it touches.",
+    "A place is named when the request names its file and either the place in that file (a "
+    "section, a line, a sentence) or a rule whose reach stops at that file, such as "
+    "\"every line of `<file>` the change makes false\".",
+    "A request that states a rule with no bound on where it applies fails this clause.",
+    "A rule has no bound when its reach is not limited to the files the request names.",
+)
+
+
+def test_the_small_lane_clauses_carry_the_owners_rulings():
+    spans = _small_lane_clause_spans()
+    assert _CLAUSE_ONE_RULING in spans[0]
+    assert "tests only, a record only, or a proving run." in spans[0]
+    assert "A change to a document's words is not mechanical" in spans[0]
+    for ruling in _CLAUSE_TWO_RULINGS:
+        assert ruling in spans[1], f"clause 2 lacks {ruling!r}"
+    for other in spans[2:]:
+        for ruling in (_CLAUSE_ONE_RULING, *_CLAUSE_TWO_RULINGS):
+            assert ruling not in other
+    assert "\n7. " not in _small_lane_section()
+    assert not any(line.startswith("7. ") for line in _small_lane_section().splitlines())
+
+
+# --- the change worktree port: ChangeWorktrees and its fake -------------------------------
+
+
+class _ChangeWorktreesContract:
+    """The port's `ensure`, stated once and run against the real adapter and against
+    `FakeWorktrees` (`languages/python/testing.md`, "A fake is verified by a contract suite"). Not
+    collected itself: its name does not start with `Test`."""
+
+    def scene(self, tmp_path):
+        """An object holding `.worktrees` (the port), `.change`, `.exists()` as
+        `(branch there, worktree there)`, `.leave_a_branch_only()` and `.snapshot()`."""
+        raise NotImplementedError
+
+    def test_change_worktrees_contract_nothing_there_is_made_and_ready(self, tmp_path):
+        scene = self.scene(tmp_path)
+
+        outcome = scene.worktrees.ensure(scene.change)
+
+        assert outcome == cd.WorktreeOutcome(True, "")
+        assert scene.exists() == (True, True)
+
+    def test_change_worktrees_contract_both_there_is_ready_and_nothing_changes(self, tmp_path):
+        scene = self.scene(tmp_path)
+        scene.worktrees.ensure(scene.change)
+        before = scene.snapshot()
+
+        outcome = scene.worktrees.ensure(scene.change)
+
+        assert outcome == cd.WorktreeOutcome(True, "")
+        assert scene.snapshot() == before
+
+    def test_change_worktrees_contract_a_branch_with_no_worktree_is_not_ready(self, tmp_path):
+        scene = self.scene(tmp_path)
+        scene.leave_a_branch_only()
+        before = scene.snapshot()
+
+        outcome = scene.worktrees.ensure(scene.change)
+
+        assert outcome.ready is False
+        assert outcome.report != ""
+        assert scene.snapshot() == before
+        assert scene.exists() == (True, False)
+
+
+class _RealScene:
+    def __init__(self, root: Path):
+        root = root.resolve()
+        self.instance = root / "instance"
+        (self.instance / "products" / "app").mkdir(parents=True)
+        (self.instance / "products" / "app" / "README.md").write_text("app\n")
+        card = self.instance / "system" / "projects" / PROJECT / "project.md"
+        card.parent.mkdir(parents=True)
+        card.write_text("# Project\n\n**Product path:** products/app\n")
+        _git(self.instance, "init", "-q", "-b", "main")
+        _git(self.instance, "add", "-A")
+        _git(self.instance, "commit", "-q", "-m", "init")
+        self.change = cd.ChangeLayout(str(self.instance), PROJECT, KEY)
+        self.worktrees = cd.ChangeWorktrees(git=create_change_worktree.WorktreeGit(),
+                                            home=str(root))
+
+    def exists(self) -> tuple[bool, bool]:
+        branch = _git(self.instance, "branch", "--list", KEY) != ""
+        listed = str(self.instance / ".worktrees" / KEY) in _git(
+            self.instance, "worktree", "list", "--porcelain")
+        return branch, listed
+
+    def leave_a_branch_only(self) -> None:
+        _git(self.instance, "branch", KEY)
+
+    def snapshot(self) -> tuple[str, str]:
+        return (_git(self.instance, "branch", "--list"),
+                _git(self.instance, "worktree", "list", "--porcelain"))
+
+
+class _FakeScene:
+    def __init__(self):
+        self.worktrees = FakeWorktrees()
+        self.change = cd.ChangeLayout(INSTANCE, PROJECT, KEY)
+
+    def exists(self) -> tuple[bool, bool]:
+        return KEY in self.worktrees.branches, KEY in self.worktrees.worktrees
+
+    def leave_a_branch_only(self) -> None:
+        self.worktrees.branches.add(KEY)
+
+    def snapshot(self) -> tuple[list[str], list[str]]:
+        return sorted(self.worktrees.branches), sorted(self.worktrees.worktrees)
+
+
+class TestTheRealChangeWorktreesKeepTheContract(_ChangeWorktreesContract):
+    def scene(self, tmp_path):
+        return _RealScene(tmp_path)
+
+    def test_a_refused_creation_reports_the_commands_error_and_message(self, tmp_path):
+        scene = self.scene(tmp_path)
+        scene.leave_a_branch_only()
+
+        outcome = scene.worktrees.ensure(scene.change)
+
+        assert "branch-exists" in outcome.report
+        assert f"branch '{KEY}' already exists" in outcome.report
+
+
+class TestTheFakeWorktreesKeepTheContract(_ChangeWorktreesContract):
+    def scene(self, tmp_path):
+        return _FakeScene()
+
+
+class _RealOwnRepositoryScene:
+    """A product in its own repository: CP-1553 owes the branch and the worktree in both. The
+    pair is there only when both repositories hold it."""
+
+    def __init__(self, root: Path):
+        root = root.resolve()
+        self.product = root / "product"
+        (self.product / "src").mkdir(parents=True)
+        (self.product / "src" / "app.py").write_text("print('app')\n")
+        self.instance = root / "instance"
+        card = self.instance / "system" / "projects" / PROJECT / "project.md"
+        card.parent.mkdir(parents=True)
+        card.write_text(f"# Project\n\n**Product path:** {self.product}\n")
+        for repo in (self.product, self.instance):
+            _git(repo, "init", "-q", "-b", "main")
+            _git(repo, "add", "-A")
+            _git(repo, "commit", "-q", "-m", "init")
+        self.change = cd.ChangeLayout(str(self.instance), PROJECT, KEY)
+        self.worktrees = cd.ChangeWorktrees(git=create_change_worktree.WorktreeGit(),
+                                            home=str(root))
+
+    def _in(self, repo: Path) -> tuple[bool, bool]:
+        return (_git(repo, "branch", "--list", KEY) != "",
+                str(repo / ".worktrees" / KEY) in _git(repo, "worktree", "list", "--porcelain"))
+
+    def exists(self) -> tuple[bool, bool]:
+        both = [self._in(repo) for repo in (self.instance, self.product)]
+        return all(branch for branch, _ in both), all(listed for _, listed in both)
+
+    def leave_a_branch_only(self) -> None:
+        for repo in (self.instance, self.product):
+            _git(repo, "branch", KEY)
+
+    def snapshot(self) -> tuple[str, ...]:
+        return tuple(_git(repo, *args) for repo in (self.instance, self.product)
+                     for args in (("branch", "--list"), ("worktree", "list", "--porcelain")))
+
+
+class TestTheRealChangeWorktreesKeepTheContractForAProductInItsOwnRepository(
+        _ChangeWorktreesContract):
+    def scene(self, tmp_path):
+        return _RealOwnRepositoryScene(tmp_path)
+
+    def test_a_pair_made_in_the_instance_alone_goes_to_the_command_and_is_not_repaired(
+            self, tmp_path):
+        scene = self.scene(tmp_path)
+        _git(scene.instance, "worktree", "add", "-q", "-b", KEY,
+             str(scene.instance / ".worktrees" / KEY))
+        before = scene.snapshot()
+
+        outcome = scene.worktrees.ensure(scene.change)
+
+        assert outcome.ready is False
+        assert outcome.report != ""
+        assert scene.snapshot() == before
+        assert scene._in(scene.product) == (False, False)
+
+
+def test_the_engine_requires_a_worktrees_collaborator():
+    arguments = engine_arguments(FakeFiles())
+    arguments.pop("worktrees", None)
+
+    with pytest.raises(TypeError, match="worktrees"):
+        cd.DevelopmentChain(**arguments)
+
+
+def test_a_full_walk_launches_today_s_steps_with_a_fake_worktrees_handed_in():
+    """The two whole-walk tests above stay as they were; this one pins that the harness hands the
+    engine a `FakeWorktrees` and that a full walk never asks it (CP-1570)."""
+    assert isinstance(engine_arguments(FakeFiles())["worktrees"], FakeWorktrees)
+    walk = Walk()
+    land(walk.files, walk.git, "specs")
+
+    walk.advance("specs")
+
+    assert walk.skills_launched[-1] == "development-design"
+    assert walk.worktrees.calls == []
+
+
+# --- the lane reading and the short table ---------------------------------------------------
+
+_MAIN_REQUEST = f"{TOBIISHI}/{KEY}/change_request.md"
+_BRANCH_REQUEST = f"{BRANCH_CHANGE}/change_request.md"
+
+
+@pytest.mark.parametrize("request_text", [
+    "# Request\n**Lane:** small\n",
+    "# Request\n**Lane:** small <!-- PM -->\n",
+    "# Request\n**Lane:** `small`\n",
+])
+def test_lane_reading_reads_small_only_from_one_lane_line_whose_first_word_is_small(request_text):
+    reading = cd.lane_reading(request_text)
+
+    assert reading.small is True
+    assert reading.read == "Lane: small"
+
+
+@pytest.mark.parametrize("request_text, read", [
+    ("**Lane:** Small\n", "Lane: Small"),
+    ("**Lane:** medium\n", "Lane: medium"),
+    ("**Lane:**\n", "Lane: (empty)"),
+    ("**Lane:** <!-- only a comment -->\n", "Lane: (empty)"),
+    ("# a request with no label\n", "no **Lane:** line"),
+    ("**Lane:** small\n**Lane:** small\n", "two **Lane:** lines"),
+    (None, "no change request"),
+    ("**Lane:** <small | full>\n", "Lane: <small"),
+])
+def test_lane_reading_reads_every_other_text_full_with_what_was_read(request_text, read):
+    reading = cd.lane_reading(request_text)
+
+    assert reading.small is False
+    assert reading.read == read
+
+
+def test_the_short_table_leaves_out_exactly_the_stages_a_small_unit_skips_in_order():
+    assert cd.SMALL_LANE_SKIPS == frozenset(
+        {"specs", "spec-review", "spec-fold", "design", "plan", "audit"})
+    assert [entry.id for entry in cd.small_lane(cd.CHANGE_STEPS)] == [
+        "red-behaviour", "content", "implementation", "changelog", "code-integrity", "security",
+        "seal"]
+    assert [entry.id for entry in cd.small_lane(cd.WALK_STEPS)] == [
+        "route", "route-review", "route-fix", "station", "open", "red-behaviour", "content", "implementation", "changelog",
+        "code-integrity", "security", "seal", "refine"]
+
+
+def test_the_lane_reads_the_branch_copy_when_the_worktree_holds_one():
+    files = {_MAIN_REQUEST: "**Lane:** small\n", _BRANCH_REQUEST: "**Lane:** full\n"}
+
+    assert reader(files).lane(layout()).small is False
+    del files[_BRANCH_REQUEST]
+    assert reader(files).lane(layout()).small is True
+
+
+def test_the_lane_reads_the_branch_copy_a_halted_seal_moved_under_trail_before_mains():
+    """A relabelled unit whose seal halted after its move: `main` still says small."""
+    moved = os.path.join(layout().branch_trail_folder, "change_request.md")
+    files = {_MAIN_REQUEST: "**Lane:** small\n", moved: "**Lane:** full\n"}
+
+    assert reader(files).lane(layout()).small is False
+    files[_BRANCH_REQUEST] = "**Lane:** small\n"
+    assert reader(files).lane(layout()).small is True
+
+
+class _RecordingFiles(FakeFiles):
+    def __init__(self, files=None):
+        super().__init__(files)
+        self.reads: list[str] = []
+
+    def read_text(self, path):
+        self.reads.append(path)
+        return super().read_text(path)
+
+
+def test_an_empty_key_reads_full():
+    files = _RecordingFiles({_MAIN_REQUEST: "**Lane:** small\n"})
+
+    reading = cd.DiskReader(files=files, git=FakeGit()).lane(keyless())
+
+    assert reading.small is False
+    assert files.reads == []
+
+
+@pytest.mark.parametrize("request_text", [
+    "**Lane:** Small\n", "**Lane:** medium\n", "**Lane:**\n", "# no label\n",
+    "**Lane:** small\n**Lane:** small\n", "**Lane:** <small | full>\n"])
+def test_every_unreadable_label_walks_the_full_lane_with_no_halt_and_no_rewrite(request_text):
+    def write(walk):
+        walk.files.write_text(_MAIN_REQUEST, request_text)
+
+    walk = Walk(before_start=write)
+
+    assert walk.skills_launched == ["development-specs"]
+    assert walk.state["ended"] is None
+    assert walk.files.read_text(_MAIN_REQUEST) == request_text
+    assert walk.worktrees.calls == []
+
+
+def test_a_relabelled_request_answers_full_on_every_later_reading():
+    def relabel(walk):
+        walk.files.write_text(_MAIN_REQUEST, "**Lane:** small\n")
+        walk.files.write_text(_BRANCH_REQUEST, "**Lane:** full\n")
+
+    walk = Walk(before_start=relabel)
+
+    assert walk.skills_launched == ["development-specs"]
+    assert cd.DiskReader(files=walk.files, git=walk.git).lane(layout()).small is False
+    assert cd.DiskReader(files=walk.files, git=FakeGit()).lane(layout()).small is False
+
+
+# --- a small unit passes QA's step and the content step, and is not asked the plan's checks -----
+
+SMALL_REQUEST = "# Request\n\n**Lane:** small\n"
+
+
+def _small_walk(card: str | None = None, nfdr: str | None = None, worktrees=None,
+                **walk_arguments) -> Walk:
+    """A fresh walk over a request labelled small, on the card and NFDR given, with no spec,
+    design or plan on the branch. `worktrees` is the walk's change worktree port, or a function
+    of the walk that makes one."""
+    def prepare(walk):
+        walk.files.write_text(_MAIN_REQUEST, SMALL_REQUEST)
+        if worktrees is not None:
+            walk._worktrees = worktrees(walk) if callable(worktrees) else worktrees
+        if card is not None:
+            walk.files.write_text(CARD_PATH, card)
+        if nfdr is not None:
+            walk.files.write_text(NFDR_PATH, nfdr)
+
+    return Walk(before_start=prepare, **walk_arguments)
+
+
+def test_a_small_unit_passes_red_behaviour_and_content_whatever_the_card_says():
+    walk = _small_walk(BEHAVE_CARD, "## 9\n\nNothing about Behave.\n")
+
+    history = walk.state["history"]
+    assert walk.state["ended"] is None
+    assert history.index("red-behaviour passed — Lane: small") < history.index(
+        "content passed — Lane: small")
+    assert walk.skills_launched == ["development-implementation"]
+    assert not [line for line in history if "no-way-in" in line or "missing-text" in line]
+
+
+def test_a_fresh_small_walk_enters_at_red_behaviour_and_describe_names_it():
+    files = FakeFiles({_MAIN_REQUEST: SMALL_REQUEST})
+
+    assert describe(build(files)).entry == "red-behaviour"
+    walk = _small_walk()
+    assert "entering at red-behaviour" in walk.notifier.messages[0]
+
+
+def test_a_small_walk_started_again_after_changelog_enters_at_code_integrity():
+    git = audited_git(skills=(), marker=True)
+    git.paths.setdefault(KEY, set()).add(CHANGELOG_REPORT_PATH)
+    files = FakeFiles({_MAIN_REQUEST: SMALL_REQUEST})
+    processes = FakeProcesses()
+
+    assert describe(build(files, git=git)).entry == "code-integrity"
+    start(build(files, git=git, processes=processes))
+
+    assert [argv[1] for argv in processes.launched] == ["development-code-integrity"]
+
+
+def test_an_ask_left_by_the_small_units_implementation_is_turned_down_and_the_walk_goes_on():
+    walk = _small_walk()
+    land(walk.files, walk.git, "implementation")
+    walk.files.write_text(layout().qa_ask, "scenario 2 needs a login step\n")
+
+    walk.advance("implementation")
+
+    assert ("implementation asked QA — turned down: QA's step passed this change — Lane: small"
+            in walk.state["history"])
+    assert walk.skills_launched[-1] == "changelog-line"
+
+
+def test_qa_applies_exits_one_on_a_small_unit():
+    qa = _qa_command_world()
+    qa.files.write_text(_MAIN_REQUEST, SMALL_REQUEST)
+
+    status, out, _ = _ask_qa_applies(qa)
+
+    assert (status, out) == (1, "red-behaviour does not apply — Lane: small\n")
+
+
+def _small_walk_at_the_seal(card: str, **walk_arguments) -> Walk:
+    walk = _small_walk(card, **walk_arguments)
+    _give_the_close_its_report(walk)
+    for step_id in ("implementation", "changelog", "code-integrity", "security"):
+        land(walk.files, walk.git, step_id)
+        if step_id == "code-integrity":
+            walk.files.write_text(f"{BRANCH_CHANGE}/code-integrity-report.md",
+                                  f"{PASSING_REPORT}\nLane check: small\n")
+        walk.advance(step_id)
+    return walk
+
+
+def test_the_close_runs_on_a_small_unit_as_on_every_unit():
+    none = _small_walk_at_the_seal(NONE_CARD)
+    assert f"close passed — Test command: none; {CLOSE_NONE_READ}" in none.state["history"]
+    assert none.skills_launched[-1] == "tobiishi-seal"
+
+    behave = _small_walk_at_the_seal(BEHAVE_CARD)
+    history = behave.state["history"]
+    assert CLOSE_PASS_LINE in history
+    assert history.index(CLOSE_PASS_LINE) < history.index("launched seal")
+    assert behave.processes.calls[-1]["env"][cd.CLOSE_VERDICT_VARIABLE] == CLOSE_PASS_LINE
+
+
+def test_the_environment_check_is_never_asked_on_a_small_unit():
+    checker = FakeEnvironmentCheck(cd.EnvironmentCheckUnavailable("no plan"))
+    walk = _small_walk(environment_check=checker)
+    land(walk.files, walk.git, "implementation")
+
+    walk.advance("implementation")
+
+    assert checker.calls == []
+    assert walk.state["ended"] is None
+    assert walk.skills_launched == ["development-implementation", "changelog-line"]
+
+
+def test_a_full_unit_with_no_plan_halts_both_checks_as_today():
+    unavailable = Walk(environment_check=FakeEnvironmentCheck(
+        cd.EnvironmentCheckUnavailable("no plan")), through="plan")
+    assert "environment-check-unavailable" in unavailable.state["ended_reason"]
+
+    shape = _shape_walk(None, [_task(1)])
+    assert shape.state["ended_reason"] == "stopped at implementation: unreadable-plan"
+
+
+# --- the branch and worktree a small unit's first run needs are made by the walk ----------------
+
+
+class _WorktreesThatSeeTheLaunches(FakeWorktrees):
+    """A `FakeWorktrees` that notes how many runs the walk had launched when each `ensure` came."""
+
+    def __init__(self, processes, **arguments):
+        super().__init__(**arguments)
+        self._processes = processes
+        self.launched_before: list[int] = []
+
+    def ensure(self, change):
+        self.launched_before.append(len(self._processes.launched))
+        return super().ensure(change)
+
+
+def test_ensure_is_asked_after_both_passes_and_before_the_implementation_launch():
+    walk = _small_walk(worktrees=lambda made: _WorktreesThatSeeTheLaunches(made.processes))
+
+    history = walk.state["history"]
+    assert history.index("content passed — Lane: small") < history.index("launched implementation")
+    assert walk.worktrees.launched_before == [0]
+    assert walk.worktrees.calls[0].key == KEY
+    assert walk.skills_launched == ["development-implementation"]
+    assert walk.worktrees.made == [KEY]
+
+
+def test_a_worktree_that_cannot_be_made_halts_before_any_launch():
+    walk = _small_walk(worktrees=FakeWorktrees(outcome=cd.WorktreeOutcome(False, "no git here")))
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == (
+        "stopped at implementation: worktree-not-created — no git here")
+    assert walk.processes.launched == []
+
+
+def test_a_resumed_small_walk_whose_pair_exists_launches_with_nothing_made():
+    walk = _small_walk(worktrees=FakeWorktrees(branches=[KEY], worktrees=[KEY]))
+
+    assert walk.state["ended"] is None
+    assert walk.skills_launched == ["development-implementation"]
+    assert walk.worktrees.made == []
+    assert len(walk.worktrees.calls) == 1
+
+
+def test_a_full_unit_is_never_asked_to_make_a_worktree():
+    walk = Walk(through="plan")
+
+    assert walk.worktrees.calls == []
+
+
+# --- the seal is handed the lane of a small unit and no other launch is ------------------------
+
+# Named by its literal, as the close's variable is, so the guards run on the code before the
+# change too; the first test pins the engine's constants to it.
+LANE_VARIABLE = "KENSAIAPP_LANE"
+
+
+def test_the_engine_names_the_lane_variable_and_its_small_value():
+    assert (cd.LANE_VARIABLE, cd.LANE_SMALL) == (LANE_VARIABLE, "small")
+
+
+def test_the_seal_launch_of_a_small_unit_carries_the_lane_variable():
+    walk = _small_walk_at_the_seal(NONE_CARD)
+
+    (seal,) = _seal_launches(walk)
+    assert seal["env"][LANE_VARIABLE] == "small"
+
+
+def test_a_full_an_unlabelled_and_a_relabelled_unit_hand_the_seal_no_lane():
+    def labelled(text):
+        return lambda walk: walk.files.write_text(_MAIN_REQUEST, text)
+
+    for before_start in (labelled("# Request\n\n**Lane:** full\n"), labelled("# Request\n")):
+        walk = Walk(through="audit", before_start=before_start)
+
+        (seal,) = _seal_launches(walk)
+        assert LANE_VARIABLE not in seal["env"]
+    # Relabelled: `main`'s copy still reads small, the branch's reads full.
+    relabelled = _relabelled_walk_to_the_seal()
+    assert relabelled.files.read_text(_MAIN_REQUEST) == SMALL_REQUEST
+    (seal,) = _seal_launches(relabelled)
+    assert LANE_VARIABLE not in seal["env"]
+
+
+def test_every_other_launch_and_the_end_hook_has_the_lane_variable_removed_even_when_inherited():
+    inherited = {"PATH": "/usr/bin", LANE_VARIABLE: "small"}
+    walk = _small_walk_at_the_seal(NONE_CARD, environ=inherited)
+
+    holding = [call["argv"][1] for call in walk.processes.calls if LANE_VARIABLE in call["env"]]
+    assert holding == ["tobiishi-seal"]
+
+    hooked = HookedWalk(environ=inherited)
+    land(hooked.files, hooked.git, "seal")
+    hooked.engine().advance("seal", "completed")
+    assert LANE_VARIABLE not in hooked.hook_calls[0]["env"]
+    assert hooked.hook_calls[0]["env"]["PATH"] == "/usr/bin"
+
+
+# --- the walk table reads the lane once its open has landed ------------------------------------
+
+
+def _walk_whose_open_wrote(request: str):
+    """A walk on the `walk` table, started with a station open, and its `open` landed on a change
+    whose request reads as given. Returns the disk, the git, the process port and the engine
+    maker, so the steps after `open` can land one by one."""
+    files = FakeFiles({CARD_PATH: NONE_CARD})
+    git = FakeGit()
+    git.shukuba_keys.add(KEY)
+    processes = FakeProcesses()
+    lock = FakeLock()
+
+    def engine():
+        return walk_build(files, git=git, processes=processes, lock=lock)
+
+    start(engine())
+    files.write_text(STATION, "station")
+    engine().advance("station", "completed")
+    files.write_text(_MAIN_REQUEST, request)
+    engine().advance("open", "completed")
+    return files, git, processes, engine
+
+
+def _skills(processes) -> list[str]:
+    return [argv[1] for argv in processes.launched]
+
+
+def test_a_walk_whose_open_writes_small_goes_station_open_the_small_lane_then_refine():
+    files, git, processes, engine = _walk_whose_open_wrote(SMALL_REQUEST)
+
+    assert _skills(processes) == ["shukuba-open", "tobiishi-open", "development-implementation"]
+    for step_id in ("implementation", "changelog", "code-integrity", "security", "seal"):
+        land(files, git, step_id)
+        if step_id == "code-integrity":
+            files.write_text(f"{BRANCH_CHANGE}/code-integrity-report.md",
+                             f"{PASSING_REPORT}\nLane check: small\n")
+        engine().advance(step_id, "completed")
+
+    assert _skills(processes) == [
+        "shukuba-open", "tobiishi-open", "development-implementation", "changelog-line",
+        "development-code-integrity", "development-security", "tobiishi-seal", "shukuba-refine"]
+
+
+def test_a_walk_whose_open_writes_full_goes_on_to_specs():
+    _, _, processes, _ = _walk_whose_open_wrote("# Request\n\n**Lane:** full\n")
+
+    assert _skills(processes) == ["shukuba-open", "tobiishi-open", "development-specs"]
+
+
+# --- a marker the relabel commit sits above is no marker ----------------------------------------
+
+RELABEL = ("f0f0f0", f"senior-engineer: {KEY} — relabelled full")
+
+
+def _commits_reader(*newest_first) -> cd.DiskReader:
+    return cd.DiskReader(files=FakeFiles(), git=FakeGit(commits={KEY: list(newest_first)}))
+
+
+def test_the_relabel_subject_words_are_the_ones_the_commit_carries():
+    assert cd.RELABELLED == "relabelled full"
+    assert f"{KEY} — {cd.RELABELLED}" in RELABEL[1]
+
+
+def test_a_marker_older_than_the_relabel_commit_is_no_marker():
+    assert _commits_reader(RELABEL, MARKER).marker_commit(layout()) is None
+
+
+def test_a_marker_newer_than_the_relabel_commit_is_found():
+    assert _commits_reader(MARKER, RELABEL).marker_commit(layout()) == MARKER[0]
+
+
+def test_with_no_relabel_commit_the_marker_is_found_as_today():
+    assert _commits_reader(MARKER).marker_commit(layout()) == MARKER[0]
+
+
+def test_relabel_commit_answers_the_sha_or_none():
+    assert _commits_reader(MARKER, RELABEL).relabel_commit(layout()) == RELABEL[0]
+    assert _commits_reader(MARKER).relabel_commit(layout()) is None
+
+
+def test_another_changes_relabel_commit_is_not_this_ones():
+    other = ("e1e1e1", "senior-engineer: 2026-09-16_other — relabelled full")
+
+    assert _commits_reader(other, MARKER).marker_commit(layout()) == MARKER[0]
+    assert _commits_reader(MARKER, other).relabel_commit(layout()) is None
+
+
+# --- a small unit found not small is relabelled full and walks the full lane ---------------------
+
+BRANCH_REQUEST = f"{BRANCH_CHANGE}/change_request.md"
+BRANCH_INTEGRITY = f"{BRANCH_CHANGE}/code-integrity-report.md"
+BRANCH_CHANGELOG = f"{BRANCH_CHANGE}/changelog-report.md"
+SMALL_FOLDER = f"{BRANCH_CHANGE}/small_lane"
+# A request with a second `small` on the label's own line and another beyond it, so a rewrite that
+# touches more than the label's one word shows.
+SMALL_BYTES = "# Request\r\n\r\n**Lane:** small <!-- small, per the PM -->\r\n\r\nSmall edit.\r\n"
+FULL_BYTES = SMALL_BYTES.replace("**Lane:** small", "**Lane:** full", 1)
+FULL_CHECK = "Lane check: full — clause 3: the diff reaches a test"
+RELABEL_SUBJECT = f"senior-engineer: {KEY} — relabelled full"
+
+
+def _small_walk_at_integrity(report: str, *, request: str = SMALL_BYTES) -> Walk:
+    """A small walk whose implementation and changelog have landed, the branch holding the
+    request, both reports and the integrity report given, and the integrity run just ended."""
+    walk = _small_walk()
+    land(walk.files, walk.git, "implementation")
+    walk.advance("implementation")
+    land(walk.files, walk.git, "changelog")
+    walk.files.write_text(BRANCH_CHANGELOG, "changelog\n")
+    walk.advance("changelog")
+    walk.files.write_text(BRANCH_REQUEST, request)
+    walk.files.write_text(BRANCH_INTEGRITY, report)
+    return walk
+
+
+def _builder_call(walk: Walk) -> list[str] | None:
+    return next((call["argv"] for call in walk.processes.calls
+                 if any(token.endswith("commit_builder.py") for token in call["argv"])), None)
+
+
+def _flag_values(argv: list[str], flag: str) -> list[str]:
+    values = []
+    for token in argv[argv.index(flag) + 1:]:
+        if token.startswith("--"):
+            break
+        values.append(token)
+    return values
+
+
+def _entry_of_a_walk_started_again(walk: Walk) -> str:
+    """Where a start would enter on this walk's disk once its state is gone, as after a stop."""
+    files = FakeFiles({path: text for path, text in walk.files.files.items()
+                       if not path.startswith(os.path.normpath(LOGS))})
+    return describe(build(files, git=walk.git)).entry
+
+
+def test_a_small_unit_whose_report_says_full_is_relabelled_and_specs_launches_next():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    messages_before = len(walk.notifier.messages)
+
+    walk.advance("code-integrity")
+
+    assert walk.files.read_text(BRANCH_REQUEST) == FULL_BYTES
+    call = _builder_call(walk)
+    assert call[call.index("--subject") + 1] == RELABEL_SUBJECT
+    assert call[call.index("--repo") + 1] == f"{WORKTREE}"
+    assert sorted(_flag_values(call, "--staged")) == sorted([
+        f"{CHANGE_REL}/changelog-report.md", f"{CHANGE_REL}/small_lane/changelog-report.md",
+        f"{CHANGE_REL}/code-integrity-report.md",
+        f"{CHANGE_REL}/small_lane/code-integrity-report.md"])
+    assert _flag_values(call, "--add") == [f"{CHANGE_REL}/change_request.md"]
+    assert f"relabelled full — {FULL_CHECK}" in walk.state["history"]
+    assert walk.skills_launched[-1] == "development-specs"
+    assert len(walk.notifier.messages) == messages_before
+    assert walk.files.read_text(f"{SMALL_FOLDER}/code-integrity-report.md") is not None
+    assert walk.files.read_text(f"{SMALL_FOLDER}/changelog-report.md") == "changelog\n"
+    assert walk.files.read_text(BRANCH_INTEGRITY) is None
+    assert walk.files.read_text(BRANCH_CHANGELOG) is None
+
+
+def test_a_report_with_no_lane_check_line_relabels():
+    walk = _small_walk_at_integrity(PASSING_REPORT)
+
+    walk.advance("code-integrity")
+
+    assert "relabelled full — no Lane check line" in walk.state["history"]
+    assert walk.skills_launched[-1] == "development-specs"
+
+
+def test_two_lane_check_lines_one_of_them_small_relabels():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\nLane check: small\n{FULL_CHECK}\n")
+
+    walk.advance("code-integrity")
+
+    assert f"relabelled full — Lane check: small; {FULL_CHECK}" in walk.state["history"]
+    assert walk.skills_launched[-1] == "development-specs"
+
+
+def test_a_lone_lane_check_small_does_not_relabel():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\nLane check: small\n")
+
+    walk.advance("code-integrity")
+
+    assert _builder_call(walk) is None
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+    assert walk.skills_launched[-1] == "development-security"
+
+
+def test_a_stopped_integrity_report_halts_and_leaves_the_label_small():
+    walk = _small_walk_at_integrity("Integrity: stopped\n")
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].endswith("integrity-stopped")
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+    assert _builder_call(walk) is None
+
+
+class _ProcessesRefusingTheBuilder(FakeProcesses):
+    """Every call succeeds except the commit builder's, which exits 1."""
+
+    def run(self, argv, **arguments) -> int:
+        exited = super().run(argv, **arguments)
+        return 1 if any(token.endswith("commit_builder.py") for token in argv) else exited
+
+
+def test_a_refused_relabel_commit_halts_relabel_failed_and_puts_everything_back():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.processes = _ProcessesRefusingTheBuilder()
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].startswith("stopped at code-integrity: relabel-failed — ")
+    assert "exited 1" in walk.state["ended_reason"]
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+    assert walk.files.read_text(BRANCH_CHANGELOG) == "changelog\n"
+    assert walk.files.read_text(BRANCH_INTEGRITY) == f"{PASSING_REPORT}\n{FULL_CHECK}\n"
+    assert walk.files.read_text(f"{SMALL_FOLDER}/changelog-report.md") is None
+    assert walk.files.read_text(f"{SMALL_FOLDER}/code-integrity-report.md") is None
+    assert any(call["argv"][3:5] == ["reset", "--quiet"] for call in walk.processes.calls)
+    assert not [argv for argv in walk.processes.launched if argv[0] == SKILL_LAUNCHER]
+
+
+class _FilesRefusing(FakeFiles):
+    """A disk that raises `OSError("disk full")` on a write to, or a move from or to, any path
+    in `refused`, once armed; everything else as `FakeFiles`."""
+
+    def __init__(self, files, refused):
+        super().__init__(files)
+        self.refused = {os.path.normpath(path) for path in refused}
+
+    def _check(self, *paths):
+        if self.refused & {os.path.normpath(path) for path in paths}:
+            raise OSError("disk full")
+
+    def write_text(self, path, text):
+        self._check(path)
+        super().write_text(path, text)
+
+    def replace(self, source, destination):
+        self._check(source, destination)
+        super().replace(source, destination)
+
+
+def _refusing(walk: Walk, *refused: str) -> None:
+    walk.files = _FilesRefusing(walk.files.files, refused)
+
+
+class _ProcessesRefusingTheBuilderAndTheUnstaging(FakeProcesses):
+    def run(self, argv, **arguments) -> int:
+        exited = super().run(argv, **arguments)
+        refused = any(token.endswith("commit_builder.py") for token in argv) or "reset" in argv
+        return 1 if refused else exited
+
+
+def test_a_refused_relabel_commit_names_the_builder_as_its_fixed_words_do():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.processes = _ProcessesRefusingTheBuilder()
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended_reason"] == (
+        "stopped at code-integrity: relabel-failed — commit_builder commit exited 1")
+
+
+def test_a_relabel_whose_request_cannot_be_written_halts_and_puts_both_reports_back():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    _refusing(walk, BRANCH_REQUEST)
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended_reason"] == (
+        "stopped at code-integrity: relabel-failed — writing change_request.md failed: disk full")
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+    assert walk.files.read_text(BRANCH_CHANGELOG) == "changelog\n"
+    assert walk.files.read_text(BRANCH_INTEGRITY) == f"{PASSING_REPORT}\n{FULL_CHECK}\n"
+    assert _builder_call(walk) is None
+
+
+def test_a_report_that_cannot_be_moved_halts_and_puts_back_the_one_that_moved():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    _refusing(walk, f"{SMALL_FOLDER}/code-integrity-report.md")
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended_reason"] == ("stopped at code-integrity: relabel-failed — "
+                                          "moving code-integrity-report.md failed: disk full")
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+    assert walk.files.read_text(BRANCH_CHANGELOG) == "changelog\n"
+    assert walk.files.read_text(f"{SMALL_FOLDER}/changelog-report.md") is None
+    assert _builder_call(walk) is None
+
+
+def test_what_a_failed_relabel_could_not_put_back_follows_in_parentheses():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.processes = _ProcessesRefusingTheBuilderAndTheUnstaging()
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended_reason"] == (
+        "stopped at code-integrity: relabel-failed — commit_builder commit exited 1 "
+        "(unstaging the relabel failed: git reset exited 1)")
+    assert walk.files.read_text(BRANCH_REQUEST) == SMALL_BYTES
+
+
+def test_a_small_walk_started_again_after_a_refused_relabel_runs_integrity_again_and_relabels():
+    """CP-1566, CP-1567: a small unit whose integrity report does not hold it small is owed the
+    full lane, also when the relabel did not happen in the walk that read the report. A start
+    that entered past the integrity step would seal it on the small lane."""
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.processes = _ProcessesRefusingTheBuilder()
+    walk.advance("code-integrity")
+    assert walk.state["ended_reason"].startswith("stopped at code-integrity: relabel-failed")
+
+    assert _entry_of_a_walk_started_again(walk) == "code-integrity"
+    walk.processes = FakeProcesses()
+    start(walk.engine())
+    assert walk.skills_launched == ["development-code-integrity"]
+
+    walk.advance("code-integrity")
+
+    assert walk.files.read_text(BRANCH_REQUEST) == FULL_BYTES
+    assert f"relabelled full — {FULL_CHECK}" in walk.state["history"]
+    assert walk.skills_launched[-1] == "development-specs"
+
+
+def test_a_small_walk_started_over_an_unsettled_report_with_no_lane_check_runs_integrity_again():
+    # The integrity run wrote its report, and the walk stopped before the run's end was settled.
+    walk = _small_walk_at_integrity(PASSING_REPORT)
+
+    assert _entry_of_a_walk_started_again(walk) == "code-integrity"
+
+
+def test_a_small_walk_started_over_a_lone_lane_check_small_enters_at_security():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\nLane check: small\n")
+
+    assert _entry_of_a_walk_started_again(walk) == "security"
+
+
+def _relabelled_walk_to_the_seal() -> Walk:
+    """A small unit relabelled full by its integrity report, then walked on the full lane until
+    its seal launches: every run from `specs` landing, every producer's audit landing."""
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.advance("code-integrity")
+    walk.git.commits[KEY].insert(0, ("f0f0f0", RELABEL_SUBJECT))
+    walk.git.paths[KEY].discard(CHANGELOG_REPORT_PATH)
+    for step_id in ("specs", "design", "plan"):
+        land(walk.files, walk.git, step_id)
+        walk.advance(step_id)
+    walk.git.commits[KEY].insert(0, ("b2b2b2", MARKER[1]))
+    walk.git.bodies["b2b2b2"] = MARKER_BODY
+    walk.advance("implementation")
+    land(walk.files, walk.git, "changelog")
+    walk.advance("changelog")
+    walk.files.write_text(BRANCH_INTEGRITY, PASSING_REPORT)
+    walk.advance("code-integrity")
+    land(walk.files, walk.git, "security")
+    walk.advance("security")
+    for skill in PRODUCERS:
+        land(walk.files, walk.git, "audit", skill)
+        walk.advance(f"audit-{skill}")
+    return walk
+
+
+def test_a_relabelled_unit_is_audited_over_every_producer_and_sealed_with_no_lane():
+    walk = _relabelled_walk_to_the_seal()
+
+    after = walk.skills_launched[walk.skills_launched.index("development-specs"):]
+    assert after == [
+        "development-specs", "development-design", "development-plan",
+        "development-implementation", "changelog-line", "development-code-integrity",
+        "development-security", *["development-audit"] * len(PRODUCERS), "tobiishi-seal"]
+    (seal,) = _seal_launches(walk)
+    assert LANE_VARIABLE not in seal["env"]
+
+
+def test_after_the_relabel_the_unit_walks_the_full_lane_from_specs():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+    walk.advance("code-integrity")
+    # The relabel commit as git holds it, newest, over the small run's marker; the changelog report
+    # is no longer on the branch at its old path.
+    walk.git.commits[KEY].insert(0, ("f0f0f0", RELABEL_SUBJECT))
+    walk.git.paths[KEY].discard(CHANGELOG_REPORT_PATH)
+    assert _entry_of_a_walk_started_again(walk) == "specs"
+
+    for step_id in ("specs", "design", "plan"):
+        land(walk.files, walk.git, step_id)
+        walk.advance(step_id)
+    assert _entry_of_a_walk_started_again(walk) == "implementation"
+    walk.git.commits[KEY].insert(0, ("b2b2b2", MARKER[1]))
+    walk.git.bodies["b2b2b2"] = MARKER_BODY
+    walk.advance("implementation")
+    land(walk.files, walk.git, "changelog")
+    walk.advance("changelog")
+    walk.files.write_text(BRANCH_INTEGRITY, PASSING_REPORT)
+    walk.advance("code-integrity")
+    land(walk.files, walk.git, "security")
+    walk.advance("security")
+
+    after = walk.skills_launched[walk.skills_launched.index("development-specs"):]
+    assert after[:8] == [
+        "development-specs", "development-design", "development-plan",
+        "development-implementation", "changelog-line", "development-code-integrity",
+        "development-security", "development-audit"]
+    history = walk.state["history"]
+    close = next(line for line in history if line.startswith("close passed"))
+    assert history.index("security landed") < history.index(close)
+
+
+def test_a_relabelled_walk_stopped_and_started_again_walks_the_full_lane():
+    files = FakeFiles({_MAIN_REQUEST: SMALL_REQUEST, BRANCH_REQUEST: FULL_BYTES})
+    git = FakeGit(commits={KEY: [("f0f0f0", RELABEL_SUBJECT), MARKER]})
+
+    assert cd.DiskReader(files=files, git=git).lane(layout()).small is False
+    assert describe(build(files, git=git)).entry == "specs"
+
+
+def test_a_full_unit_whose_report_carries_a_lane_check_rewrites_nothing():
+    for check in ("Lane check: small", FULL_CHECK):
+        walk = Walk(through="changelog")
+        walk.files.write_text(BRANCH_INTEGRITY, f"{PASSING_REPORT}\n{check}\n")
+
+        walk.advance("code-integrity")
+
+        assert _builder_call(walk) is None
+        assert walk.files.read_text(BRANCH_REQUEST) is None
+        assert walk.skills_launched[-1] == "development-security"
+
+
+def test_a_full_request_is_never_rewritten_to_small_by_any_report():
+    reports = [PASSING_REPORT, f"{PASSING_REPORT}\nLane check: small\n",
+               f"{PASSING_REPORT}\n{FULL_CHECK}\n",
+               f"{PASSING_REPORT}\nLane check: small\n{FULL_CHECK}\n"]
+    for request in (FULL_BYTES, "# Request\n"):
+        for report in reports:
+            walk = Walk(through="changelog")
+            walk.files.write_text(BRANCH_REQUEST, request)
+            walk.files.write_text(BRANCH_INTEGRITY, report)
+
+            walk.advance("code-integrity")
+
+            assert walk.files.read_text(BRANCH_REQUEST) == request
+            assert _builder_call(walk) is None
+
+
+# --- a whole small walk, and the same walk on a full request beside it ---------------------------
+
+SMALL_LANE_SKILLS = ["development-implementation", "changelog-line", "development-code-integrity",
+                     "development-security", "tobiishi-seal"]
+FULL_LANE_ONLY_SKILLS = {"development-specs", "development-design", "development-plan",
+                         "development-audit"}
+
+
+def _walk_every_step_landing(request: str | None) -> Walk:
+    """A fresh walk on the NONE card, its request labelled as given (none when `None`), every run
+    it launches landing in turn until the walk is sealed. The integrity report of a small unit
+    carries the lone `Lane check: small` line, so the unit stays small."""
+    def prepare(walk):
+        walk.files.write_text(CARD_PATH, NONE_CARD)
+        if request is not None:
+            walk.files.write_text(_MAIN_REQUEST, request)
+
+    walk = Walk(before_start=prepare)
+    _give_the_close_its_report(walk)
+    small = request == SMALL_REQUEST
+    steps = ["implementation", "changelog", "code-integrity", "security"] if small else [
+        "specs", "design", "plan", "implementation", "changelog", "code-integrity", "security"]
+    for step_id in steps:
+        land(walk.files, walk.git, step_id)
+        if step_id == "code-integrity" and small:
+            walk.files.write_text(BRANCH_INTEGRITY, f"{PASSING_REPORT}\nLane check: small\n")
+        walk.advance(step_id)
+    if not small:
+        for skill in PRODUCERS:
+            land(walk.files, walk.git, "audit", skill)
+            walk.advance(f"audit-{skill}")
+    land(walk.files, walk.git, "seal")
+    walk.advance("seal")
+    return walk
+
+
+def test_a_whole_small_walk_launches_the_five_skills_in_order_and_speaks_twice():
+    assert describe(build(FakeFiles({_MAIN_REQUEST: SMALL_REQUEST}))).entry == "red-behaviour"
+
+    walk = _walk_every_step_landing(SMALL_REQUEST)
+
+    history = walk.state["history"]
+    assert history.index("red-behaviour passed — Lane: small") < history.index(
+        "content passed — Lane: small")
+    assert walk.skills_launched == SMALL_LANE_SKILLS
+    assert not FULL_LANE_ONLY_SKILLS & set(walk.skills_launched)
+    close = next(line for line in history if line.startswith("close passed — "))
+    assert history.index("security landed") < history.index(close) < history.index("launched seal")
+    assert walk.state["ended"] == "sealed"
+    assert len(walk.notifier.messages) == 2
+
+
+def test_the_same_walk_on_a_full_request_launches_today_s_steps_in_order():
+    full = _walk_every_step_landing("# Request\n\n**Lane:** full\n")
+    unlabelled = _walk_every_step_landing(None)
+
+    assert full.skills_launched == [
+        "development-specs", "development-design", "development-plan",
+        "development-implementation", "changelog-line", "development-code-integrity",
+        "development-security", "development-audit", "development-audit", "development-audit",
+        "development-audit", "tobiishi-seal"]
+    assert full.state["ended"] == "sealed"
+    assert full.state["history"] == unlabelled.state["history"]
+    assert full.notifier.messages == unlabelled.notifier.messages
+    assert full.worktrees.calls == []
+
+
+# --- development-specs takes a relabelled unit's existing branch ---------------------------------
+
+
+def _skill_step(skill: str, step: str, next_step: str) -> str:
+    """One step of a tracked skill, its line wrapping undone."""
+    text = _tracked_text(f"skills/{skill}/SKILL.md")
+    start = text.index(step)
+    return " ".join(text[start:text.index(next_step, start)].split())
+
+
+def _development_specs_step_four() -> str:
+    return _skill_step("product-owner/.claude/skills/development-specs",
+                       "### Step 4 — Create the change worktree(s)", "### Step 5 —")
+
+
+def test_development_specs_step_four_quotes_the_relabel_subject_words():
+    step = _development_specs_step_four()
+
+    assert f"<key> — {cd.RELABELLED}" in step
+    assert "`$WORKTREE` is the path of the `git worktree list --porcelain` entry on " \
+           "`refs/heads/<key>`" in step
+    assert step.index(f"<key> — {cd.RELABELLED}") < step.index("create_change_worktree.py")
+
+
+def test_development_specs_step_four_keeps_the_branch_exists_refusal_for_every_other_unit():
+    step = _development_specs_step_four()
+
+    assert "an existing branch is refused exactly as below" in step
+    assert "**A non-zero exit is a halt, `worktree-not-created`.**" in step
+    assert step.count(f"<key> — {cd.RELABELLED}") == 1
+    assert step.count("Do not run the create command") == 1
+
+
+# --- development-implementation takes the request on a small unit --------------------------------
+
+DEVELOPMENT_IMPLEMENTATION = "developer/.claude/skills/development-implementation"
+
+
+def _development_implementation_text() -> str:
+    return " ".join(_tracked_text(f"skills/{DEVELOPMENT_IMPLEMENTATION}/SKILL.md").split())
+
+
+def test_development_implementation_names_the_request_as_a_small_units_instruction():
+    text = _development_implementation_text()
+
+    assert "**A small change has no plan.**" in text
+    assert "Its `change_request.md` **Request** is the instruction." in text
+    assert "`<CORE>/doctrine/flow/development_flow.md` § *The small lane*" in text
+    assert ("Stage 5 on a small change, which has no plan: the chain launches it after passing "
+            "`red-behaviour` and `content`, with the change's `change_request.md` as its "
+            "instruction") in text
+    assert "On a small change the chain created the branch and worktree itself, before this run" \
+        in text
+
+
+def test_development_implementation_does_not_halt_for_absent_plan_design_and_spec_on_a_small_unit():
+    text = _development_implementation_text()
+
+    assert "The absence of the three is never a halt." in text
+    assert ("The startup gate that checks the `tl_instruction.md` path checks the "
+            "`change_request.md` path in its place") in text
+    assert ("load + read `tl_instruction.md` (on a small change, `change_request.md`; on a change "
+            "whose design needs no plan, `change_design.md`; "
+            "§ *Which file is the instruction*)") in text
+    # The gate stands for every other unit.
+    assert ("| `tl_instruction.md` not found on a full-lane change whose design's `Needs a plan:` "
+            "line is not `no` |") in text
+    assert "The `tl_instruction.md` path from the launch prompt must resolve" in text
+
+
+def test_development_implementation_keeps_the_same_closing_marker_on_a_small_unit():
+    text = _development_implementation_text()
+
+    assert "The run closes with the same closing marker, carrying the same declared lines, as on " \
+           "every change (§ *Commit forms*, *The closing commit*)." in text
+    assert text.count("- **Subject:** `developer: <key> — implementation complete`") == 1
+    assert text.count("Deferred: task <N> — <the blocked case> — <record>") == 1
+
+
+# --- changelog-line judges a small unit from the request and the branch --------------------------
+
+CHANGELOG_LINE = "content-editor/.claude/skills/changelog-line"
+
+
+def _changelog_line_step_four() -> str:
+    return _skill_step(CHANGELOG_LINE, "### 4 — Read and judge", "### 5 —")
+
+
+def _changelog_line_prompt() -> str:
+    return " ".join(_tracked_text(f"skills/{CHANGELOG_LINE}/prompts/thin.md").split())
+
+
+def test_changelog_line_judges_a_small_unit_from_the_request_and_the_branch():
+    step = _changelog_line_step_four()
+
+    assert ("Read `change_request.md` alone, and judge what was built from it and the branch."
+            in step)
+    assert "`<CORE>/doctrine/flow/development_flow.md` § *The small lane*" in step
+    assert ("- the **change's record**: `change_request.md`, `change_spec.md`, `change_design.md`, "
+            "`tl_instruction.md`, or, on a change whose design reads `**Needs a plan:** no`, the "
+            "first three alone, or, on a small change, `change_request.md` alone;"
+            ) in _changelog_line_prompt()
+
+
+def test_changelog_line_does_not_halt_for_the_absent_spec_design_and_plan_on_a_small_unit():
+    step = _changelog_line_step_four()
+
+    assert "The absence of the other three is not a halt." in step
+    # The four-file read stands, first, for every other unit.
+    assert step.index("Read the change's `change_request.md`, `change_spec.md`, "
+                      "`change_design.md` and `tl_instruction.md`") < step.index(
+                          "On a small change")
+
+
+# --- development-code-integrity reads the request and reports the lane --------------------------
+
+CODE_INTEGRITY = "senior-engineer/.claude/skills/development-code-integrity"
+
+
+def _code_integrity_text() -> str:
+    return " ".join(_tracked_text(f"skills/{CODE_INTEGRITY}/SKILL.md").split())
+
+
+def test_code_integrity_takes_the_request_as_a_small_units_intent():
+    text = _code_integrity_text()
+
+    assert "**On a small change the request is the intent.**" in text
+    assert "Its `change_request.md` **Request** is the intent every test is derived from" in text
+    assert "`<CORE>/doctrine/flow/development_flow.md` § *The small lane*" in text
+    assert "and the run does not STOP for it." in text
+    # The STOP for no intent stands for every other unit.
+    assert ("**If there is genuinely no intent to read** — no spec, no request on a small change, "
+            "and (interactively) no owner expectations — **STOP**") in text
+
+
+def test_code_integrity_names_both_lane_check_forms():
+    text = _code_integrity_text()
+
+    assert "Write `Lane check: small` when all six hold." in text
+    assert "Write `Lane check: full — <reason>` when any fails" in text
+    assert "names each failing clause by number and says why" in text
+    assert "`Lane check: full — clause 4: the diff adds the module <path>`" in text
+    assert "write exactly one bare line beginning `Lane check:`" in text
+
+
+def test_code_integrity_reports_a_deferred_line_as_not_small_and_skips_the_four_checks():
+    text = _code_integrity_text()
+
+    assert "**On a small change the four checks are not run.**" in text
+    assert "A `Deferred:` line on a small change's newest marker is reported in the lane check " \
+           "instead" in text
+    assert ("A small change whose newest closing marker carries a `Deferred:` line is "
+            "`Lane check: full — <reason>` with the reason naming that line, quoted whole.") in text
+
+
+def test_code_integrity_writes_no_lane_check_line_on_a_full_unit():
+    text = _code_integrity_text()
+
+    assert "A full-lane change's report carries no `Lane check:` line." in text
+    assert "anything but exactly one `Lane check: small` relabels the change full" in text
+
+
+def test_code_integrity_lane_check_carries_the_rulings():
+    text = _code_integrity_text()
+    start = text.index("**The lane check — a small change only**")
+    end = text.find("- **", start + 1)
+    bullet = text[start:end if end != -1 else len(text)]
+
+    assert ("Where the request handed on a how under that allowance, a diff that also changes any "
+            "other file, a fallback the station allowed included, fails clause 2.") in bullet
+    assert "the build: a diff that also changes any other file" not in bullet
+    assert ("Clause 2 does not fail for the form of the record that a change of a record only or a "
+            "proving run writes (its file, its headings, its layout), because that form is the "
+            "developer's choice.") in bullet
+    assert ("A line, a mark or a file format that the product's own code writes or reads is not "
+            "such a record, and a request that left the form of one open still fails "
+            "clause 2.") in bullet
+    assert ("Clause 2 does not fail either for a choice that the code on `main`, at the places the "
+            "request names, allows only one way to make.") in bullet
+    assert "Lane check: small" in bullet
+    assert "Lane check: full — <reason>" in bullet
+    assert "fails clause 2" in bullet
+
+
+# --- the label is written at open ---------------------------------------------------------------
+
+CHANGE_REQUEST_TEMPLATE = "core/templates/change_request_template.md"
+UNFILLED_LANE_VALUE = "<small | full>"
+
+
+def _lane_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("**Lane:**")]
+
+
+def test_the_template_holds_exactly_one_lane_line_in_its_header_block():
+    template = _tracked_text(CHANGE_REQUEST_TEMPLATE)
+    header = template[:template.index("\n---\n\n> **PLACEHOLDER")]
+
+    (lane,) = _lane_lines(template)
+    assert lane in header
+    names = [line.split(":**")[0] for line in header.splitlines() if line.startswith("**")]
+    assert names.index("**Lane") == names.index("**Behaviour") + 1
+    assert "**Category" in names
+    assert lane.startswith(f"**Lane:** {UNFILLED_LANE_VALUE}")
+
+
+def test_tobiishi_open_step_five_writes_the_label_by_all_six_clauses():
+    step = _skill_step("pm/.claude/skills/tobiishi-open", "### Step 5 — Write the change request",
+                       "\n### Step 6")
+
+    assert "**Lane — yours to set, every time.**" in step
+    assert "§ *The small lane*" in step
+    assert "all six clauses together" in step
+    assert "Write `**Lane:** small` only when all six hold, and `**Lane:** full` otherwise." \
+        in step
+    assert "Write exactly one `**Lane:**` line" in step
+    assert "Judge the least change that reaches the station" in " ".join(step.split())
+    assert step.index("**Lane — yours to set") < step.index("**No `Project:` field**")
+    assert step.index("**Category and Behaviour") < step.index("**Lane — yours to set")
+
+
+@pytest.mark.parametrize("value, small", [("small", True), ("full", False)])
+def test_the_template_filled_for_a_small_and_a_full_unit_reads_small_and_full(value, small):
+    template = _tracked_text(CHANGE_REQUEST_TEMPLATE)
+    filled = template.replace(f"**Lane:** {UNFILLED_LANE_VALUE}", f"**Lane:** {value}", 1)
+
+    assert len(_lane_lines(filled)) == 1
+    assert cd.lane_reading(filled).small is small
+
+
+def test_the_unfilled_template_reads_full():
+    reading = cd.lane_reading(_tracked_text(CHANGE_REQUEST_TEMPLATE))
+
+    assert reading.small is False
+
+
+def test_the_placeholders_stage_sequence_does_not_say_every_change_walks_every_stage():
+    placeholder = " ".join(_tracked_text(CHANGE_REQUEST_TEMPLATE).split("PLACEHOLDER")[1].split())
+
+    assert "On the small lane (`**Lane:** small`)" in placeholder
+    assert ("On the full lane: specs → spec-review → spec-fold → red-behaviour → "
+            "design → plan (only when the design's `Needs a plan:` line reads `yes`) → "
+            "content") in placeholder
+    assert "carries it: specs" not in placeholder
+
+
+# --- the two sentences that said the chain does not carry that lane ------------------------------
+
+
+def _flat(relative: str) -> str:
+    return " ".join(_tracked_text(relative).split())
+
+
+def test_michi_agari_no_longer_says_the_chain_does_not_carry_that_lane():
+    text = _flat("core/docs/michi_agari.md")
+
+    assert "does not carry that lane" not in text.lower()
+    assert "The chain carries that lane as that section states." in text
+
+
+def test_pm_global_no_longer_says_the_chain_does_not_carry_that_lane():
+    text = _flat("core/roles/loaders/pm_global.md")
+
+    assert "does not carry that lane" not in text.lower()
+    assert ("The chain carries that lane as that section states. You write the label, "
+            "`**Lane:** small` or `**Lane:** full`, into the unit's `change_request.md` when you "
+            "open it, and a unit labelled anything but `small` walks the full lane that file's "
+            "stage table describes.") in text
+
+
+def test_michi_agari_stage_list_names_the_small_lanes_sequence():
+    text = _flat("core/docs/michi_agari.md")
+
+    assert ("A small change unit walks red-behaviour and content passed with no launch, then "
+            "implementation → changelog → code-integrity → security → close → seal. Every other "
+            "change unit walks the stages listed above, and runs the plan only where its design's "
+            "`Needs a plan:` line reads `yes`.") in text
+    assert ("(specs → spec-review → spec-fold → red-behaviour → design → plan (only when "
+            "the design's `Needs a plan:` line reads `yes`) → content → implementation → "
+            "changelog") in text
+    assert ("(spec-review → spec-fold → red-behaviour → design → plan (only when the "
+            "design's `Needs a plan:` line reads `yes`) → content → implementation → "
+            "changelog") in text
+    assert "| Review the spec blind | **Product Owner** (`change-blind-review`," in text
+    assert "| Fold the review into the spec | **Product Owner** (`development-specs`," in text
+
+
+# --- the change walks the spec's review and fold ---------------------------------------------
+
+_SPEC_ON_DISK = "x"  # what `land` writes as the landed spec
+
+
+def _review_walk(*, review: str | None = None, committed: bool = False, spec: str | None = None,
+                 **arguments) -> Walk:
+    """A walk whose `specs` run has just landed (the spec only), with the review and the spec text
+    given on the branch, the review committed or not. The walk reaches the review step the way a
+    run's end sends it there."""
+    walk = Walk(**arguments)
+    land(walk.files, walk.git, "specs", reviewed=False)
+    if spec is not None:
+        walk.files.write_text(_SPEC_FILE, spec)
+    if review is not None:
+        walk.files.write_text(_REVIEW_FILE, review)
+    if committed:
+        walk.git.paths.setdefault(KEY, set()).add(_REVIEW_REL)
+    walk.advance("specs")
+    return walk
+
+
+def _commit_the_review(walk: Walk, review: str) -> None:
+    walk.files.write_text(_REVIEW_FILE, review)
+    walk.git.paths.setdefault(KEY, set()).add(_REVIEW_REL)
+
+
+def test_a_review_run_that_finds_nothing_launches_the_review_once_and_passes_the_fold():
+    walk = _review_walk()
+
+    assert walk.processes.launched[1:] == [[SKILL_LAUNCHER, "change-blind-review", PROJECT, KEY]]
+    _commit_the_review(walk, _review_of(_SPEC_ON_DISK, "none"))
+    walk.advance("spec-review")
+
+    history = walk.state["history"]
+    assert "spec-review landed" in history
+    assert "spec-fold passed — **Findings:** none" in history
+    assert walk.skills_launched.count("development-specs") == 1  # the spec, and no fold
+    assert walk.skills_launched.count("change-blind-review") == 1
+    assert any(line.startswith("red-behaviour passed") for line in history)
+    assert walk.skills_launched[-1] == "development-design"
+    assert walk.state["ended"] is None
+
+
+def test_a_review_with_findings_launches_the_fold_once_and_never_reviews_again():
+    review = _review_of(_SPEC_ON_DISK, "2")
+    walk = _review_walk()
+    _commit_the_review(walk, review)
+    walk.advance("spec-review")
+
+    assert walk.processes.launched[-1] == [SKILL_LAUNCHER, "development-specs", PROJECT, KEY]
+    walk.files.write_text(_SPEC_FILE, seed_route.mark_folded("fixed", review, found=_SPEC_ON_DISK))
+    walk.advance("spec-fold")
+
+    history = walk.state["history"]
+    assert "spec-review landed" in history and "spec-fold landed" in history
+    assert walk.skills_launched.count("change-blind-review") == 1
+    assert walk.skills_launched.count("development-specs") == 2  # the spec, then the fold
+    assert any(line.startswith("red-behaviour passed") for line in history)
+    assert walk.skills_launched[-1] == "development-design"
+    assert walk.state["ended"] is None
+
+
+def test_a_spec_already_folded_against_its_review_launches_neither_skill():
+    review = _review_of(_SPEC_ON_DISK, "2")
+    folded = seed_route.mark_folded("fixed", review, found=_SPEC_ON_DISK)
+    walk = _review_walk(review=review, spec=folded)
+    hashed = seed_route.review_hash(review)
+
+    history = walk.state["history"]
+    assert f"spec-review passed — **Review folded:** {hashed}" in history
+    assert f"spec-fold passed — **Review folded:** {hashed}" in history
+    assert walk.skills_launched == ["development-specs", "development-design"]
+
+
+def test_a_hand_committed_review_with_findings_is_passed_and_the_fold_launched():
+    walk = _review_walk(review=_review_of(_SPEC_ON_DISK, "2"), committed=True)
+
+    assert "spec-review passed — spec-review.md describes change_spec.md" in walk.state["history"]
+    assert walk.processes.launched[1:] == [[SKILL_LAUNCHER, "development-specs", PROJECT, KEY]]
+
+
+def test_a_review_on_disk_but_not_committed_is_reviewed_again():
+    walk = _review_walk(review=_review_of(_SPEC_ON_DISK, "none"), committed=False)
+
+    assert walk.processes.launched[1:] == [[SKILL_LAUNCHER, "change-blind-review", PROJECT, KEY]]
+    assert not [line for line in walk.state["history"] if line.startswith("spec-review passed")]
+
+
+def test_a_review_run_that_leaves_the_review_uncommitted_halts_at_the_review():
+    walk = _review_walk()
+    walk.files.write_text(_REVIEW_FILE, _review_of(_SPEC_ON_DISK, "none"))
+
+    walk.advance("spec-review")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].startswith("stopped at spec-review: no spec-review.md")
+    assert f"committed on {KEY}" in walk.state["ended_reason"]
+    assert walk.skills_launched == ["development-specs", "change-blind-review"]
+
+
+def test_a_fold_run_that_leaves_no_mark_halts_at_the_fold_and_never_reviews_again():
+    walk = _review_walk()
+    _commit_the_review(walk, _review_of(_SPEC_ON_DISK, "2"))
+    walk.advance("spec-review")
+
+    walk.advance("spec-fold")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].startswith("stopped at spec-fold: no **Review folded:**")
+    assert walk.skills_launched.count("change-blind-review") == 1
+
+
+def test_a_review_reading_zero_findings_passes_the_fold_with_the_none_line():
+    walk = _review_walk(review=_review_of(_SPEC_ON_DISK, "0"), committed=True)
+
+    assert "spec-fold passed — **Findings:** none" in walk.state["history"]
+    assert walk.skills_launched == ["development-specs", "development-design"]
+
+
+def test_a_small_walk_launches_neither_step_and_records_no_line_for_either():
+    walk = _small_walk()
+    land(walk.files, walk.git, "implementation")
+    walk.advance("implementation")
+
+    assert not [line for line in walk.state["history"]
+                if "spec-review" in line or "spec-fold" in line]
+    assert "change-blind-review" not in walk.skills_launched
+    assert "development-specs" not in walk.skills_launched
+
+
+def test_the_relabel_still_re_enters_at_specs_with_no_key():
+    walk = _small_walk_at_integrity(f"{PASSING_REPORT}\n{FULL_CHECK}\n")
+
+    walk.advance("code-integrity")
+
+    assert walk.processes.launched[-1] == [SKILL_LAUNCHER, "development-specs", PROJECT]
+    assert "change-blind-review" not in walk.skills_launched
+
+
+def test_the_module_docstrings_step_counts_equal_the_real_tables():
+    docstring = " ".join(cd.__doc__.split())
+    sentences = re.split(r"(?<=[.!?])\s+", docstring)
+    naming_both = next(s for s in sentences if "CHANGE_STEPS" in s and "WALK_STEPS" in s)
+
+    counts = [int(numeral) for numeral in re.findall(r"\d+", naming_both)][:3]
+
+    assert counts == [
+        len(cd.CHANGE_STEPS),
+        len(cd.WALK_STEPS),
+        len(cd.WALK_STEPS) - len(cd.CHANGE_STEPS),
+    ]
+
+
+def test_the_stage_table_holds_the_review_and_the_fold_between_stage_1_and_1a():
+    rows = [line for line in _tracked_text("core/doctrine/flow/development_flow.md").splitlines()
+            if line.startswith("| ")]
+    labels = [row.split("|")[1].strip() for row in rows]
+
+    review, fold = rows[labels.index("1r")], rows[labels.index("1f")]
+
+    assert labels.index("1") < labels.index("1r") < labels.index("1f") < labels.index("1a")
+    assert "`change-blind-review`" in review
+    assert "`development-specs`" in fold
+
+
+# --- the close runs the whole suite --------------------------------------------------------------
+
+GREEN_SUITE_PART = f"whole suite green at {CLOSE_SHORT}"
+SUITE_LINE = f"Whole-suite run: close — {SUITE_COMMAND}"
+PLAN_WITH_INPUTS = '# Plan\n\n## Gate environment inputs\n\n```json\n{"from": "plan"}\n```\n'
+DEVELOPERS_INPUTS = ('# Gate inputs\n\n## Gate environment inputs\n\n'
+                     '```json\n{"from": "developer"}\n```\n')
+
+
+def _suite_card(behave: str = CLOSE_NONE_READ, command: str = SUITE_COMMAND, *more: str) -> str:
+    return _card(f"**Product path:** {PRODUCT}", f"**Test command:** {command}", behave, *more)
+
+
+SUITE_CARD = _suite_card()
+BEHAVE_SUITE_CARD = _suite_card("**Behave:** behave")
+GREEN_LINE = f"close passed — {GREEN_SUITE_PART}; {CLOSE_NONE_READ}"
+
+
+def _to_the_close(card: str | None = SUITE_CARD, *, run=None, plan: str = PLAN_WITH_INPUTS,
+                  setup=None, report=FIVE_PASSED) -> Walk:
+    """A walk whose `security` run is pending, so its landing runs the close: the card on `main`,
+    the plan's recorded gate inputs on the branch, and the port scripted to `run`."""
+    def ready(walk: Walk) -> None:
+        walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", plan)
+        if run is not None:
+            walk.whole_suite.run.return_value = run
+        if setup is not None:
+            setup(walk)
+
+    return _walk_to_security(card, report=report, setup=ready)
+
+
+def _audits_land(walk: Walk) -> None:
+    for skill in PRODUCERS:
+        land(walk.files, walk.git, "audit", skill)
+        walk.advance(f"audit-{skill}")
+
+
+def _assert_the_close_stopped(walk: Walk, reason: str) -> None:
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == f"{CLOSE_STOPPED}{reason}"
+    assert not set(walk.skills_launched) & {"development-audit", "tobiishi-seal",
+                                            "dependency-repair"}
+    assert walk.state["close_passed"] is False
+    assert walk.state["close_record"] == ""
+
+
+def test_close_runs_the_suite_once_and_records_it():
+    walk = _security_lands(_to_the_close())
+
+    (made,) = walk.whole_suite.run.call_args_list
+    assert made.kwargs["commit"] == CLOSE_TIP
+    assert _close_line_before_the_first_audit(walk, GREEN_LINE)
+    assert walk.skills_launched[-4:] == ["development-audit"] * 4
+    _audits_land(walk)
+    (seal,) = _seal_launches(walk)
+    assert seal["env"][VERDICT_VARIABLE] == "\n".join([SUITE_LINE, *SUITE_ENVIRONMENT,
+                                                       GREEN_LINE])
+    walk.whole_suite.run.assert_called_once()
+
+
+def test_close_runs_suite_before_behave():
+    behave_calls_at_the_suite = []
+
+    def watching(walk: Walk) -> None:
+        def run(change, **arguments):
+            behave_calls_at_the_suite.append(list(walk.behave.calls))
+            return suite_run()
+        walk.whole_suite.run.side_effect = run
+
+    walk = _security_lands(_to_the_close(BEHAVE_SUITE_CARD, setup=watching))
+
+    assert behave_calls_at_the_suite == [[]]
+    assert walk.behave.calls == [(CLOSE_TIP, None)]
+    assert (f"close passed — {GREEN_SUITE_PART}; 5 scenarios passed at {CLOSE_SHORT}"
+            in walk.state["history"])
+
+
+def test_close_with_test_command_none_on_a_behave_card_hands_the_pass_line_alone():
+    one = reported(("features/f0.feature:1", "passed"))
+    walk = _security_lands(_to_the_close(_suite_card("**Behave:** behave", "none"),
+                                         plan="# Plan\n", report=one))
+    line = f"close passed — Test command: none; 1 scenario passed at {CLOSE_SHORT}"
+    _audits_land(walk)
+
+    walk.whole_suite.run.assert_not_called()
+    assert line in walk.state["history"]
+    (seal,) = _seal_launches(walk)
+    assert seal["env"][VERDICT_VARIABLE] == line
+
+
+def test_close_with_test_command_none_and_no_behave_runs_nothing_and_seals():
+    walk = _security_lands(_to_the_close(_suite_card(command="none"), plan="# Plan\n"))
+    _audits_land(walk)
+    land(walk.files, walk.git, "seal")
+    walk.advance("seal")
+
+    walk.whole_suite.run.assert_not_called()
+    assert walk.behave.calls == []
+    assert f"close passed — Test command: none; {CLOSE_NONE_READ}" in walk.state["history"]
+    assert _launches_holding_the_verdict(walk) == []
+    assert walk.state["ended"] == "sealed"
+
+
+@pytest.mark.parametrize("unit_tier", [(), ("**Unit-tier command:** pytest tests/unit/",)],
+                         ids=["no-unit-tier", "unit-tier"])
+def test_close_record_has_one_shape_with_and_without_a_unit_tier_command(unit_tier):
+    matrix = ("Environment: container — python 3.13", "Environment: container — python 3.14",
+              "Environment: macos-guest — swift")
+    card = _suite_card(CLOSE_NONE_READ, SUITE_COMMAND, *unit_tier)
+
+    walk = _security_lands(_to_the_close(card, run=suite_run(lines=matrix)))
+
+    assert walk.state["close_record"].split("\n") == [SUITE_LINE, *matrix, GREEN_LINE]
+
+
+def test_close_suite_red_stops_the_walk():
+    def an_nfdr_product(walk: Walk) -> None:
+        walk.files.write_text(f"{PRODUCT}/docs/nfdr.md", "# NFDR\n")
+
+    walk = _security_lands(_to_the_close(BEHAVE_SUITE_CARD, run=suite_run(1),
+                                         setup=an_nfdr_product))
+
+    _assert_the_close_stopped(
+        walk, f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT}")
+    assert walk.behave.calls == []
+    walk.whole_suite.run.assert_called_once()
+
+
+def test_close_suite_red_stops_whatever_is_deferred():
+    def deferred(walk: Walk) -> None:
+        walk.git.bodies[MARKER[0]] = ("Suite: red\n\nDeferred: task 1 — a case — record.md\n"
+                                      "Failing: t.py::a — task 1\n\n"
+                                      "Language resolution:\n- python\n")
+
+    walk = _security_lands(_to_the_close(run=suite_run(1), setup=deferred))
+
+    _assert_the_close_stopped(
+        walk, f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT}")
+
+
+def test_close_suite_refusal_reads_in_order():
+    def refusal(run):
+        return cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP)
+
+    lines = ("Environment: container — a", "Environment: not-ready — b — the install failed",
+             "Environment: not-ready — c — no uv")
+    first = f"environment-not-ready — {lines[1]}"
+    assert refusal(suite_run(127, lines=lines)) == first
+    assert refusal(suite_run(0, lines=lines)) == first
+    assert refusal(suite_run(2, issued=False, lines=lines, first_error="why")) == first
+    mention = ("Environment: container — a not-ready mirror",)
+    assert refusal(suite_run(0, lines=mention)) is None
+    assert refusal(suite_run(2, issued=False, first_error="gate_suite: refused")) == (
+        "suite-unavailable — gate_suite: refused")
+    assert refusal(suite_run(0, issued=False)) == (
+        "suite-unavailable — the gate tool issued no command and wrote nothing to standard error")
+    assert refusal(suite_run(-9)) == (
+        f"close-suite-red — {SUITE_COMMAND} exited without a status at {CLOSE_SHORT}")
+    assert refusal(suite_run(5)) == (
+        f"close-suite-red — {SUITE_COMMAND} exited 5 at {CLOSE_SHORT}")
+    assert refusal(suite_run(0)) is None
+
+
+# A real pytest red, as `pytest -q` printed it: a test whose captured output holds lines shaped
+# like summary lines, and a parametrized id with a space in it.
+PYTEST_RED_OUTPUT = (
+    "FFE.                                                                     [100%]\n"
+    "==================================== ERRORS ====================================\n"
+    "_________________________ ERROR at setup of test_two __________________________\n"
+    "E       RuntimeError: boom\n"
+    "=================================== FAILURES ===================================\n"
+    "_________________________________ test_x[a b] __________________________________\n"
+    ">       assert False\n"
+    "E       assert False\n"
+    "----------------------------- Captured stdout call -----------------------------\n"
+    "ERROR boom\n"
+    "FAILED fake::id\n"
+    "=========================== short test summary info ============================\n"
+    "FAILED tests/test_a.py::test_x[a b] - assert False\n"
+    "FAILED tests/test_a.py::test_x[c]\n"
+    "ERROR tests/test_b.py::test_two - RuntimeError: boom\n"
+    "2 failed, 1 passed, 1 error in 0.12s\n")
+FAILING_IDS = ("tests/test_a.py::test_x[a b]", "tests/test_a.py::test_x[c]",
+               "tests/test_b.py::test_two")
+CLOSE_LOG = f"system/logs/close-suite-{PROJECT}-{KEY}.log"
+
+
+def test_a_red_close_names_its_failing_tests_and_where_the_output_is():
+    run = cd.SuiteRun(issued=True, status=1, environment_lines=SUITE_ENVIRONMENT,
+                      first_error_line="", command=SUITE_COMMAND,
+                      failures=("tests/test_a.py::test_one", "tests/test_b.py::test_two"),
+                      last_line="1 failed, 6 passed, 1 error in 0.12s", log=CLOSE_LOG)
+
+    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
+        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — failing: "
+        "tests/test_a.py::test_one, tests/test_b.py::test_two — the full output is in "
+        f"{CLOSE_LOG}")
+
+
+def test_a_red_close_with_no_named_failure_quotes_the_runs_last_line():
+    run = cd.SuiteRun(issued=True, status=2, environment_lines=SUITE_ENVIRONMENT,
+                      first_error_line="", command=SUITE_COMMAND,
+                      last_line="Tests: 3 failed, 9 total", log=CLOSE_LOG)
+
+    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
+        f"close-suite-red — {SUITE_COMMAND} exited 2 at {CLOSE_SHORT} — its last line: "
+        f"Tests: 3 failed, 9 total — the full output is in {CLOSE_LOG}")
+
+
+def test_a_red_close_names_ten_failures_and_counts_the_rest():
+    failures = tuple(f"t.py::test_{n}" for n in range(13))
+    run = cd.SuiteRun(issued=True, status=1, environment_lines=(), first_error_line="",
+                      command=SUITE_COMMAND, failures=failures)
+
+    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
+        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — failing: "
+        f"{', '.join(failures[:10])} and 3 more")
+
+
+def test_failures_are_read_from_pytests_summary_lines():
+    assert cd.suite_failures(PYTEST_RED_OUTPUT) == FAILING_IDS
+    header = "=== short test summary info ===\n"
+    assert cd.suite_failures(f"{header}FAILED t.py::a\n{header}FAILED t.py::a\n") == ("t.py::a",)
+    # Summary-shaped lines outside a summary are a test's own output.
+    assert cd.suite_failures("FAILED t.py::a\nERROR boom\n") == ()
+    assert cd.suite_failures(f"{header}1 failed\nFAILED t.py::late\n") == ()
+    assert cd.suite_last_line("a\nlast one\n\n  \n") == "last one"
+    assert cd.suite_last_line("") == ""
+    assert cd.suite_last_line("3 failed\nEnvironment: owners-mac — no CI\n") == "3 failed"
+    # A matrix ends with the gate's line per cell, which is not the run's.
+    assert cd.suite_last_line("Tests: 3 failed\ngate_suite: the run in a failed with exit "
+                              "status 1.\ngate_suite: the run in b passed.\n") == "Tests: 3 failed"
+
+
+def test_a_red_close_that_printed_only_on_standard_error_quotes_its_first_line():
+    run = cd.SuiteRun(issued=True, status=1, environment_lines=SUITE_ENVIRONMENT,
+                      first_error_line="error: the lockfile needs to be updated",
+                      command=SUITE_COMMAND, log=CLOSE_LOG)
+
+    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
+        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — its first line on "
+        "standard error: error: the lockfile needs to be updated — the full output is in "
+        f"{CLOSE_LOG}")
+
+
+def _no_branch_tip(walk: Walk) -> None:
+    walk.git.tips = {}
+
+
+def _no_plan_written(walk: Walk) -> None:
+    walk.files.write_text(f"{BRANCH_CHANGE}/change_design.md", NO_PLAN_NO_TEXT_DESIGN)
+
+
+UNAVAILABLE_CLOSES = {
+    "card unreadable": (None, PLAN_WITH_INPUTS, None,
+                        "the project card on main cannot be read"),
+    "no Test command line": (_card(f"**Product path:** {PRODUCT}", CLOSE_NONE_READ),
+                             PLAN_WITH_INPUTS, None,
+                             "the project card on main has no Test command: line"),
+    "no branch": (SUITE_CARD, PLAN_WITH_INPUTS, _no_branch_tip,
+                  f"no branch {KEY} in {QA_REPO}"),
+    "no inputs in the plan": (SUITE_CARD, "# Plan\n", None,
+                              'the change\'s plan has no "Gate environment inputs" section'),
+    "no gate_inputs.md": (SUITE_CARD, PLAN_WITH_INPUTS, _no_plan_written,
+                          "the change folder has no gate_inputs.md"),
+}
+
+
+@pytest.mark.parametrize("name", UNAVAILABLE_CLOSES)
+def test_close_suite_unavailable_before_any_run(name):
+    card, plan, setup, why = UNAVAILABLE_CLOSES[name]
+
+    walk = _security_lands(_to_the_close(card, plan=plan, setup=setup))
+
+    _assert_the_close_stopped(walk, f"suite-unavailable — {why}")
+    walk.whole_suite.run.assert_not_called()
+    assert walk.behave.calls == []
+
+
+def test_close_suite_unavailable_from_the_port_stops_before_behave():
+    why = "the product's paths cannot be resolved: no such worktree"
+
+    def unavailable(walk: Walk) -> None:
+        walk.whole_suite.run.side_effect = cd.SuiteUnavailable(why)
+
+    walk = _security_lands(_to_the_close(BEHAVE_SUITE_CARD, setup=unavailable))
+
+    _assert_the_close_stopped(walk, f"suite-unavailable — {why}")
+    assert walk.behave.calls == []
+
+
+@pytest.mark.parametrize("touched, stop", [([SCENARIO_FILE], "close-refused"),
+                                           (None, "behave-unavailable")])
+def test_close_refused_makes_no_suite_run(touched, stop):
+    walk = _security_lands(_to_the_close(
+        BEHAVE_SUITE_CARD, setup=lambda held: _a_developer_commit_touching(held, touched)))
+
+    assert walk.state["ended_reason"].startswith(f"{CLOSE_STOPPED}{stop} — ")
+    walk.whole_suite.run.assert_not_called()
+    assert walk.behave.calls == []
+
+
+def test_close_runs_again_on_a_new_walk():
+    tip_a, tip_b = "aaaaaaa" + "1" * 33, "bbbbbbb" + "2" * 33
+
+    def secured(walk: Walk) -> None:
+        walk.files.write_text(CARD_PATH, SUITE_CARD)
+        walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", PLAN_WITH_INPUTS)
+        _give_the_close_its_report(walk, tip=tip_a)
+
+    walk = Walk(through="security", before_start=secured)
+    walk.engine().stop(STOP_AT)
+    _give_the_close_its_report(walk, tip=tip_b)
+    start(walk.engine())
+
+    assert [made.kwargs["commit"] for made in walk.whole_suite.run.call_args_list] == [
+        tip_a, tip_b]
+    assert _close_line_before_the_first_audit(
+        walk, f"close passed — whole suite green at bbbbbbb; {CLOSE_NONE_READ}")
+    _audits_land(walk)
+    (seal,) = _seal_launches(walk)
+    assert "whole suite green at bbbbbbb" in seal["env"][VERDICT_VARIABLE]
+    assert "aaaaaaa" not in seal["env"][VERDICT_VARIABLE]
+
+
+def test_describe_runs_no_suite():
+    disk, git = _through("security")
+    port = fake_whole_suite()
+
+    describe(build(FakeFiles({**disk, CARD_PATH: SUITE_CARD}), git=git, whole_suite=port))
+
+    port.run.assert_not_called()
+
+
+def test_close_writes_nothing_and_needs_no_provider():
+    walk = _to_the_close()
+    land(walk.files, walk.git, "security")
+    held = {path: text for path, text in walk.files.files.items()
+            if path.startswith(f"{WORKTREE}/") or path == CARD_PATH}
+    ran = len(walk.processes.calls)
+
+    walk.advance("security")
+
+    assert {path: text for path, text in walk.files.files.items()
+            if path.startswith(f"{WORKTREE}/") or path == CARD_PATH} == held
+    assert [call["argv"][1] for call in walk.processes.calls[ran:]] == ["development-audit"] * 4
+
+
+@pytest.mark.parametrize("asked, planned, handed", [
+    (True, True, None), (False, True, {"from": "plan"}), (False, False, {"from": "developer"})],
+    ids=["owners-ask", "plan", "no-plan"])
+def test_close_inputs_follow_the_lane_and_the_ask(asked, planned, handed):
+    def recorded(walk: Walk) -> None:
+        walk.files.write_text(f"{BRANCH_CHANGE}/gate_inputs.md", DEVELOPERS_INPUTS)
+        if not planned:
+            _no_plan_written(walk)
+        held = saved(walk.files)
+        held["gate_owners_mac"] = asked
+        walk.files.write_text(STATE, json.dumps(held))
+        walk.environ = None
+
+    # With the ask the plan holds no block at all, so reading it would stop the close.
+    plan = "# Plan\n" if asked else PLAN_WITH_INPUTS
+    walk = _security_lands(_to_the_close(plan=plan, setup=recorded))
+
+    (made,) = walk.whole_suite.run.call_args_list
+    assert made.kwargs["inputs"] == handed
+    assert made.kwargs["owners_ask"] is asked
+
+
+@pytest.mark.parametrize("planned, name, source", [
+    (True, "tl_instruction.md", "the change's plan"),
+    (False, "gate_inputs.md", "the change's gate_inputs.md")])
+def test_recorded_inputs_reasons_name_their_file(planned, name, source):
+    heading = "## Gate environment inputs"
+    block = "```json\n{}\n```\n"
+    cases = {
+        "# x\n": f'{source} has no "Gate environment inputs" section',
+        f"{heading}\n\nprose\n": f'{source} holds no JSON block under "Gate environment inputs"',
+        f"{heading}\n\n{block}\n{block}":
+            f'{source} holds more than one JSON block under "Gate environment inputs"',
+        f"{heading}\n\n```json\nnot json\n```\n":
+            f'the block under "Gate environment inputs" in {source} is not JSON: '
+            "Expecting value: line 1 column 1 (char 0)",
+    }
+    for text, reason in cases.items():
+        files = FakeFiles({f"{BRANCH_CHANGE}/{name}": text})
+        with pytest.raises(cd.EnvironmentCheckUnavailable) as raised:
+            cd._recorded_inputs(files, layout(), planned=planned)
+        assert str(raised.value) == reason
+    held = FakeFiles({f"{BRANCH_CHANGE}/{name}": f'{heading}\n\n```json\n{{"a": 1}}\n```\n'})
+    assert cd._recorded_inputs(held, layout(), planned=planned) == {"a": 1}
+    missing = ('the change\'s plan has no "Gate environment inputs" section' if planned
+               else "the change folder has no gate_inputs.md")
+    with pytest.raises(cd.EnvironmentCheckUnavailable) as raised:
+        cd._recorded_inputs(FakeFiles({}), layout(), planned=planned)
+    assert str(raised.value) == missing
+
+
+@pytest.mark.parametrize("asked", [True, False])
+def test_no_launch_carries_the_owners_ask_variable(asked):
+    walk = Walk(environ={"PATH": "/usr/bin", ASK_VARIABLE: "1"}, gate_owners_mac=asked)
+    walk.files.write_text(CARD_PATH, SUITE_CARD)
+    _give_the_close_its_report(walk)
+    land(walk.files, walk.git, "specs")
+    _commit_a_review_that_found_none(walk.files, walk.git)
+    walk.advance("specs")
+    for step_id in ("design", "plan", "implementation", "changelog", "code-integrity",
+                    "security"):
+        land(walk.files, walk.git, step_id)
+        if step_id == "plan":
+            walk.files.write_text(f"{BRANCH_CHANGE}/tl_instruction.md", PLAN_WITH_INPUTS)
+        walk.advance(step_id)
+    _audits_land(walk)
+
+    assert _seal_launches(walk)
+    assert [call for call in walk.processes.calls if ASK_VARIABLE in call["env"]] == []
+    (made,) = walk.whole_suite.run.call_args_list
+    assert made.kwargs["owners_ask"] is asked
+    assert ASK_VARIABLE not in made.kwargs["environ"]
+    assert made.kwargs["environ"]["PATH"] == "/usr/bin"
+
+
+@pytest.mark.parametrize("lines", [
+    "Suite: red\nFailing: t.py::a — no task\n",
+    "Suite: red\nEnvironment: not-ready — x — the install failed\n",
+    "Suite: green\nEnvironment: unresolved — x\n",
+    "Suite: none\n",
+    "",
+], ids=["red", "not-ready", "unresolved", "none", "no-lines"])
+def test_marker_suite_lines_decide_nothing(lines):
+    walk = Walk(through="plan")
+    walk.files.write_text(f"{PRODUCT}/docs/nfdr.md", "# NFDR\n")
+    walk.files.write_text(CARD_PATH, SUITE_CARD)
+    land(walk.files, walk.git, "implementation")
+    walk.git.bodies[MARKER[0]] = f"{lines}\nLanguage resolution:\n- python\n"
+
+    walk.advance("implementation")
+
+    assert walk.state["ended"] is None
+    assert walk.skills_launched == ["development-implementation", "changelog-line"]
+    walk.whole_suite.run.assert_not_called()
+
+
+@pytest.mark.parametrize("report", [
+    "Integrity: pass\n",
+    "Integrity: pass\n\nEnvironment: not-ready — x — the install failed\n",
+    "Integrity: pass\n\nEnvironment: unresolved — x\n",
+], ids=["no-line", "not-ready", "unresolved"])
+def test_integrity_report_environment_lines_decide_nothing(report):
+    walk = Walk(through="changelog")
+    land(walk.files, walk.git, "code-integrity")
+    walk.files.write_text(f"{BRANCH_CHANGE}/code-integrity-report.md", report)
+
+    walk.advance("code-integrity")
+
+    assert walk.state["ended"] is None
+    assert walk.skills_launched[-1] == "development-security"
+
+
+def test_main_red_still_launches_one_repair():
+    walk = _qa_repairing()
+    assert walk.processes.launched.count(_REPAIR_LAUNCH) == 1
+    _main_mends(walk)
+
+    walk.advance("repair")
+
+    assert "repair merged — asking red-behaviour's verdict again" in walk.state["history"]
+    assert walk.processes.launched.count(_REPAIR_LAUNCH) == 1
+    assert walk.skills_launched[-1] == "development-design"
+
+
+def test_sealed_message_names_the_marker_and_no_suite():
+    walk, _ = _walk_to_the_seal(NONE_CARD, "# Change Spec\n")
+
+    (sealed,) = [message for message in walk.notifier.messages if f"sealed {KEY}" in message]
+    assert f"sealed {KEY} (marker {MARKER[0]})" in sealed
+    assert "suite" not in sealed
+    assert "suite" not in walk.state
+
+
+def test_a_state_with_the_old_close_fields_still_loads():
+    older = {"instance_root": INSTANCE, "product_path": PRODUCT, "project": PROJECT,
+             "core_dir": CORE, "shim_dir": LOGS, "engine_path": ENGINE, "key": KEY,
+             "walk_id": "w", "product_docs": "", "suite": "green",
+             "close_line": "close passed — 5 scenarios passed at 1a2b3c4", "close_passed": True}
+
+    state = cd.WalkState.from_json(older)
+
+    assert state.close_passed is True and state.close_record == ""
+    assert not {"suite", "close_line"} & set(state.to_json())
+
+
+# --- the whole-suite adapter ---------------------------------------------------------------------
+
+
+class _CopyWorld:
+    """`GateWholeSuite` over checked doubles for git and files, and the gate tool's own fake host.
+    The run carries the owner's ask, so the gate reads nothing of the copy's tree."""
+
+    def __init__(self):
+        self.harness = gate_suite_tests.Harness()
+        self.change = cd.ChangeLayout(instance_root="/work/instance", project="demo", key="key1")
+        self.paths = dict(self.harness.contract)
+        self.parent = os.path.dirname(self.paths["product_worktree"])
+        self.scratch = f"{self.parent}/.close-key1-abc"
+        self.git = create_autospec(cd.Git, spec_set=True, instance=True)
+        self.git.clone_at.return_value = None
+        self.files = create_autospec(cd.Files, spec_set=True, instance=True)
+        self.files.scratch_dir.return_value = self.scratch
+        self.contract = lambda change: self.harness.contract
+
+    @property
+    def port(self) -> "cd.GateWholeSuite":
+        return cd.GateWholeSuite(gate_host=self.harness.host, git=self.git, files=self.files,
+                                 contract=lambda change: self.contract(change))
+
+    def run(self, inputs=None, owners_ask=True, card=gate_suite_tests.card_text()):
+        """One run of the port, handed `card` as `main`'s."""
+        return self.port.run(self.change, card=card, commit=CLOSE_TIP, inputs=inputs,
+                             owners_ask=owners_ask, environ={})
+
+
+@pytest.mark.parametrize("status", [0, 1])
+def test_gate_whole_suite_runs_in_a_copy_beside_the_worktree(status):
+    world = _CopyWorld()
+    world.harness.processes.suite = gate_suite.Completed(status, "", "")
+
+    run = world.run()
+
+    assert (run.issued, run.status) == (True, status)
+    assert run.command == gate_suite_tests.CARD_COMMAND
+    assert run.environment_lines and run.environment_lines[0].startswith("Environment: ")
+    assert [cwd for _, cwd in world.harness.processes.issued] == [f"{world.scratch}/repo"]
+    assert world.files.scratch_dir.mock_calls == [call(world.parent, ".close-key1-")]
+    assert world.git.clone_at.mock_calls == [
+        call(world.paths["product_repo"], CLOSE_TIP, f"{world.scratch}/repo")]
+    assert world.files.remove_tree.mock_calls == [call(world.scratch)]
+    assert world.harness.contract == world.paths
+
+
+def test_gate_whole_suite_keeps_what_the_run_printed():
+    world = _CopyWorld()
+    world.harness.processes.suite = gate_suite.Completed(1, PYTEST_RED_OUTPUT, "a warning\n")
+    logs = f"{world.change.instance_root}/system/logs"
+    log = f"{logs}/close-suite-demo-key1.log"
+
+    run = world.run()
+
+    assert run.failures == FAILING_IDS
+    assert run.last_line == "2 failed, 1 passed, 1 error in 0.12s"
+    assert run.log == "system/logs/close-suite-demo-key1.log"
+    assert world.files.make_dirs.mock_calls == [call(logs)]
+    ((path, text),) = [c.args for c in world.files.write_text.mock_calls]
+    assert path == log
+    assert PYTEST_RED_OUTPUT in text and "a warning" in text
+
+
+def test_gate_whole_suite_runs_with_no_log_when_it_cannot_be_written():
+    world = _CopyWorld()
+    world.harness.processes.suite = gate_suite.Completed(1, PYTEST_RED_OUTPUT, "")
+    world.files.write_text.side_effect = OSError("read-only")
+
+    run = world.run()
+
+    assert run.status == 1 and run.log is None
+    assert run.failures == FAILING_IDS
+
+
+def test_gate_whole_suite_removes_the_copy_when_the_run_raises():
+    world = _CopyWorld()
+    world.harness.processes.suite_error = RuntimeError("boom")
+
+    with pytest.raises(RuntimeError):
+        world.run()
+
+    assert world.files.remove_tree.mock_calls == [call(world.scratch)]
+
+
+def _unavailable(world: _CopyWorld, **arguments) -> str:
+    with pytest.raises(cd.SuiteUnavailable) as raised:
+        world.run(**arguments)
+    return raised.value.reason
+
+
+def test_gate_whole_suite_unavailable_when_the_copy_cannot_be_made():
+    world = _CopyWorld()
+    world.git.clone_at.return_value = "fatal: no space left"
+    assert _unavailable(world) == (
+        f"the throwaway copy at {CLOSE_SHORT} could not be made: fatal: no space left")
+    assert world.files.remove_tree.mock_calls == [call(world.scratch)]
+    assert world.harness.processes.issued == []
+
+    world = _CopyWorld()
+    world.files.scratch_dir.side_effect = OSError("read-only")
+    assert _unavailable(world) == (
+        f"the throwaway copy at {CLOSE_SHORT} could not be made: read-only")
+    assert world.git.clone_at.mock_calls == []
+    assert world.files.remove_tree.mock_calls == []
+
+
+def test_gate_whole_suite_unavailable_when_the_paths_or_the_gate_refuse():
+    world = _CopyWorld()
+
+    def refuse(change):
+        raise development_path.ToolError("no-product", "no product at that path")
+
+    world.contract = refuse
+    assert _unavailable(world) == (
+        "the product's paths cannot be resolved: no product at that path")
+    assert world.files.scratch_dir.mock_calls == []
+
+    world = _CopyWorld()
+    assert _unavailable(world, inputs={"languages": "python"}, owners_ask=False).startswith(
+        "the gate tool could not make the run: ")
+    assert world.files.remove_tree.mock_calls == [call(world.scratch)]
+
+    # The branch holding no card changes nothing: the run is made on the card handed in.
+    world = _CopyWorld()
+    del world.harness.files.files[
+        Path("/work/instance/.worktrees/key1/system/projects/demo/project.md")]
+    run = world.run()
+    assert (run.issued, run.command) == (True, gate_suite_tests.CARD_COMMAND)
+    assert world.files.remove_tree.mock_calls == [call(world.scratch)]
+
+
+class _TipRecordingProcesses(IssuingProcesses):
+    """Records what the checkout a suite is issued in holds, while it is there to read."""
+
+    def issue(self, argv, *, cwd):
+        self.heads = [*getattr(self, "heads", []), _git(Path(cwd), "rev-parse", "HEAD")]
+        return super().issue(argv, cwd=cwd)
+
+
+@pytest.mark.parametrize("status", [0, 3])
+def test_close_leaves_a_real_repository_as_it_found_it(tmp_path, status):
+    change = RealChange(tmp_path, ".", worktree_files=PRODUCT_FILES)
+    worktree, main = Path(change.change.worktree), Path(change.change.instance_root)
+    # The close runs the committed code, so what the evidence quotes is committed on the branch.
+    _git(worktree, "add", "-A")
+    _git(worktree, "commit", "-q", "--allow-empty", "-m", "the change's code")
+    tip = _git(worktree, "rev-parse", "HEAD")
+    # The gate reads the product's decision on `main`, as it does for every run.
+    change.commit_to_main("docs/nfdr.md", NFDR_WITH_DECISION)
+    processes = _TipRecordingProcesses(status=status)
+    host = gate_suite.Host(
+        files=gate_suite.build_host().files, contract=None, processes=processes,
+        new_token=lambda: "token", core_root=Path(CORE_DIRECTORY), guest_lock=NoGuestLock(),
+        record_reader=gate_suite.GitRecordReader(), guest_job=NoGuestJob(),
+        pools=create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True))
+    port = cd.GateWholeSuite(gate_host=host, git=cd.Git(), files=cd.Files(),
+                             contract=cd._real_contract)
+
+    def readings():
+        return ([_git(root, "status", "--porcelain", "--untracked-files=all")
+                 for root in (main, worktree)],
+                _git(main, "for-each-ref"), sorted(os.listdir(worktree.parent)))
+
+    card_on_main = (main / "system/projects" / PROJECT / "project.md").read_text()
+    # A stamped instance ignores `system/logs/` (`core/templates/gitignore_template.md`), where
+    # the close keeps the run's output.
+    with open(main / ".git/info/exclude", "a") as exclude:
+        exclude.write("system/logs/\n")
+    before = readings()
+    run = port.run(change.change, card=card_on_main, commit=tip,
+                   inputs=_undeclared_python(change.linux_ci()), owners_ask=False, environ={})
+
+    assert (run.issued, run.status) == (True, status), run.first_error_line
+    ((_, cwd),) = processes.issued
+    assert Path(cwd).name == "repo" and Path(cwd).parent.parent == worktree.parent
+    assert Path(cwd).parent.name.startswith(f".close-{KEY}-")
+    assert processes.heads == [tip]
+    assert readings() == before
+    assert list(worktree.parent.glob(".close-*")) == []
+    assert run.log == f"system/logs/close-suite-{PROJECT}-{KEY}.log"
+    assert (main / run.log).is_file()
+
+
+# --- the close issues main's command (CP-2227, CP-2228, CP-2230) ---------------------------------
+
+BRANCH_PICKED_COMMAND = "echo picked-by-the-branch"
+BRANCH_CARDS = {
+    "another-command": gate_suite_tests.card_text(BRANCH_PICKED_COMMAND),
+    "none": gate_suite_tests.card_text("none"),
+    "empty": "**Test command:**\n",
+    "no-line": "# Project Context\n",
+    "no-card": None,
+}
+
+
+def _close_over_the_gate(main_card: str, branch_card: str | None,
+                         *, status: int = 0, stdout: str = "") -> "tuple[Walk, _CopyWorld]":
+    """A walk whose close has landed through the production port over the gate tool's own fake
+    host: `main_card` on `main`, and `branch_card` in the change worktree the port is handed. The
+    walk carries the owner's ask, so the gate reads nothing of the copy's tree."""
+    world = _CopyWorld()
+    if branch_card is not None:
+        world.harness.files.files[Path(BRANCH_CARD)] = branch_card
+    world.harness.processes.suite = gate_suite.Completed(status, stdout, "")
+
+    def over_the_gate(walk: Walk) -> None:
+        walk.__dict__["_whole_suite"] = world.port
+        held = saved(walk.files)
+        held["gate_owners_mac"] = True
+        walk.files.write_text(STATE, json.dumps(held))
+
+    return _security_lands(_to_the_close(main_card, setup=over_the_gate)), world
+
+
+def _issued_commands(world: "_CopyWorld") -> list:
+    return [argv for argv, _cwd in world.harness.processes.issued]
+
+
+@pytest.mark.parametrize("branch_card", BRANCH_CARDS.values(), ids=BRANCH_CARDS.keys())
+def test_close_issues_the_command_mains_card_names(branch_card):
+    walk, world = _close_over_the_gate(SUITE_CARD, branch_card)
+
+    assert _issued_commands(world) == [gate_suite.mac_argv(SUITE_COMMAND)]
+    _audits_land(walk)
+    (seal,) = _seal_launches(walk)
+    assert seal["env"][VERDICT_VARIABLE].startswith(f"{SUITE_LINE}\n")
+
+
+@pytest.mark.parametrize("branch_card", BRANCH_CARDS.values(), ids=BRANCH_CARDS.keys())
+def test_close_red_suite_names_mains_command(branch_card):
+    walk, world = _close_over_the_gate(SUITE_CARD, branch_card, status=1)
+
+    assert _issued_commands(world) == [gate_suite.mac_argv(SUITE_COMMAND)]
+    _assert_the_close_stopped(
+        walk, f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — the full output is "
+        f"in {CLOSE_LOG}")
+
+
+def test_close_red_over_the_gate_names_the_failing_tests():
+    walk, world = _close_over_the_gate(SUITE_CARD, None, status=1, stdout=PYTEST_RED_OUTPUT)
+
+    _assert_the_close_stopped(
+        walk, f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — failing: "
+        f"{', '.join(FAILING_IDS)} — the full output is in {CLOSE_LOG}")
+
+
+def test_close_on_a_none_card_on_main_issues_nothing_whatever_the_branch_names():
+    walk, world = _close_over_the_gate(_suite_card(command="none"),
+                                       BRANCH_CARDS["another-command"])
+
+    assert _issued_commands(world) == []
+    assert walk.state["close_passed"] is True
+
+
+def test_close_hands_the_port_the_card_text_it_read():
+    walk = _security_lands(_to_the_close())
+
+    (made,) = walk.whole_suite.run.call_args_list
+    assert made.kwargs["card"] == SUITE_CARD
+
+
+@pytest.mark.parametrize("card, state", [
+    (SUITE_CARD, cd.SuiteCardState.COMMAND),
+    (_suite_card(command="none"), cd.SuiteCardState.NONE),
+    ("# Project Context\n", cd.SuiteCardState.NO_LINE),
+    (None, cd.SuiteCardState.UNREADABLE),
+], ids=["command", "none", "no-line", "unreadable"])
+def test_whole_suite_card_keeps_the_text_it_read(card, state):
+    held = {} if card is None else {CARD_ON_MAIN: card}
+
+    reading = reader(held).whole_suite_card(layout())
+
+    assert (reading.state, reading.text) == (state, card)
+
+
+def test_the_close_docstring_names_the_first_checks_stops_and_mains_command():
+    paragraph = " ".join(cd.__doc__.split("\nTHE CLOSE\n")[1].split("\nTHE SMALL LANE\n")[0]
+                         .split())
+    first_check, later_checks = paragraph.split("Then, where `main`'s card names")
+
+    assert "`behave-unavailable`" in first_check
+    assert "The run issues the command `main`'s card names" in later_checks
+
+
+HALTS_TABLE = "core/doctrine/flow/step_outcome_contract.md"
+
+
+def _line_opening(relative: str, opening: str) -> str:
+    """The one line of a tracked document that opens `opening`: a table row or a paragraph."""
+    [line] = [line for line in _tracked_text(relative).splitlines() if line.startswith(opening)]
+    return line
+
+
+def test_behave_unavailable_row_states_the_closes_stops():
+    row = _line_opening(HALTS_TABLE, "| `behave-unavailable` |")
+
+    assert ("the close also halts `behave-unavailable`, before its whole-suite run, when the path "
+            "tool cannot resolve the change's product (`behave-unavailable — <the path tool's "
+            "message>`) and when git cannot list the paths a commit of the change branch changed "
+            "(`behave-unavailable — git could not list the paths commit <short sha> changed in "
+            "<repo>`).") in row
+    assert ("When the change branch has no commit in the product's repository, the halt depends on "
+            "the card's `Test command:`. On a card that names a command, the close halts "
+            "`suite-unavailable — no branch <key> in <repo>`, with no run and no Behave. On a card "
+            "reading `none`, Behave's part halts `behave-unavailable — no branch <key> in "
+            "<repo>`.") in row
+    assert "before its whole-suite run, when the change branch has no commit" not in row
+
+
+def test_suite_unavailable_row_keeps_the_no_branch_example():
+    row = _line_opening(HALTS_TABLE, "| `suite-unavailable — <why>` |")
+
+    assert "`no branch <key> in <repo>`" in row
+
+
+def test_halts_note_names_the_path_tool_for_behave_unavailable():
+    note = _line_opening(HALTS_TABLE, "`core/tools/chain_development.py` is the reader.")
+
+    assert ("the close also gives `behave-unavailable` when the path tool cannot resolve the "
+            "change's product, when git cannot read the branch's commits, or when it cannot run "
+            "Behave.") in note
+
+
+PIPELINE = "core/doctrine/flow/development_flow.md"
+
+
+def test_development_flow_names_the_closes_behave_unavailable_stops():
+    first = _line_opening(PIPELINE, "First, on a project card on `main`")
+    second = _line_opening(PIPELINE, "Second, on a card on `main`")
+    third = _line_opening(PIPELINE, "Third, on a card that reads")
+
+    assert ("stops the walk `close-refused`, and nothing runs. Two other stops end the close "
+            "here, before any whole-suite run, and nothing runs after either. A path tool that "
+            "cannot resolve the change's product stops the walk `behave-unavailable — <the path "
+            "tool's message>`. Git that cannot list the paths a commit of the change branch "
+            "changed stops it `behave-unavailable — git could not list the paths commit <short "
+            "sha> changed in <repo>`.") in first
+    assert ("the chain makes one run of it through the gate tool. The run issues the command on "
+            "`main`'s card, the same value the close read to decide that a suite exists. Where "
+            "the run acts on a `Dependencies command:`, in a container or the macOS guest, it "
+            "acts on the one `main`'s card names, and it runs none where that card names none. "
+            "What the change branch's copy of the card says on either line changes "
+            "nothing.") in second
+    assert ("or the copy cannot be made. On a card reading `**Behave:** behave`, a path tool "
+            "that cannot resolve the product at the first check stops the walk "
+            "`behave-unavailable` there, before any whole-suite run. A branch with no commit in "
+            "the product's repository is `suite-unavailable — no branch <key> in <repo>` on any "
+            "card whose `Test command:` names a command, a `**Behave:** behave` card included. "
+            "On such a card no run is made and Behave does not run.") in second
+    assert ("No report at all stops it `behave-unavailable`. On a card reading `Test command: "
+            "none`, a branch with no commit in the product's repository stops the walk here, "
+            "`behave-unavailable — no branch <key> in <repo>`.") in third
+
+
+def test_development_flow_says_what_a_seal_handed_no_record_does():
+    record = _line_opening(PIPELINE, "When the close passes, it records one line")
+
+    assert ("A Stage 9 handed none writes no `close_verdict.md`. A Stage 9 handed no record, or "
+            "a record with no `Whole-suite run: close — ` line, seals only when the project card "
+            "on `main` reads `Test command: none`. On any other card it halts "
+            "`deliver-precondition-failed` before it takes `main`'s advance, whether a walk "
+            "launched it or it was launched by hand. It makes no whole-suite run to make up for "
+            "the missing record.") in record
+    assert "including one launched outside a walk, writes no `close_verdict.md`" not in record
+
+
+def test_clone_at_answers_none_at_the_commit_and_gits_own_line_when_the_copy_fails(tmp_path):
+    # CP-2209: a copy that could not be made stops the close `suite-unavailable`, and the reason
+    # after the dash is git's own (change_design.md § 5, D20) — so the real adapter must hand it on.
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "base")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "tip")
+    base = _git(repo, "rev-parse", "HEAD~1")
+
+    assert cd.Git().clone_at(str(repo), base, str(tmp_path / "copy")) is None
+    assert _git(tmp_path / "copy", "rev-parse", "HEAD") == base
+
+    missing = "0" * 40
+    reason = cd.Git().clone_at(str(repo), missing, str(tmp_path / "no-commit"))
+    assert reason and missing in reason and "\n" not in reason
+
+    reason = cd.Git().clone_at(str(tmp_path / "no-repo"), base, str(tmp_path / "no-source"))
+    assert reason and "\n" not in reason
+
+
+def test_a_bad_marker_verdict_on_an_nfdr_product_launches_no_repair():
+    # `dependency-repair` answers a red `main` alone: no marker's verdict launches it.
+    walk = Walk(through="plan")
+    walk.files.write_text(CARD_PATH, _card_with_product_path(PRODUCT))
+    walk.files.write_text(f"{PRODUCT}/docs/nfdr.md", "# NFDR\n")
+    land(walk.files, walk.git, "implementation")
+    walk.git.bodies[MARKER[0]] = "no declared line here\n"
+
+    walk.advance("implementation")
+
+    assert walk.state["ended_reason"] == "stopped at implementation: missing-language"
+    assert "dependency-repair" not in walk.skills_launched

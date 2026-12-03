@@ -23,7 +23,7 @@ from typing import Callable, Sequence
 import agent_run
 import model_assignment
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 _ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 _CLAUDE_ID = re.compile(r"backgrounded\s+·\s+(\S+)")
@@ -380,6 +380,7 @@ def _request(args: argparse.Namespace) -> agent_run.RunRequest:
         add_dirs=tuple(getattr(args, "add_dirs", ())),
         settings=args.settings,
         core_root=args.core_dir,
+        seat=args.agent,
     )
 
 

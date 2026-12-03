@@ -3,7 +3,7 @@ name: refactor-for-optimize
 description: Refactor code for performance — algorithmic complexity, data structure selection, unnecessary I/O, hot-path improvement, and memory usage. Use explicitly in the REFACTOR phase of TDD when the developer judges performance improvement is warranted, or when a measurable bottleneck is identified. Does not overlap with refactor-for-clarity (readability) or refactor-for-reuse (DRY/extraction). Trigger on phrases like "this is slow", "optimize the hot path", "O(n²) loop", "N+1 queries", "too much memory", "profile shows this is the bottleneck".
 license: MIT
 metadata:
-  version: "1.0.1"
+  version: "2.0.0"
   created: "2026-06-10"
   category: refactoring
   tags: refactoring, performance, optimization, algorithmic-complexity, python
@@ -14,7 +14,7 @@ metadata:
 
 ## Overview
 
-Improve the performance profile of working code — without changing what it does. The goal is not fewer lines or cleaner structure — it's measurably faster or lower-memory execution on the paths that matter. Every change must pass: "Is this demonstrably faster or cheaper than before, with all tests still green?"
+Improve the performance profile of working code — without changing what it does. The goal is not fewer lines or cleaner structure — it's measurably faster or lower-memory execution on the paths that matter. Every change must pass: "Is this demonstrably faster or cheaper than before, with the tests that reach it still green?"
 
 ## When to Use
 
@@ -44,7 +44,7 @@ ASK BEFORE EVERY CHANGE:
 → Does this produce the same output for every input?
 → Does this maintain the same error behavior?
 → Does this preserve the same side effects and ordering?
-→ Do all existing tests still pass without modification?
+→ Do the tests that reach the change still pass without modification?
 ```
 
 ### 2. Measure Before and After
@@ -174,7 +174,8 @@ Make one optimization at a time. Run tests after each change.
 ```
 FOR EACH OPTIMIZATION:
 1. Make the change
-2. Run the test suite
+2. Run the tests that reach the change: by id, or the card's unit-tier command where it names one
+   Never run the card's whole Test command. The whole suite runs once, at the close
 3. If tests pass → verify the performance gain → commit
 4. If tests fail → revert immediately — do NOT modify tests to force a pass
 ```
@@ -304,7 +305,7 @@ def extract_numbers(text):
 
 After completing an optimization pass:
 
-- [ ] All existing tests pass without modification
+- [ ] The tests that reach the change pass without modification
 - [ ] Build succeeds with no new warnings
 - [ ] Linter/formatter passes (no style regressions)
 - [ ] Optimization is in the confirmed hot path (not cold code)

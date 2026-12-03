@@ -1,31 +1,22 @@
 ---
-version: "2.0.0"
+version: "3.1.0"
 ---
 
 # Gate suite — read the product's evidence, then run the card's command through the tool
 
 **This file is the reading method and the calls, and nothing else.** It owns how a run collects the
 facts about a product that decide where its suite runs, the one executable call that issues the suite
-there, and the call that asks whether those facts resolve an environment without issuing anything. It owns no packet default: which image or guest a language's gates run in is the
+there, the call that asks whether those facts resolve an environment without issuing anything, and the call that reads the card's unit-tier command. It owns no packet default: which image or guest a language's gates run in is the
 language packet's (`<CORE>/doctrine/engineering/languages/README.md` § Gate environment defaults, and
 each `<CORE>/doctrine/engineering/languages/<language>/environment.md`), and which environment those
 facts select is the tool's (`<CORE>/tools/gate_suite.py`). A caller points here rather than restating
 either.
 
-**Five callers run the suite through this file:** the developer's closing run of the card's test command
-(`development-implementation`), the code-integrity run (`development-code-integrity`), the security
-run (`development-security`, which keeps a dependency bump or a hole fix only on a green run), the
-repair of a red `main` (`dependency-repair`, likewise) and the seal's run (`tobiishi-seal`). Each
-passes its own gate name, except the security run and the repair: the tool has no gate of its own for
-either yet, so both pass `code-integrity`. Each copies the
-`Environment:` lines the tool printed into its own record. The developer and code-integrity runs copy
-every one of them. The security run and the repair copy every one as a bullet, never as a bare line. The seal
-keeps only the first, as its own skill says. None of them regenerates those lines from the facts it
-read.
+**One caller runs the suite through this file: the close.** The chain runs the close after the security step and before the audit and the seal (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph). The chain program makes its call itself, once per change, with the gate `close` and the step `close`. No skill runs the suite. Step 5's blocks are the call made by hand, with `close` for both placeholders. The two differ in the card they read: the close hands the tool the text of `main`'s project card, so the `Test command:` and the `Dependencies command:` it runs are `main`'s, while a call made by hand reads the card in the change worktree. The close keeps the `Environment:` lines the tool printed in its record, each whole and in the order printed, and regenerates none of them from the facts it was given.
 
-**Two more read it without running a suite.** The plan (`development-plan`) records the evidence of
-Steps 3 and 4 in its instruction, and any run that has to know whether a product owes an environment
-decision asks through § *The check — whether the evidence resolves, with nothing run*.
+**Two record the evidence, and any run may ask about it, without running a suite.** The plan (`development-plan`) records the evidence of Steps 3 and 4 in its instruction. On a change with no plan written, the developer (`development-implementation`) records the same evidence in `gate_inputs.md` in the change folder, in the same section shape. The close reads whichever of the two the change holds. Any run that has to know whether a product owes an environment decision asks through § *The check — whether the evidence resolves, with nothing run*.
+
+**Two read the card's unit-tier command through it.** The plan (`development-plan`) and the developer (`development-implementation`) ask the tool for it by § *The unit-tier command — what a task runs*, and never read the card's line themselves.
 
 ## The result is the tool's, never yours
 
@@ -51,17 +42,14 @@ counts as failed with status `1`, and every other environment's run and result s
 Ask the path tool for the change's complete contract, as the calling skill's own entry step does, and
 use its `product_worktree` for every read of the product and as the checkout the suite runs in. For
 an in-repo product it is the instance worktree; for an external product it is the product's own
-worktree, a second repository. Read CI and decision files from it, and the tool runs the card's command there too. The one exception is the product's environment decision, which the tool reads itself from the product's `main` branch, as Step 3's *An environment entry on `main` outranks the worktree's decision* says.
+worktree, a second repository. Read CI and decision files from it, and a call made by hand runs the card's command there too. The one exception is the product's environment decision, which the tool reads itself from the product's `main` branch, as Step 3's *An environment entry on `main` outranks the worktree's decision* says.
 
 ## Step 2 — decide the ask
 
 The owner's Mac is selected in exactly three ways: the product has no CI, the product's decision
 files choose it, or **the owner asked**. The owner's ask has two sources, and only these two:
 
-- **A managed walk's launch context.** `KENSAIAPP_GATE_OWNERS_MAC` set to exactly `1` in this run's
-  environment. Any other value, and an unset variable, is no ask. The chain sets it only for a walk
-  started with the ask, by the owner or by the queue that carries the owner's ask on to the next
-  change.
+- **A walk's ask.** `KENSAIAPP_GATE_OWNERS_MAC` set to exactly `1` in the environment the call is made in. Any other value, and an unset variable, is no ask. Inside a walk only the close's call carries the walk's ask. The owner, or the queue that carries the owner's ask on to the next change, starts the walk with the ask, the walk keeps it on its state, and no run the walk launches is given the variable.
 - **The owner's request in the current interactive session**, made in so many words.
 
 **No other source is an ask.** A product decision file, the project card, the sourced input below
@@ -77,8 +65,7 @@ where the owner asked. Without it, go on.
 exactly `1` treats the call as the second block, whichever block issued it. It never reads an inputs
 file it was given, so even malformed evidence cannot refuse the run. So a run that missed the ask
 still lands where the owner asked. A card with no suite still answers `none`, as it does with
-`--owners-mac`. The check reads no ask at all. The engine sets or removes the variable on every
-launch of a walk, so inside a walk it is the walk's ask and nothing else. Outside a walk it is
+`--owners-mac`. The check reads no ask at all. The engine removes the variable from every run a walk launches, so no launched run carries an ask through it. Outside a walk it is
 whatever the calling shell holds, which is why the interactive request goes through `--owners-mac`
 and is never passed by exporting the variable.
 
@@ -192,8 +179,7 @@ A matrix that gives python two versions gives two candidates, alike except for `
 ## Step 5 — the call
 
 Fill the placeholders: `<instance change worktree>` is the absolute path of the change's instance
-worktree, `<project>` and `<key>` the project and the change key, `<gate>` the calling skill's gate
-(`developer`, `code-integrity` or `seal`), `<inputs file>` the file from Step 3, and
+worktree, `<project>` and `<key>` the project and the change key, `<gate>` the gate, `close`, `<step>` the step, `close`, `<inputs file>` the file from Step 3, and
 `<output file>` and `<error file>` two files outside the tracked tree. Read the run's `Environment:` lines by § *Reading the run's lines*, below, and take the command's exit
 status as the run's status. The call reads the environment entry on the product's `main` branch itself, at every run, so it takes no decision-record file.
 
@@ -202,7 +188,7 @@ With the evidence:
 ```sh invocation
 python3 "<CORE>/tools/gate_suite.py" run \
   --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate "<gate>" --inputs "<inputs file>" \
+  --gate "<gate>" --step "<step>" --inputs "<inputs file>" \
   > "<output file>" 2> "<error file>"
 ```
 
@@ -211,17 +197,16 @@ With the owner's ask (Step 2), which needs no inputs:
 ```sh invocation-owners-ask
 python3 "<CORE>/tools/gate_suite.py" run \
   --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate "<gate>" --owners-mac \
+  --gate "<gate>" --step "<step>" --owners-mac \
   > "<output file>" 2> "<error file>"
 ```
 
-When the card names no test command, or the seal's product is in its own repository, no evidence is
-needed and nothing is probed or run; the tool prints the no-suite line itself:
+When the card names no test command, no evidence is needed, and nothing is probed or run. The tool prints the no-suite line itself:
 
 ```sh invocation-no-inputs
 python3 "<CORE>/tools/gate_suite.py" run \
   --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate "<gate>" \
+  --gate "<gate>" --step "<step>" \
   > "<output file>" 2> "<error file>"
 ```
 
@@ -233,7 +218,7 @@ selected test environment, without adding another agent sandbox. Leave the suite
 fixtures in place. Other providers make the call as written.
 
 A call that exits 2 could not be made — no card, no path contract, an unreadable or malformed input
-file (never under the owner's ask, which reads none), or a product repository whose `main` branch fails when the tool reads it. Its message is on standard error; correct the input and call again. That is not a refusal and
+file (never under the owner's ask, which reads none), a product repository whose `main` branch fails when the tool reads it, or a call that names no `--step`, or a step the tool does not know. Its message is on standard error; correct the input and call again. That is not a refusal and
 not a no-suite finding.
 
 ## Reading the run's lines
@@ -253,6 +238,24 @@ Take the first of the three cases below that holds.
   else.`** No suite ran, and the output file holds the tool's `Environment:` lines and nothing else.
   Copy every line of it. When the environment was not ready, the last of those lines is its `Environment: not-ready — …` line.
 - **Neither of the two.** The run had one environment. Copy the output file's first line. When the error file holds a line that begins `gate_suite: the environment was not ready for the suite in `, copy the output file's first two lines instead. The second is the `Environment: not-ready — …` line of an environment whose test command exited 127.
+
+**The whole-suite line.** On a card that names a unit-tier command, a call that issued the card's test command ends its error file with one line, `Whole-suite run: <step> — <command>`: the `--step` the call was given and the command it issued. Take it as the error file's last line, and only when that line begins `Whole-suite run: `. A suite's own output never comes after it, because the tool writes it once the suite has exited. The close takes it into its record whole. On a call made by hand, keep it whole with the run's output. A run in several environments writes one such line for the whole call. A call that issued no command writes none: a no-suite line, a refusal, an unreachable environment, and an environment that was not ready before its test command ran. A call whose test command ran and exited 127 did issue it, and writes the line. On a card that names no unit-tier command no call writes the line. The line is never one of the run's `Environment:` lines.
+
+## The unit-tier command — what a task runs
+
+A card may name a second command, `Unit-tier command:`, that runs the product's unit tier. Where it names one, each suite run a task makes in a change with planned tasks runs it in place of `Test command:`. On every card, whether or not it names one, the close runs the whole suite through Step 5's call, and no task runs it. Ask the tool for it, and never read the card's line yourself: the tool alone decides what the line names.
+
+```sh
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" unit-tier \
+  --worktree "<instance change worktree>" --project "<project>" \
+  > "<output file>" 2> "<error file>"
+```
+
+- Exit `0` — the card names one. The output file holds that command alone, on one line, as a task runs it.
+- Exit `1` — the card names none: it has no such line, an empty value or `none`, or its `Test command:` is `none`. The output file is empty. Each task runs the command its plan's verification gate names, and nothing halts or warns.
+- Exit `2` — no card could be read. Its reason is on standard error, as for every other call that exits 2.
+
+The call reads the card and nothing else. It starts no suite, no container and no guest, and changes no file.
 
 ## The check — whether the evidence resolves, with nothing run
 
@@ -353,6 +356,5 @@ The entry is read after the owner's ask and the product's CI. With the owner's a
 
 - Which environment a set of facts selects, and every refusal's words: the tool.
 - Which image or guest a language runs in, and how it is provisioned: the packet.
-- Where each record puts the printed `Environment:` lines, and how a failed or refused run is recorded:
-  the calling skill.
-- Per-task test runs inside a developer's red and green phases: unchanged, and not routed here.
+- What the close records from a run, and what each outcome stops: the close (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph).
+- Per-task test runs inside a developer's red and green phases: not routed here. Only the command they run on a card that names a unit-tier command is read here, by § *The unit-tier command — what a task runs*.

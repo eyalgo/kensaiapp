@@ -8,9 +8,7 @@ defined, not a rule. Edit it, reorder it, or delete it if this product starts so
 ## The idea
 
 Take <project> from a folder that points at a product to a product that is defined — the PRD,
-then the finish line off the back of it. Each station below is walked one at a time: it opens as the
-single active 宿場 Shukuba, and when its reached-when is met the Shukuba file moves to
-`shukuba/trail/` and the item is checked here.
+then the finish line off the back of it. The definition chain ticks each station's line below as that station's document settles, reading what is on disk. A line whose document is absent, or still has its companion open-issues file, reads `[ ]`. No 宿場 Shukuba is opened for a station. A line edited so that it no longer starts with its box and the bold name it was stamped with is left as written.
 
 ## Read first
 
@@ -51,6 +49,4 @@ single active 宿場 Shukuba, and when its reached-when is met the Shukuba file 
   Declared off the back of the settled PRD. Run it through
   `<CORE>/launchers/skill/launcher.sh project-finish-line <project>`.
 
-**This seed ends at the finish line.** When both stations are checked the product is defined, and the
-seed is finished: move it to `journey/nemawashi/trail/` (skill: `nemawashi-retire`). The work
-continues by fresh seeds, each cut toward the finish line.
+**This seed ends at the finish line.** When both stations are checked the product is defined, and the seed is finished. When a walk of the definition chain ends with every line of this seed ticked and the seed committed, the chain starts the Scrum Master's `nemawashi-retire`, and that run moves the seed to `journey/nemawashi/trail/`. When the chain cannot start that run, it tells the owner, and `<CORE>/launchers/skill/launcher.sh nemawashi-retire <project>` starts the run by hand from the instance root. The work continues by fresh seeds, each cut toward the finish line.

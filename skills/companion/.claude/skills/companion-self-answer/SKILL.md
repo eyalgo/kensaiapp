@@ -22,7 +22,7 @@ description: |
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.14.0"
+  version: "2.18.0"
   created: "2026-08-29"
   category: companion-loop
   risk: safe
@@ -202,15 +202,20 @@ What this step owns is the writing:
   `override: <what instead>` — the colon form, which is what every companion template on disk prints
   (`grep -h -o 'override: [^>]*' <CORE>/templates/*/*_open_issues_template.md`, 2026-08-29). An
   open-issue slot takes the answer itself. The slot's own placeholder states its form; follow that,
-  not this sentence.
+  not this sentence. **Every answer written into a slot ends with the mark, so a fold can tell it from
+  the owner's.** The mark is the string below, character for character, in every form:
+  - an open-issue answer ends with `(stand-in answer, not the owner's)`;
+  - a confirm reads `confirm (stand-in answer, not the owner's)`;
+  - an override reads `override: <what instead> (stand-in answer, not the owner's)`.
 - **The answer names the report.** Where the slot's form allows a sentence, end it with the report
-  file Step 5 writes, by the path Step 5's own naming rule gives. The companion is read on its own by the run that folds it, and the
-  reasoning is in the report.
+  file Step 5 writes, by the path Step 5's own naming rule gives, and put the mark after the path, last.
+  The companion is read on its own by the run that folds it, and the reasoning is in the report.
 - **An item the prompt leaves for the owner keeps its placeholder** — and its answer goes in the
   report. Do not write a hedge into the slot and do not mark it decided: an unanswered slot is what
   keeps the item open through the fold. The prompt requires that verdict to carry the answer the run
   would have given, so the report's entry for it has both the reason it was left and that answer.
   Writing the reason without the answer loses the half the owner actually reads.
+  No mark is written into a slot left at its placeholder.
 - **Write as you go, item by item**, never in one pass at the end, where a stopped run loses
   everything decided.
 - **Nothing that is already in the file changes.** Not the header, not an existing item's numbering,
@@ -463,6 +468,9 @@ report_rel="${report#"$companion_repo"/}"
 and retyping is where the case of a filename, or a directory that is not there, gets changed without
 anyone noticing — the builder then stages nothing and the round is stranded uncommitted.
 
+Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the
+bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+
 Then the shared recipe, `<CORE>/doctrine/governance/commit_via_builder.md` — it owns the flag forms, which
 of `--actor` and `--role` your run passes, and the staged-set guard, and this file restates none of
 them:
@@ -476,7 +484,8 @@ them:
   --skill companion-self-answer \
   --prompt companion-self-answer/rich \
   --directional "<directional>" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 - **The companion and its report ride one `--add`.** They are one act and one unit — the report is
@@ -498,17 +507,29 @@ them:
 
 **Then name every launcher that must run, and stop.** This run may have answered across documents
 and opened companions on several, so it closes with **the whole list** rather than a name. The list
-holds one entry per document a round is now owed on, this run's own included. When an answer this
+holds one entry per document a round is now owed on, this run's own included when its companion gives
+the producer something to fold. When an answer this
 run wrote owes a field of a project's card, the list ends with one more entry, for that card, as
 *When an answer owes a field of a project's card* below states. **Which launcher a document's entry
 names depends on what its companion holds:**
 
 - **The document this run answered is owed its producing skill**, which folds the answers this run
   wrote. Derive that launcher by the four outcomes below.
+- **…unless that companion gives the producer nothing to fold.** The producer is owed when the
+  companion holds an answer it has not folded: a slot this run wrote, or a slot already filled when
+  the run began, by the owner through `companion-answer` or by an earlier round whose fold never ran
+  (Step 3 counts those). It is also owed when this run moved the answered half of a split item out,
+  or raised an item on that companion. When none of those holds, because every slot is still at its
+  placeholder and every item this run worked is `left for the owner` or was skipped as another
+  seat's, a producer run has nothing to fold and commits nothing, and the chain reads that as a
+  breakdown. So the document gets no bullet. The report's `## Left for the owner` carries the items,
+  and the chain records them and walks on to the next document. A round that left every item for the
+  owner is exempt from the round cap, so it walks on on the document's last allowed round too. If the list is then empty, write
+  "None this run." under the heading.
 - **A document whose companion this run opened, appended to or revised is owed `companion-self-answer`**,
   not its producer. The item this run put there keeps its slot at its placeholder (Step 4), so that
   companion holds a question and no answer, and a producer run on it has nothing to fold. The answer
-  run is what sends the item to the seat it names, and that run's own report then owes the producer.
+  run is what sends the item to the seat it names, and that run's own report then owes the producer once it has written an answer there.
   Its launcher is `<CORE>/launchers/companion-self-answer/launcher.sh`; its `<document>` is the
   companion's filename with `_open_issues.md` taken off — `SDD_open_issues.md` → `SDD`,
   `architecture_open_issues.md` → `architecture`.
@@ -517,6 +538,11 @@ names depends on what its companion holds:**
   `# USAGE` block). A companion on an instance-level document — `system/doctrine/writing_bar.md`, a
   `system/experience/` document — keeps its producing skill, derived as below. A bullet the launcher
   refuses ends the walk; a producer that folds nothing is the lesser cost.
+
+Measured 2026-11-17 on a live product: one architecture item was left for the owner, and two later
+answer rounds each answered 0 of 1 and still owed `product-architecture`. Both producer runs
+committed nothing. One was reported to the owner as a machinery failure, and the walk ended on the
+round cap rather than on the owner's question.
 
 Measured 2026-10-13 on a live product: a Principal Architect run opened the SDD's companion with one
 item seated `cto` and owed `product-sdd` for it. The chain ran that producer, which folded nothing,
@@ -646,7 +672,7 @@ Then stop. Running them is the owner's move.
 | A companion opened on another document, or an item appended to or revised on an existing one, carrying its provenance, in its own commit | A change belonged to that document — routed by an item, or found while reading it (Step 4) |
 | Open items outside the invocation's list, recorded under `## Skipped` as another seat's, with no `**Verdict:**` field and their slots untouched | The invocation listed items and the companion holds open items it did not list (Step 3) |
 | The report file, one per companion worked, numbered and never overwritten | Every run that touched a companion (Step 5) |
-| The launcher list — one entry per document a round is now owed on: the producing skill for the document answered, `companion-self-answer` for each companion opened elsewhere that its launcher can find, and last, when an answer this run wrote owes a field of a project's card, `product-card` for that card | Every run that committed (Step 6) |
+| The launcher list — one entry per document a round is now owed on: the producing skill for the document answered, when its companion gives it something to fold, `companion-self-answer` for each companion opened elsewhere that its launcher can find, and last, when an answer this run wrote owes a field of a project's card, `product-card` for that card | Every run that committed (Step 6) |
 | No change; what was named and which liveness test it failed | The invocation named no companion, or the file it named is not a live one (Step 1) |
 | The commit as usual, and in place of a launcher the roles the header named, or the skill and the posture it needs | The header names no skill to re-run (Step 2), or no launcher exists (Step 6) |
 
@@ -699,7 +725,8 @@ spawned, on any path.
 - **The report is written and committed with the companion.** A run whose record exists only as
   scrollback is a run nobody can review, and nobody was watching it.
 - **Owe each document the step its companion is ready for.** The document answered is owed its
-  producing skill, which folds the answers. A companion opened elsewhere holds only an unanswered
+  producing skill, which folds the answers, and is owed nothing when its companion holds no answer
+  to fold and this run moved no answered half and raised no item there. A companion opened elsewhere holds only an unanswered
   item, so it is owed `companion-self-answer`, and that run owes the producer — unless the companion
   sits outside the two homes that launcher reads, where it keeps its producer.
 - **Name a launcher you have seen.** For a producing skill: its `launcher.md`, then its folder, then the

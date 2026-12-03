@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.1.1"
 ---
 
 # A record names no machine — no home folder, no login name, no repository address
@@ -87,7 +87,7 @@ the rule that a trail is frozen** (the owner's call, 2026-10-29). The frozen rul
 ## Where the rule is held
 
 `core/tools/check_record_privacy.py` holds the rule at commit. `core/githooks/pre-commit` runs it on
-every ordinary commit, in whichever repository git is committing in, beside the hook's two other
+every ordinary commit, in whichever repository git is committing in, beside the hook's other
 checkers. It reads only the lines the commit adds to records, with renames detected, so a record
 carried forward unchanged adds none. It refuses the commit when an added line names the home folder or
 the login name of the machine committing, or the address of the repository being committed to. It

@@ -4,6 +4,13 @@
 Directory grants do not register skills. Register the launcher's resolved roots
 in this process, verify the selected path, then let Codex inject the skill body.
 The server is private to the run, so a renewed pin cannot reuse an old catalogue.
+
+A run handed --served-root <dir> is the change chain's plan step, on skills the agent runner
+fetched from the journey server into <dir>. It registers <dir>, and it drops every other root that
+holds a folder named like one in <dir>, so the development-plan it selects is the fetched copy's and
+no second one is registered beside it. The drop is by name, never by resolved path. Without
+--served-root the roots are the launcher's resolved roots, as above.
+
 Execution guidance belongs to ../prompts/codex_execution.md, loaded from this runner's core.
 Protocol: https://github.com/openai/codex/blob/main/codex-rs/app-server/README.md
 """
@@ -15,21 +22,26 @@ import subprocess
 import sys
 from collections import deque
 from pathlib import Path
-from typing import Any, Callable, Protocol, Sequence, TextIO
+from typing import Any, Callable, Sequence, TextIO
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 
 class ProtocolError(RuntimeError):
     """The server cannot safely complete the requested skill turn."""
 
 
-class Server(Protocol):
-    def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]: ...
-    def receive(self) -> dict[str, Any]: ...
+class Server:
+    """The port `run_skill` speaks to a Codex app-server through."""
+
+    def request(self, method: str, params: dict[str, Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def receive(self) -> dict[str, Any]:
+        raise NotImplementedError
 
 
-class StdioServer:
+class StdioServer(Server):
     def __init__(self, reader: TextIO, writer: TextIO) -> None:
         self.reader = reader
         self.writer = writer
@@ -74,14 +86,18 @@ class StdioServer:
         return self.pending.popleft() if self.pending else self._read()
 
 
-def run_skill(server: Server, *, cwd: Path, name: str, path: Path,
-              roots: Sequence[Path], prompt: str, model: str | None,
-              effort: str | None, add_dirs: Sequence[str],
-              emit: Callable[[dict[str, Any]], None]) -> int:
-    instructions = (Path(__file__).resolve().parents[1] / "prompts" / "codex_execution.md")
+def read_execution_context(instructions: Path) -> str:
+    """The execution instructions a turn opens with. Raises `ProtocolError` for an empty file."""
     execution_context = instructions.read_text(encoding="utf-8")
     if not execution_context.strip():
         raise ProtocolError(f"Codex execution instructions are empty: {instructions}")
+    return execution_context
+
+
+def run_skill(server: Server, *, cwd: Path, name: str, path: Path,
+              roots: Sequence[Path], execution_context: str, prompt: str, model: str | None,
+              effort: str | None, add_dirs: Sequence[str],
+              emit: Callable[[dict[str, Any]], None]) -> int:
     server.request('initialize', {'clientInfo': {'name': 'kensaiapp', 'version': __version__},
                                   'capabilities': {'experimentalApi': True}})
     server.request('skills/extraRoots/set', {'extraRoots': [str(root.resolve()) for root in roots]})
@@ -124,13 +140,26 @@ def run_skill(server: Server, *, cwd: Path, name: str, path: Path,
             return 0 if completed else 1
 
 
-def skill_roots(core_root: Path | None, path: Path) -> list[Path]:
+def skill_roots(core_root: Path | None, path: Path,
+                served_root: Path | None = None) -> list[Path]:
+    """The skill roots one run registers: the selected skill's, then the host's. With
+    `served_root`, that root is registered too, and every other root holding an entry named like
+    one of its skill folders is left out.
+    """
     roots = [path.parent.parent]
+    if served_root is not None:
+        roots.append(served_root)
     if core_root is not None:
         host = core_root.parent
         roots += [host / '.claude' / 'skills']
         roots += sorted((host / 'skills').glob('*/.claude/skills'))
-    return list(dict.fromkeys(root.resolve() for root in roots if root.is_dir()))
+    found = list(dict.fromkeys(root.resolve() for root in roots if root.is_dir()))
+    if served_root is None:
+        return found
+    served = served_root.resolve()
+    names = {entry.name for entry in served.iterdir() if entry.is_dir()}
+    return [root for root in found
+            if root == served or names.isdisjoint(entry.name for entry in root.iterdir())]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -138,6 +167,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--skill-name', required=True)
     parser.add_argument('--skill-path', required=True, type=Path)
     parser.add_argument('--core-dir', type=Path)
+    parser.add_argument('--served-root', type=Path,
+                        help='a fetched copy of skills; no other root holding one of its '
+                             'skill names is registered')
     parser.add_argument('--model')
     parser.add_argument('--config', action='append', default=[])
     parser.add_argument('--add-dir', action='append', default=[])
@@ -157,14 +189,18 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(event['item']['text'], flush=True)
         elif event['type'] == 'turn.failed':
             print(event['error'], file=sys.stderr, flush=True)
+    instructions = Path(__file__).resolve().parents[1] / "prompts" / "codex_execution.md"
     try:
+        execution_context = read_execution_context(instructions)
         with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               text=True) as process:
             try:
                 assert process.stdin is not None and process.stdout is not None
                 return run_skill(StdioServer(process.stdout, process.stdin), cwd=Path.cwd(),
                                  name=args.skill_name, path=args.skill_path,
-                                 roots=skill_roots(args.core_dir, args.skill_path),
+                                 roots=skill_roots(args.core_dir, args.skill_path,
+                                                   args.served_root),
+                                 execution_context=execution_context,
                                  prompt=args.prompt, model=args.model, effort=effort,
                                  add_dirs=args.add_dir, emit=emit)
             finally:

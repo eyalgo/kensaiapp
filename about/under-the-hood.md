@@ -48,7 +48,8 @@ Every change passes through the same roles.
 
 - **Ask.** The PM opens the change from the station it serves.
 - **Spec, Design, Plan.** The product owner says what must hold, the architect where it goes, the tech
-  lead how it is built, task by task.
+  lead how it is built, task by task. The plan step reads the tech lead's skills from
+  [the journey server](#the-journey-server).
 - **QA.** On a product with code that a person uses, QA writes the behaviour scenarios the spec asks
   for, and they fail first. The developer and the architect may each send the walk back to QA once,
   saying why. The diagram above does not show it yet.
@@ -59,15 +60,24 @@ Every change passes through the same roles.
   above does not show it yet.
 - **Prove.** The senior engineer checks the code against the intent, not against itself.
 - **Security.** It runs the product's dependency audit and three scanners, `osv-scanner`, Semgrep and
-  `gitleaks`, reads the change for holes, fixes what its rules allow and reports the rest.
-- **Close.** On the same products, a program runs every behaviour scenario on the change's final code.
-  One that fails stops the walk before the audit. The diagram does not show it yet.
+  `gitleaks`, reads the change for holes, fixes what its rules allow and reports the rest. One command
+  lists the security reports a commit holds under the NIST SSDF (SP 800-218) controls each is evidence
+  of: `core/tools/locked_python.sh core/tools/kensai/entrypoints/security_register.py <commit>`.
+- **Close.** A program runs the product's whole test suite once, on the change's final code, where
+  the CI calls for it. On a product with code that a person uses, it then runs every behaviour
+  scenario. A failure stops the walk before the audit. The diagram does not show it yet.
 - **Audit.** The auditor reviews how well each step did its job. It does not stop the change. What
   it finds goes to the PM's review, which can re-cut the route, park a station or drop the change, and
   to the improvement of the skills themselves.
 - **Seal.** The PM lands the change on `main`.
 
 <sub>You decide what done means. The roles build it and check each other's work.</sub>
+
+**A short lane for a small change.** The PM marks a change small when it opens it, when the request
+already settles what is built, or the work is mechanical. Its walk skips the spec, QA's scenarios,
+the design, the plan and the audit, and keeps the build, the changelog, Prove, Security, the close
+and the seal. A change Prove does not confirm as small is marked full and walks every step from the
+start.
 
 <details>
 <summary>See it: one change, five audits at once</summary>
@@ -126,8 +136,9 @@ answer stays in the file, for you, and the walk stops only when it needs you.
 ### Where the tests run
 
 A product's tests run where its continuous integration runs, not on whatever machine started the
-walk. The developer's run, the senior engineer's proof, the security step and the seal each run the
-product's test command in the environment the product's CI calls for, and each records which one:
+walk. While it builds, each task runs only the tests that reach it, or the unit-tier command the
+project card names. The close then runs the card's whole test command once, at the change's final
+code, in the environment the product's CI calls for, and records which one:
 
 | The product's CI runs on | Its tests run in |
 |---|---|
@@ -174,6 +185,35 @@ The rules live in one file, `core/doctrine/governance/talking_to_the_owner.md`, 
 "The rules". A hook copies that section word for word into every session and every agent when it
 starts. To change how sessions reply to you, edit that section; the next session takes the change. In
 a satellite, the file is the host's.
+
+## The journey server
+
+`core/mcp/` holds an MCP server, `kensaiapp`, that a session starts as its own process, from
+`core/mcp/kensaiapp_server.py`, and talks to over standard input and output. It has three kinds of
+tool, it serves skills, and it has one boundary.
+
+- **Reading tools.** `read_journey` reads a project's journey files, `read_change_step` the state the
+  change chain keeps, and `read_walk_states` the state of each of the project's walks, with the next
+  moves of its latest route review. Each reads the files as they stand when it is called.
+- **Move tools.** Each `ask_` tool, such as `ask_seed_pick` or `ask_shukuba_open`, asks the skill
+  launcher to start one journey move as a run of its own, under the agent of the seat that owns it.
+  It returns once the launcher answers, and does not wait for the run.
+- **Launcher tools.** `start_walk`, `start_change`, `start_build_idea`, `start_product_docs` and
+  `start_prd_and_finish_line` run the owner's launchers with the project alone, as the owner would.
+  `stop_launcher` runs a launcher's `--stop`, and `preview_launcher` its `--dry-run`.
+- **Skills.** Through the Model Context Protocol's skills extension, it serves the Tech Lead's two
+  skills, `development-plan` and `ad-hoc-plan`, read from `skills/tech-lead/`. A session shows them
+  as `kensaiapp:development-plan` and `kensaiapp:ad-hoc-plan`. Before a change's plan step, the agent
+  runner starts the server with `--role tech-lead`, fetches the two skills, checks each file, and the
+  step runs on that copy. A server that cannot start stops the plan step.
+- **The boundary.** The server writes no file in any journey folder. What a move or a launcher it
+  started writes is that run's own work.
+
+Which tools it lists is fixed when it starts. Started with `--role pm`, `principal-pm` or
+`scrum-master`, it lists the reading tools and that seat's moves. With another role, only the
+reading tools. With no role, every tool. Inside a run that a launcher started, it lists none, so a
+run cannot start another walk through it. The how-to's
+[How to add the journey server](how-to.md#how-to-add-the-journey-server) gives the commands.
 
 ## Rules held by code
 

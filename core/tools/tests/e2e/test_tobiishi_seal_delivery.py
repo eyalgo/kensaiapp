@@ -31,17 +31,21 @@ def extract(source, name):
     return match.group(1) + "\n"
 
 
-# The variable the seal's action reads, named by its literal so the fixture below and the
-# no-verdict guard run on the code before this change too; the tests that hand a line name the
-# engine's constant, so the action and the engine are shown to read the same name.
+# The variables the seal reads: the action reads the close's line, and the caller's preparation
+# reads the lane. Named by their literals so the fixture below and the no-verdict guard run on the
+# code before this change too; the tests that hand a line name the engine's constant, so the code
+# and the engine are shown to read the same name.
 VERDICT_VARIABLE = "KENSAIAPP_CLOSE_VERDICT"
+LANE_VARIABLE = "KENSAIAPP_LANE"
 
 
 @pytest.fixture(autouse=True)
-def no_ambient_close_verdict(monkeypatch):
-    """A seal's own suite gate on a `behave`-card walk can hold the variable, and a test that
-    expects no `close_verdict.md` must not pass or fail with whoever runs it."""
+def no_ambient_seal_variables(monkeypatch):
+    """A seal's own suite gate holds the variables its walk handed it — the close's line on a
+    `behave`-card walk, `small` on a small unit's — and a test that expects neither must not pass
+    or fail with whoever runs it."""
     monkeypatch.delenv(VERDICT_VARIABLE, raising=False)
+    monkeypatch.delenv(LANE_VARIABLE, raising=False)
 
 
 @pytest.fixture
@@ -117,7 +121,6 @@ class Managed:
         self.config = {"core": str(self.core), "caller_source": str(SKILL),
                        "contract": self.scenario.contract, "merges": self.scenario.merges,
                        "bookkeeping": {"date": "2026-09-30", "deferred": list(deferred),
-                                       "environment_line": ENVIRONMENT,
                                        "directional": "Finish-line: example — progress: seal",
                                        "surface": "Codex", "co_authored_by": IDENTITY,
                                        "reasoning_effort": "high"}}
@@ -131,7 +134,7 @@ class Managed:
 
     def caller(self, recipe, processes=None, files=None):
         return recipe.Caller(files=files or recipe.Files(self.root),
-                             processes=processes or recipe.Processes())
+                             processes=processes or recipe.Processes(), environ={})
 
     def prepare(self, recipe, processes=None, files=None):
         self.save()
@@ -412,7 +415,7 @@ def test_seal_action_moves_all_carving_bytes_and_records_the_result(tmp_path, re
     expected = "sealed with deferrals" if deferred else "accepted"
     assert (trail / "change_request.md").read_text() == (
         "# Request\n\n**Sealed:** 2026-09-30 — " + expected +
-        "; merged to `main` via `--no-ff`.\n" + ENVIRONMENT + "\n" +
+        "; merged to `main` via `--no-ff`.\n" +
         "".join(line + "\n" for line in deferred)
     )
     seal = json.loads((prepared.directory / "seal-evidence.json").read_text())["seal_sha"]
@@ -457,8 +460,21 @@ def test_seal_commit_adds_close_verdict_with_exactly_the_line(tmp_path, recipe, 
         if name != "change_request.md":
             assert (trail / name).read_bytes() == content
     assert (trail / "change_request.md").read_text() == (
-        "# Request\n\n**Sealed:** 2026-09-30 — accepted; merged to `main` via `--no-ff`.\n"
-        + ENVIRONMENT + "\n")
+        "# Request\n\n**Sealed:** 2026-09-30 — accepted; merged to `main` via `--no-ff`.\n")
+
+
+def test_seal_commit_holds_the_three_line_close_record(tmp_path, recipe):
+    managed = Managed(tmp_path)
+    record = ("Whole-suite run: close — pytest tests/\n" + ENVIRONMENT + "\n"
+              "close passed — whole suite green at 1a2b3c4; 1 scenario passed at 1a2b3c4")
+    handed = {**os.environ, cd.CLOSE_VERDICT_VARIABLE: record}
+
+    result, prepared = run_the_action(managed, recipe, handed)
+
+    assert result.returncode == 0, result.stderr
+    seal = json.loads((prepared.directory / "seal-evidence.json").read_text())["seal_sha"]
+    held = git(managed.worktree, "show", f"{seal}:{SEALED_TRAIL}/close_verdict.md").stdout
+    assert held == record + "\n"
 
 
 @pytest.mark.parametrize("handed", [None, ""], ids=["variable-absent", "variable-empty"])
@@ -491,41 +507,6 @@ def test_the_line_reaches_main_through_the_caller_recipe_and_deliver_change(
     held = git(managed.scenario.repos["instance"], "show",
                f"main:{SEALED_TRAIL}/close_verdict.md").stdout
     assert held == FIVE_SCENARIO_LINE + "\n"
-
-
-@pytest.mark.parametrize("missing", ["absent", "", "   ", None])
-def test_seal_action_refuses_a_missing_environment_line_before_moving_anything(
-    tmp_path, recipe, missing
-):
-    managed = Managed(tmp_path)
-    if missing == "absent":
-        del managed.config["bookkeeping"]["environment_line"]
-    else:
-        managed.config["bookkeeping"]["environment_line"] = missing
-    prepared = managed.prepare(recipe)
-    argv = json.loads((prepared.directory / "seal.json").read_text())["argv"]
-    result = subprocess.run(argv, cwd=managed.worktree, capture_output=True, text=True)
-    assert result.returncode == 1 and "environment_line" in result.stderr
-    assert managed.active.is_dir() and not (managed.active.parent / "trail").exists()
-    for name, content in managed.payload.items():
-        assert (managed.active / name).read_bytes() == content
-    assert git(managed.worktree, "status", "--porcelain").stdout == ""
-    assert git(managed.worktree, "rev-parse", "HEAD").stdout.strip() == managed.recorded_tip
-    assert not (prepared.directory / "seal-evidence.json").exists()
-
-
-def test_the_environment_line_survives_product_cleanup_into_the_instance_seal(tmp_path, recipe):
-    managed = Managed(tmp_path, fixed=True)
-    managed.config["bookkeeping"]["environment_line"] = "Environment: none — no suite ran"
-    outcome, prepared = managed.invoke(recipe)
-    seal = managed.assert_landed(outcome, prepared)
-    assert not managed.scenario.worktrees["product"].exists()
-    retained = json.loads((prepared.directory / "action-config.json").read_text())
-    assert retained["bookkeeping"]["environment_line"] == "Environment: none — no suite ran"
-    request = f"system/projects/example/journey/tobiishi/trail/{KEY}/change_request.md"
-    sealed = git(managed.scenario.repos["instance"], "show", f"{seal}:{request}").stdout
-    assert "merged to `main` via `--no-ff`.\nEnvironment: none — no suite ran\n" in sealed
-    assert git(managed.scenario.repos["instance"], "show", f"main:{request}").stdout == sealed
 
 
 @pytest.mark.parametrize("context", [False, True])

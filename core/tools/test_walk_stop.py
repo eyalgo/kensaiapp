@@ -8,6 +8,7 @@ fakes are one per port the module is given: a recording `ProcessTable` and a dic
 from __future__ import annotations
 
 import contextlib
+import inspect
 import json
 import os
 import signal
@@ -397,8 +398,10 @@ def test_refusal_remedy_says_nothing_will_finish_only_when_every_launch_is_gone(
 
 
 def test_watch_process_uses_the_owners_process_helpers():
-    assert watch_process.stop_lingering is walk_stop.stop_lingering
-    assert watch_process.process_alive is walk_stop.process_alive
+    """The watched process is read and stopped through this module's helpers, never copies."""
+    source = inspect.getsource(watch_process.Process)
+    assert "walk_stop.process_alive(" in source
+    assert "walk_stop.stop_lingering(" in source
 
 
 def test_the_record_cli_reports_an_unwritable_target_on_stderr(tmp_path):

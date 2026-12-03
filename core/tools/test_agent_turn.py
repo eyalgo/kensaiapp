@@ -3,6 +3,7 @@
 import json
 import time
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -28,24 +29,34 @@ def pins_home(tmp_path):
     return home
 
 
-def test_a_codex_launch_without_a_session_id_reads_the_thread_started_log(tmp_path, monkeypatch):
-    def start_detached(self, argv, log_path):
+def test_a_codex_launch_without_a_session_id_reads_the_thread_started_log(tmp_path):
+    log = tmp_path / "run.log"
+    processes = create_autospec(agent_run.Processes, spec_set=True, instance=True)
+
+    def start_detached(argv, log_path, *, withhold=frozenset()):
         log_path.write_text(
             '{"type":"thread.started","thread_id":"sess-9"}\n',
             encoding="utf-8",
         )
         return 42
 
-    monkeypatch.setattr(
-        agent_turn.agent_run.Subprocesses, "start_detached", start_detached
-    )
+    processes.start_detached.side_effect = start_detached
+    wait = create_autospec(agent_turn.Wait, spec_set=True, instance=True)
+    wait.now.return_value = 0.0
+    wait.read_log.side_effect = agent_turn.Wait().read_log
     turn = agent_turn.launch(
-        "codex", ("codex", "exec", "work"), tmp_path / "run.log", None, 1.0
+        "codex", ("codex", "exec", "work"), log, None, 1.0, processes=processes, wait=wait
     )
 
     assert turn.provider == "codex"
     assert turn.session_id == "sess-9"
     assert turn.pid == 42
+    processes.start_detached.assert_called_once_with(
+        ("codex", "exec", "work"), log,
+        withhold=frozenset({agent_turn.agent_run.SEAT_VARIABLE}),
+    )
+    wait.read_log.assert_called_once_with(log)
+    wait.sleep.assert_not_called()
 
 
 def test_claude_start_is_a_machine_readable_persistent_turn():
@@ -324,6 +335,7 @@ def test_launch_reports_failed_when_the_process_dies_without_emitting_json(tmp_p
 
     agent_turn.launch(
         "claude", ("/bin/sh", "-c", "echo Error: boom; exit 1"), log, "session-1", 5.0,
+        processes=agent_run.Subprocesses(), wait=agent_turn.Wait(),
     )
 
     deadline = time.monotonic() + 5.0

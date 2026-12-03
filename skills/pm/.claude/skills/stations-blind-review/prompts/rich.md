@@ -1,5 +1,5 @@
 ---
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # stations-blind-review — the PM's blind read of a route
@@ -86,6 +86,9 @@ Use this template exactly:
 Read at `<commit>`, by a fresh run that did not cut the route. Line numbers (L…) refer to the seed
 unless another file is named. S1 = `<slug>` (L…), S2 = …
 
+**Route digest:** <what `seed_route.py digest <the seed>` printed>
+**Findings:** <the number of numbered findings under headings 1 to 5, or none>
+
 ## 0. Coverage map
 
 <each ruling, each listed part, each bullet of What it is → station and the bar's quoted words,
@@ -112,6 +115,17 @@ unless another file is named. S1 = `<slug>` (L…), S2 = …
 
 A heading with no finding under it says "None found." — never left out, so the reader knows it was
 checked.
+
+**The `**Findings:**` line counts the numbered findings under headings 1 to 5, and nothing else**: not
+the coverage map, not the readings left open, not what this review could not read. Write `none` when
+there are none and the number otherwise, nothing more on the line. A program reads it: the walk folds
+the review into the route through `stations-from-seed` when it is a number, and opens the station when
+it is `none` (`<CORE>/tools/seed_route.py`).
+
+**The `**Route digest:**` line is printed, never written by hand.** Before you write the review, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seed_route.py" digest <the seed>` and copy the line it
+prints. It names the route you read: a review whose digest is not the route's when the walk reads it
+describes an older route and is not read as this one's.
 
 ## Tone
 

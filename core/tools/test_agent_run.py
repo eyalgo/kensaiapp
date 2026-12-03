@@ -12,6 +12,7 @@ import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -20,6 +21,10 @@ import agent_turn
 import model_assignment
 import pin
 from agent_run import AgentRunner, ClaudeAdapter, CodexAdapter, GeminiAdapter, RunRequest
+from kensai.adapters.served_copy import TemporaryCopyWriter
+from kensai.adapters.skill_server import LineSkillServer
+from kensai.domain.served_skill_fetch import FetchFailed, fetch_served_skills
+from kensai.ports.skill_server import SkillServerError
 
 _SCRIPT = Path(__file__).resolve().parent / "agent_run.py"
 _CODEX_UV = "--config " + shlex.quote(
@@ -116,24 +121,28 @@ def _build_pin_host(root: Path) -> Path:
     return root
 
 
-class FakeProcesses:
+class FakeProcesses(agent_run.Processes):
     def __init__(self, returncode=0, pid=4321):
         self.returncode = returncode
         self.pid = pid
         self.calls = []
         self.logged_calls = []
         self.detached_calls = []
+        self.withheld = []
 
-    def run(self, argv):
+    def run(self, argv, *, withhold=frozenset()):
         self.calls.append(tuple(argv))
+        self.withheld.append(withhold)
         return self.returncode
 
-    def run_to_log(self, argv, log_path):
+    def run_to_log(self, argv, log_path, *, withhold=frozenset()):
         self.logged_calls.append((tuple(argv), log_path))
+        self.withheld.append(withhold)
         return self.returncode
 
-    def start_detached(self, argv, log_path):
+    def start_detached(self, argv, log_path, *, withhold=frozenset()):
         self.detached_calls.append((tuple(argv), log_path))
+        self.withheld.append(withhold)
         return self.pid
 
 
@@ -1395,7 +1404,6 @@ def test_cli_background_codex_returns_before_the_detached_process_finishes(tmp_p
             text=True,
             capture_output=True,
             check=False,
-            timeout=2,
             env=env,
         )
         assert result.returncode == 0, result.stderr
@@ -1412,17 +1420,12 @@ def test_cli_background_codex_returns_before_the_detached_process_finishes(tmp_p
     finally:
         release.touch()
 
-    # The child is detached before this test releases it. Under the repository's parallel test
-    # load, its first interpreter exec can be queued for several seconds after the parent has
-    # correctly returned, so the observation budget must cover scheduling rather than redefine
-    # the launch contract as synchronous.
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if log_path.exists() and '"type": "turn.completed"' in log_path.read_text():
-            break
+    # The stub cannot finish before the release, and the release is made only after the CLI has
+    # returned, so a CLI that waited for its child would never return and the suite's own time
+    # limit would fail this test. Neither wait here has a deadline of its own: a wall-clock bound
+    # tight enough to mean something is one the repository's parallel load can overrun.
+    while not (log_path.exists() and '"type": "turn.completed"' in log_path.read_text()):
         time.sleep(0.01)
-    else:
-        raise AssertionError("detached Codex stub did not finish after release")
 
 
 def test_cli_background_claude_returns_provider_owned_metadata(tmp_path):
@@ -1662,6 +1665,8 @@ def test_cli_print_argv_uses_the_requested_shape():
         "auto",
         "--permission-prompts",
         "none",
+        "--settings",
+        json.dumps({"env": {"KENSAIAPP_SEAT": "principal-pm"}}),
     )
 
 
@@ -3128,10 +3133,8 @@ def test_start_detached_appends_an_exit_record_once_the_process_ends(tmp_path):
 
     pid = agent_run.Subprocesses().start_detached(("/bin/sh", "-c", "echo hello; exit 3"), log_path)
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if log_path.exists() and "kensai.exit" in log_path.read_text():
-            break
+    # Waited for with no deadline of its own; the suite's time limit bounds it.
+    while not (log_path.exists() and "kensai.exit" in log_path.read_text()):
         time.sleep(0.02)
     assert isinstance(pid, int)
     lines = log_path.read_text().splitlines()
@@ -3139,32 +3142,24 @@ def test_start_detached_appends_an_exit_record_once_the_process_ends(tmp_path):
     assert json.loads(lines[-1]) == {"type": "kensai.exit", "code": 3}
 
 
-def test_cli_background_turn_mints_a_session_id_and_reports_it(tmp_path):
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
+def test_cli_background_turn_mints_a_session_id_and_reports_it(tmp_path, capsys):
+    processes = FakeProcesses(pid=4321)
     log_path = tmp_path / "run.jsonl"
-    claude = bin_dir / "claude"
-    claude.write_text("#!/usr/bin/env bash\nprintf '%s\\n' \"$@\"\n")
-    claude.chmod(0o755)
-    env = dict(os.environ)
-    env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
 
-    result = subprocess.run(
-        [sys.executable, str(_SCRIPT), "--provider", "claude", "--shape", "turn",
-         "--prompt", "work", "--background", "--log", str(log_path)],
-        text=True, capture_output=True, check=False, env=env,
+    code = agent_run.main(
+        ["--provider", "claude", "--shape", "turn", "--prompt", "work",
+         "--background", "--log", str(log_path)],
+        processes=processes,
     )
 
-    assert result.returncode == 0, result.stderr
-    record = json.loads(result.stdout)
+    assert code == 0
+    record = json.loads(capsys.readouterr().out)
     assert record["owner"] == "process"
-    assert isinstance(record["pid"], int)
+    assert record["pid"] == 4321
     session_id = record["session_id"]
     assert str(uuid.UUID(session_id)) == session_id
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline and "kensai.exit" not in log_path.read_text():
-        time.sleep(0.02)
-    argv = log_path.read_text().splitlines()
+    [(argv, logged_to)] = processes.detached_calls
+    assert logged_to == log_path
     assert argv[argv.index("--session-id") + 1] == session_id
 
 
@@ -3222,3 +3217,683 @@ def test_a_resumed_codex_run_keeps_the_uv_cache():
 def test_the_registered_codex_adapter_carries_the_sandbox_uv_cache():
     assert agent_run.ADAPTERS["codex"].uv_cache_dir == agent_run.sandbox_uv_cache()
     assert agent_run.sandbox_uv_cache().startswith(tempfile.gettempdir())
+
+
+# --- the runner stamps the seat a launched run holds ---------------------------------------------
+
+
+def _settings_env_of(command):
+    return json.loads(_flag_value(command, "--settings"))["env"]
+
+
+def test_a_claude_run_with_an_agent_carries_its_seat_in_its_settings():
+    command = ClaudeAdapter().command(
+        agent_run.stamp_seat(RunRequest(prompt="go", agent="scrum-master", seat="scrum-master",
+                                        shape=agent_run.Shape.PRINT))
+    )
+    assert _settings_env_of(command) == {"KENSAIAPP_SEAT": "scrum-master"}
+
+
+def test_the_seat_joins_the_callers_settings_and_keeps_them():
+    caller = json.dumps({"env": {"OTEL_LOGS_EXPORTER": "otlp"}, "model": "kept"})
+    stamped = agent_run.stamp_seat(RunRequest(prompt="go", settings=caller, seat="pm"))
+    assert json.loads(stamped.settings) == {
+        "env": {"OTEL_LOGS_EXPORTER": "otlp", "KENSAIAPP_SEAT": "pm"},
+        "model": "kept",
+    }
+
+
+def test_a_request_with_no_seat_is_left_as_it_came():
+    request = RunRequest(prompt="go", agent="pm")
+    assert agent_run.stamp_seat(request) is request
+
+
+def test_a_codex_run_hands_its_seat_to_every_command_it_starts():
+    processes = FakeProcesses()
+    runner = AgentRunner({"codex": CodexAdapter()}, processes)
+    command = runner.command("codex", RunRequest(prompt="go", seat="scrum-master"))
+    assert agent_run.codex_command_env_config("KENSAIAPP_SEAT", "scrum-master") in command
+
+
+def test_a_pinned_claude_run_writes_its_seat_into_the_merged_settings(tmp_path, pins_home):
+    host = _build_pin_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    request = RunRequest(prompt="go", seat="scrum-master",
+                         shape=agent_run.Shape.PRINT, pin=made, instance_root=host)
+    command = AgentRunner({"claude": ClaudeAdapter()}, FakeProcesses()).command("claude", request)
+    merged = json.loads(Path(_flag_value(command, "--settings")).read_text())
+    assert merged["env"]["KENSAIAPP_SEAT"] == "scrum-master"
+
+
+def test_two_pinned_runs_with_different_seats_each_keep_their_own_settings(tmp_path, pins_home):
+    host = _build_pin_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    instance = host
+    runner = AgentRunner({"claude": ClaudeAdapter()}, FakeProcesses())
+    paths = [
+        Path(_flag_value(runner.command("claude", RunRequest(
+            prompt="go", seat=name, shape=agent_run.Shape.PRINT, pin=made,
+            instance_root=instance)), "--settings"))
+        for name in ("pm", "scrum-master")
+    ]
+    assert paths[0] != paths[1]
+    assert [json.loads(p.read_text())["env"]["KENSAIAPP_SEAT"] for p in paths] == [
+        "pm", "scrum-master"
+    ]
+
+
+@pytest.mark.parametrize("seat_given", [None, "pm"])
+def test_every_start_withholds_an_inherited_seat(tmp_path, seat_given):
+    processes = FakeProcesses()
+    runner = AgentRunner({"claude": ClaudeAdapter()}, processes)
+    runner.run("claude", RunRequest(prompt="go", seat=seat_given, shape=agent_run.Shape.PRINT))
+    runner.background("claude", RunRequest(prompt="go", seat=seat_given), tmp_path / "a.log")
+    runner.background("claude", RunRequest(prompt="go", seat=seat_given, shape=agent_run.Shape.PRINT),
+                      tmp_path / "b.log")
+    assert processes.withheld == [frozenset({"KENSAIAPP_SEAT"})] * 3
+
+
+def test_the_cli_seat_defaults_to_the_agent_and_seat_overrides_it():
+    def env_for(*extra):
+        result = subprocess.run(
+            [sys.executable, str(_SCRIPT), "--provider", "claude", "--prompt", "hi",
+             "--shape", "print", "--print-argv", *extra],
+            capture_output=True, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        argv = tuple(part.decode() for part in result.stdout.split(b"\0")[:-1])
+        return _settings_env_of(argv) if "--settings" in argv else None
+
+    assert env_for("--agent", "pm") == {"KENSAIAPP_SEAT": "pm"}
+    assert env_for("--seat", "scrum-master") == {"KENSAIAPP_SEAT": "scrum-master"}
+    assert env_for("--agent", "pm", "--seat", "scrum-master") == {
+        "KENSAIAPP_SEAT": "scrum-master"
+    }
+    assert env_for() is None
+
+
+@pytest.mark.parametrize("shape", list(agent_run.Shape), ids=lambda shape: shape.value)
+def test_a_claude_run_carries_its_seat_in_every_shape(shape):
+    request = RunRequest(prompt="go", agent="pm", seat="pm", shape=shape, session_id="s-1")
+    command = AgentRunner({"claude": ClaudeAdapter()}, FakeProcesses()).command("claude", request)
+    assert _settings_env_of(command) == {"KENSAIAPP_SEAT": "pm"}
+
+
+def test_a_gemini_run_hands_its_seat_to_its_process():
+    command = AgentRunner({"gemini": GeminiAdapter()}, FakeProcesses()).command(
+        "gemini", RunRequest(prompt="go", seat="pm")
+    )
+    assert command[0] == "env" and "KENSAIAPP_SEAT=pm" in command[: command.index("agy")]
+
+
+def test_settings_that_are_not_json_are_refused_by_name():
+    with pytest.raises(agent_run.UnsupportedRequest, match="carry the run's seat"):
+        agent_run.stamp_seat(RunRequest(prompt="go", seat="pm", settings="/a/path.json"))
+
+
+# --- served skills: what each adapter builds --------------------------------------------------
+
+_SERVED_NAMES = ("development-plan", "ad-hoc-plan")
+
+
+def _served_host(root: Path) -> Path:
+    """The pin host plus a `tech-lead` group holding the two served names."""
+    _build_pin_host(root)
+    for name in _SERVED_NAMES:
+        skill_dir = root / "skills" / "tech-lead" / ".claude" / "skills" / name
+        skill_dir.mkdir(parents=True)
+        (skill_dir / "SKILL.md").write_text(f"the host's {name}\n")
+    return root
+
+
+def _served_copy(run_folder: Path) -> Path:
+    """A written copy as the fetch leaves one: `<run folder>/copy/<name>/SKILL.md`."""
+    copy = run_folder / "copy"
+    for name in _SERVED_NAMES:
+        (copy / name).mkdir(parents=True)
+        (copy / name / "SKILL.md").write_text(f"the served {name}\n")
+    return copy
+
+
+def _links(folder):
+    return {entry.name: os.readlink(entry) for entry in folder.iterdir()}
+
+
+def _served_request(made, instance_root, copy, **fields):
+    return RunRequest(
+        prompt="plan",
+        shape=agent_run.Shape.TURN,
+        session_id="s-1",
+        pin=made,
+        instance_root=instance_root,
+        granted_skills=("development-plan", "grouped-skill"),
+        served_skills=copy,
+        **fields,
+    )
+
+
+def _add_dirs(command):
+    return [token for token in command if token.startswith("--add-dir=")]
+
+
+def _assert_handed_the_served_plugin(command, made, copy):
+    plugin_dir = copy.parent / "plugin"
+    assert _flag_count(command, "--plugin-dir") == 1
+    assert _flag_value(command, "--plugin-dir") == str(plugin_dir)
+    assert _add_dirs(command) == [f"--add-dir={made.root}", f"--add-dir={copy.parent}"]
+    assert command[command.index(f"--add-dir={made.root}") + 1] == f"--add-dir={copy.parent}"
+    for name in _SERVED_NAMES:
+        assert (plugin_dir / "skills" / name).resolve() == copy / name
+        assert (plugin_dir / "skills" / name / "SKILL.md").read_text() == f"the served {name}\n"
+
+
+def test_a_served_claude_run_is_handed_its_own_plugin_linking_the_copy(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    served = _served_request(made, host, copy)
+    granted = ClaudeAdapter().command(replace(served, served_skills=None))
+    grant_plugin = Path(_flag_value(granted, "--plugin-dir"))
+
+    command = ClaudeAdapter().command(served)
+
+    _assert_handed_the_served_plugin(command, made, copy)
+    assert not any(str(grant_plugin) in token for token in command)
+    plugin_dir = copy.parent / "plugin"
+    others = _links(plugin_dir / "skills")
+    expected = _links(grant_plugin / "skills")
+    assert sorted(others) == sorted(expected)
+    for name in _SERVED_NAMES:
+        others.pop(name)
+        expected.pop(name)
+    assert others == expected and sorted(others) == ["grouped-skill", "pinned-skill"]
+    assert _links(plugin_dir / "workflows") == _links(grant_plugin / "workflows")
+    assert _links(plugin_dir / "workflows")
+    manifest = Path(".claude-plugin") / "plugin.json"
+    assert json.loads((plugin_dir / manifest).read_text())["name"] == (
+        json.loads((grant_plugin / manifest).read_text())["name"]
+    )
+
+
+def test_a_served_run_neither_builds_nor_changes_the_grants_plugin(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    served = _served_request(made, host, _served_copy(tmp_path / "run"))
+
+    ClaudeAdapter().command(served)
+
+    assert list(made.root.glob("instances/*/plugins")) == []
+    granted = ClaudeAdapter().command(replace(served, served_skills=None))
+    grant_skills = Path(_flag_value(granted, "--plugin-dir")) / "skills"
+    before = _links(grant_skills)
+    stamp = grant_skills.stat().st_mtime_ns, grant_skills.stat().st_ino
+
+    ClaudeAdapter().command(served)
+
+    assert _links(grant_skills) == before
+    assert (grant_skills.stat().st_mtime_ns, grant_skills.stat().st_ino) == stamp
+    assert len(list(made.root.glob("instances/*/plugins/*"))) == 1
+
+
+def test_a_served_hf_and_ollama_run_are_handed_the_same_plugin(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    token = tmp_path / "token.env"
+    token.write_text("HF_TOKEN=a-test-token\n", encoding="utf-8")
+    served = _served_request(made, host, copy)
+    claude = ClaudeAdapter().command(served)
+
+    for adapter in (agent_run.HfAdapter(token), agent_run.OllamaAdapter({}, lambda _: True)):
+        command = adapter.command(served)
+
+        _assert_handed_the_served_plugin(command, made, copy)
+        assert _flag_value(command, "--plugin-dir") == _flag_value(claude, "--plugin-dir")
+
+
+def test_building_a_served_command_twice_rebuilds_the_plugin_and_leaves_the_copy(
+    tmp_path, pins_home
+):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    served = _served_request(made, host, copy)
+    first = ClaudeAdapter().background_command(served)
+    skills = copy.parent / "plugin" / "skills"
+    built = _links(skills)
+    (skills / "left-over").symlink_to(copy)
+
+    second = ClaudeAdapter().background_command(served)
+
+    assert second == first
+    assert _links(skills) == built
+    assert sorted(str(path.relative_to(copy)) for path in copy.rglob("*")) == [
+        "ad-hoc-plan", "ad-hoc-plan/SKILL.md",
+        "development-plan", "development-plan/SKILL.md",
+    ]
+    _assert_handed_the_served_plugin(second, made, copy)
+
+
+def test_an_instances_own_skill_of_a_served_name_loses_to_the_copy(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    instance = tmp_path / "sat"
+    for name in ("development-plan", "own-skill"):
+        (instance / ".claude" / "skills" / name).mkdir(parents=True)
+        (instance / ".claude" / "skills" / name / "SKILL.md").write_text("sat's own\n")
+
+    command = ClaudeAdapter().command(_served_request(made, instance, copy))
+
+    _assert_handed_the_served_plugin(command, made, copy)
+    skills = copy.parent / "plugin" / "skills"
+    assert (skills / "own-skill").resolve() == instance / ".claude" / "skills" / "own-skill"
+
+
+def test_a_served_copy_reached_through_a_link_is_handed_by_its_real_path(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    (tmp_path / "linked").symlink_to(tmp_path / "run")
+
+    command = ClaudeAdapter().command(_served_request(made, host, tmp_path / "linked" / "copy"))
+
+    _assert_handed_the_served_plugin(command, made, copy)
+    assert os.readlink(copy.parent / "plugin" / "skills" / "ad-hoc-plan") == str(
+        copy / "ad-hoc-plan"
+    )
+
+
+def test_a_served_claude_run_without_a_pin_is_refused():
+    request = RunRequest(prompt="plan", served_skills=Path("/run/copy"))
+
+    with pytest.raises(agent_run.UnsupportedRequest) as refusal:
+        ClaudeAdapter().command(request)
+
+    assert str(refusal.value) == (
+        "provider 'claude' does not support request fields: served_skills without pin"
+    )
+
+
+@pytest.mark.parametrize("name", _SERVED_NAMES)
+@pytest.mark.parametrize("core_root", [None, Path("/core")], ids=["no-core", "core"])
+@pytest.mark.parametrize("build", ["command", "background_command"])
+def test_a_served_codex_run_selects_the_written_skill_and_names_the_served_root(
+    name, core_root, build
+):
+    copy = Path("/run/copy")
+    request = RunRequest(prompt="plan", skill_name=name, served_skills=copy, core_root=core_root)
+
+    command = getattr(CodexAdapter(), build)(request)
+
+    assert Path(command[1]).name == "codex_skill_run.py"
+    assert _flag_value(command, "--skill-name") == name
+    assert _flag_value(command, "--skill-path") == str((copy / name / "SKILL.md").resolve())
+    assert _flag_value(command, "--served-root") == str(copy.resolve())
+    assert _flag_count(command, "--add-dir") == 0
+    assert _flag_count(command, "--core-dir") == (0 if core_root is None else 1)
+
+
+@pytest.mark.parametrize(
+    ("fields", "message"),
+    [
+        ({}, "provider 'codex' needs skill_name to select a skill from the fetched copy"),
+        (
+            {"skill_name": "development-design"},
+            "provider 'codex' selects only development-plan or ad-hoc-plan from the fetched "
+            "copy, not 'development-design'",
+        ),
+        (
+            {"skill_name": "development-plan", "skill_path": Path("/s/SKILL.md")},
+            "provider 'codex' takes no skill_path with served_skills, because the skill is "
+            "selected from the fetched copy",
+        ),
+        (
+            {"skill_name": "development-plan", "resume_session_id": "r"},
+            "native skill selection requires a fresh run",
+        ),
+    ],
+    ids=["no-name", "another-name", "skill-path", "resume"],
+)
+def test_a_served_codex_run_refuses_a_wrong_name_a_skill_path_or_a_resume(fields, message):
+    request = RunRequest(prompt="plan", served_skills=Path("/run/copy"), **fields)
+
+    with pytest.raises(agent_run.UnsupportedRequest) as refusal:
+        CodexAdapter().command(request)
+
+    assert str(refusal.value) == message
+
+
+@pytest.mark.parametrize(
+    ("fields", "refused"),
+    [({}, "served_skills"), ({"name": "n"}, "name, served_skills")],
+    ids=["alone", "with-a-name"],
+)
+def test_a_served_gemini_run_is_refused(fields, refused):
+    request = RunRequest(prompt="plan", served_skills=Path("/run/copy"), **fields)
+
+    with pytest.raises(agent_run.UnsupportedRequest) as refusal:
+        GeminiAdapter().command(request)
+
+    assert str(refusal.value) == f"provider 'gemini' does not support request fields: {refused}"
+
+
+# --- served skills: the runner's flag, fetch and failure exit ---------------------------------
+
+_LEAD = "development-plan and ad-hoc-plan were not fetched, so no run was started:"
+
+
+def _checked_fetch(**behaviour):
+    return create_autospec(agent_run._fetch_from_the_skill_server, **behaviour)
+
+
+def _served_main(arguments, processes, fetch, load_environment=None):
+    """`main` on a served-skills run, with every collaborator handed in."""
+    if load_environment is None:
+        load_environment = create_autospec(agent_run._load_environment_files)
+    return agent_run.main(
+        ["--prompt", "plan", "--served-skills", *arguments],
+        processes=processes,
+        fetch_served_skills=fetch,
+        load_environment=load_environment,
+    )
+
+
+def _started(processes):
+    return processes.calls + processes.logged_calls + processes.detached_calls
+
+
+_NO_SKILL = (
+    "--served-skills needs the run's skill, development-plan or ad-hoc-plan, named by "
+    "--skill-name or --grant-skill"
+)
+_ANOTHER_SKILL = (
+    "--served-skills fetches only development-plan and ad-hoc-plan, and this run's skill is "
+    "'development-design'"
+)
+
+
+def _no_pin(provider):
+    return (
+        f"provider '{provider}' takes --served-skills only with --pin, because the fetched "
+        "skills replace two entries of the pin's plugin"
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        (
+            ["--provider", "gemini", "--skill-name", "development-plan"],
+            "provider 'gemini' does not take --served-skills",
+        ),
+        (
+            [
+                "--provider", "codex", "--skill-name", "development-plan",
+                "--skill-path", "/s/SKILL.md",
+            ],
+            "--served-skills and --skill-path cannot be given together, because a served run "
+            "takes its skill from the fetched copy",
+        ),
+        (["--provider", "codex"], _NO_SKILL),
+        (["--provider", "codex", "--skill-name", "development-design"], _ANOTHER_SKILL),
+        (["--provider", "claude", "--grant-skill", "development-design"], _ANOTHER_SKILL),
+        (
+            [
+                "--provider", "codex", "--skill-name", "development-design",
+                "--grant-skill", "development-plan",
+            ],
+            _ANOTHER_SKILL,
+        ),
+        (
+            [
+                "--provider", "claude", "--grant-skill", "development-plan",
+                "--grant-skill", "development-design",
+            ],
+            _ANOTHER_SKILL,
+        ),
+        (["--provider", "claude", "--grant-skill", "development-plan"], _no_pin("claude")),
+        (["--provider", "hf", "--grant-skill", "development-plan"], _no_pin("hf")),
+        (["--provider", "ollama", "--grant-skill", "ad-hoc-plan"], _no_pin("ollama")),
+        (
+            ["--provider", "nobody", "--skill-name", "development-plan"],
+            "unknown provider 'nobody'; available providers: claude, codex, gemini, hf, ollama",
+        ),
+    ],
+    ids=[
+        "gemini", "skill-path", "no-skill", "another-name", "another-grant",
+        "the-name-over-the-grant", "one-grant-of-two", "claude-no-pin", "hf-no-pin",
+        "ollama-no-pin", "unknown-provider",
+    ],
+)
+def test_a_refused_served_run_fetches_and_starts_nothing(arguments, message, capsys):
+    processes = FakeProcesses()
+    fetch = _checked_fetch()
+
+    code = _served_main(arguments, processes, fetch)
+
+    assert code == 2
+    assert capsys.readouterr() == ("", f"agent-run: {message}\n")
+    fetch.assert_not_called()
+    assert _started(processes) == []
+
+
+@pytest.mark.parametrize("named_by", ["--skill-name", "both"])
+@pytest.mark.parametrize("name", _SERVED_NAMES)
+def test_the_fetch_runs_once_and_its_copy_reaches_the_command(name, named_by, tmp_path):
+    processes = FakeProcesses()
+    copy = tmp_path / "run" / "copy"
+    fetch = _checked_fetch(return_value=copy)
+    load_environment = create_autospec(agent_run._load_environment_files)
+    grant = ["--grant-skill", name] if named_by == "both" else []
+
+    code = _served_main(
+        ["--provider", "codex", "--skill-name", name, "--instance-root", str(tmp_path), *grant],
+        processes,
+        fetch,
+        load_environment,
+    )
+
+    assert code == 0
+    load_environment.assert_called_once_with()
+    fetch.assert_called_once_with(tmp_path, os.environ)
+    (command,) = processes.calls
+    assert _flag_value(command, "--skill-path") == str((copy / name / "SKILL.md").resolve())
+    assert _flag_value(command, "--served-root") == str(copy.resolve())
+
+
+def test_without_an_instance_root_the_fetch_is_handed_the_working_directory():
+    fetch = _checked_fetch(return_value=Path("/run/copy"))
+
+    code = _served_main(
+        ["--provider", "codex", "--skill-name", "development-plan"], FakeProcesses(), fetch
+    )
+
+    assert code == 0
+    fetch.assert_called_once_with(Path.cwd(), os.environ)
+
+
+@pytest.mark.parametrize(
+    "background", [[], ["--background", "--log", "/never/written.log"]],
+    ids=["foreground", "background"],
+)
+def test_a_failed_fetch_exits_4_with_one_line_and_starts_nothing(background, capsys):
+    processes = FakeProcesses()
+    line = f"{_LEAD} the journey server does not list ad-hoc-plan"
+    fetch = _checked_fetch(side_effect=FetchFailed(line))
+
+    code = _served_main(
+        ["--provider", "codex", "--skill-name", "development-plan", *background], processes, fetch
+    )
+
+    assert code == 4
+    assert capsys.readouterr() == ("", f"agent-run: {line}\n")
+    assert _started(processes) == []
+
+
+def test_a_server_that_cannot_start_exits_4_naming_both_skills_on_one_line(capsys):
+    processes = FakeProcesses()
+    fetch = _checked_fetch(side_effect=SkillServerError("the system said\n  no\tsuch\nfile"))
+
+    code = _served_main(
+        ["--provider", "codex", "--skill-name", "development-plan"], processes, fetch
+    )
+
+    assert code == 4
+    assert capsys.readouterr() == ("", f"agent-run: {_LEAD} the system said no such file\n")
+    assert _started(processes) == []
+
+
+def test_a_run_without_the_flag_never_fetches():
+    processes = FakeProcesses()
+    fetch = _checked_fetch()
+
+    code = agent_run.main(
+        ["--provider", "codex", "--prompt", "plan"],
+        processes=processes,
+        fetch_served_skills=fetch,
+        load_environment=create_autospec(agent_run._load_environment_files),
+    )
+
+    assert code == 0
+    fetch.assert_not_called()
+    (command,) = processes.calls
+    assert "--served-root" not in command
+
+
+def test_a_served_command_carries_the_seat_stamp_and_no_mcp_configuration():
+    processes = FakeProcesses()
+    fetch = _checked_fetch(return_value=Path("/run/copy"))
+
+    code = _served_main(
+        ["--provider", "codex", "--skill-name", "development-plan", "--seat", "tech-lead"],
+        processes,
+        fetch,
+    )
+
+    assert code == 0
+    (command,) = processes.calls
+    assert f"{agent_run.SEAT_VARIABLE}=tech-lead" in command
+    assert _flag_count(command, "--mcp-config") == 0
+    assert not any("mcp_servers" in token for token in command)
+
+
+def test_a_served_background_claude_run_fetches_once_and_keeps_its_plugin_whole(
+    tmp_path, pins_home
+):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    copy = _served_copy(tmp_path / "run")
+    processes = FakeProcesses()
+    fetch = _checked_fetch(return_value=copy)
+
+    code = _served_main(
+        [
+            "--provider", "claude", "--shape", "turn", "--pin", str(made.root),
+            "--instance-root", str(host), "--grant-skill", "development-plan",
+            "--seat", "tech-lead", "--background", "--log", str(tmp_path / "run.log"),
+        ],
+        processes,
+        fetch,
+    )
+
+    assert code == 0
+    fetch.assert_called_once_with(host, os.environ)
+    assert processes.calls == processes.logged_calls == []
+    ((command, _log),) = processes.detached_calls
+    assert any(str(copy.parent / "plugin") in token for token in command)
+    for name in _SERVED_NAMES:
+        served = copy.parent / "plugin" / "skills" / name / "SKILL.md"
+        assert served.read_text() == f"the served {name}\n"
+    settings = Path(command[command.index("--settings") + 1])
+    assert json.loads(settings.read_text())["env"][agent_run.SEAT_VARIABLE] == "tech-lead"
+    assert not any("--mcp-config" in token for token in command)
+
+
+def test_a_server_that_stops_answering_ends_the_run_naming_the_limit(tmp_path, capsys):
+    processes = FakeProcesses()
+    server_reads, runner_writes = os.pipe()
+    runner_reads, server_writes = os.pipe()
+
+    def fetch_from_a_silent_peer(instance_root, environ):
+        server = LineSkillServer(
+            os.fdopen(runner_reads, "r", encoding="utf-8"),
+            os.fdopen(runner_writes, "w", encoding="utf-8"),
+            limit_seconds=0.2,
+        )
+        try:
+            return fetch_served_skills(server, TemporaryCopyWriter(tmp_path))
+        finally:
+            server.close()
+
+    try:
+        code = _served_main(
+            ["--provider", "codex", "--skill-name", "development-plan"],
+            processes,
+            fetch_from_a_silent_peer,
+        )
+    finally:
+        # The peer goes only now: until here it held both ends open and answered nothing.
+        os.close(server_writes)
+        os.close(server_reads)
+
+    assert code == 4
+    assert capsys.readouterr() == (
+        "",
+        f"agent-run: {_LEAD} the journey server did not answer server/discover within 0.2 "
+        "seconds\n",
+    )
+    assert _started(processes) == []
+    assert list(tmp_path.iterdir()) == []
+
+
+def _files_below(folder):
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in folder.rglob("*")
+        if path.is_file()
+    }
+
+
+def test_the_real_runner_fetches_under_a_seat_stamp_into_a_temporary_copy(tmp_path, pins_home):
+    host = _served_host(tmp_path / "host")
+    made = pin.make(host, pins_home)
+    instance = tmp_path / "instance"
+    instance.mkdir()
+    (instance / "README.md").write_text("an instance\n")
+    subprocess.run(["git", "init", "--quiet", str(instance)], check=True)
+    temporary = tmp_path / "temporary"
+    temporary.mkdir()
+
+    def status():
+        return subprocess.run(
+            ["git", "-C", str(instance), "status", "--porcelain"],
+            capture_output=True,
+            check=True,
+        ).stdout
+
+    before = status()
+
+    result = subprocess.run(
+        [
+            sys.executable, str(_SCRIPT), "--provider", "claude", "--prompt", "plan",
+            "--served-skills", "--print-argv", "--pin", str(made.root),
+            "--instance-root", str(instance), "--grant-skill", "development-plan",
+        ],
+        cwd=instance,
+        env={**os.environ, "TMPDIR": str(temporary), agent_run.SEAT_VARIABLE: "tech-lead"},
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    command = result.stdout.decode().split("\0")
+    skills = Path(_flag_value(command, "--plugin-dir")) / "skills"
+    repository = _SCRIPT.parents[2] / "skills" / "tech-lead" / ".claude" / "skills"
+    for name in _SERVED_NAMES:
+        copy = (skills / name).resolve()
+        assert copy.is_relative_to(temporary.resolve())
+        assert not copy.is_relative_to(instance.resolve())
+        assert _files_below(copy) == _files_below(repository / name)
+        assert "SKILL.md" in _files_below(copy)
+    assert status() == before

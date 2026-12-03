@@ -38,14 +38,17 @@ from pathlib import Path
 
 import pytest
 
+from testing.launcher_scripts import launcher_script, launcher_scripts
+
 _REPO = Path(__file__).resolve().parents[2]
 
-# `core/launchers/*/launcher.sh` only — one level of identity folders, never recursive. This
-# excludes `.worktrees/` structurally: that tree sits beside `core/` at the repo root, not under
-# it, so a non-recursive glob rooted at `core/launchers/` never reaches it — the same reasoning
-# `test_agent_id_handover.py:32-34` states for its own `core/`-rooted sweep, applied to this
-# narrower root.
-_LAUNCHERS_DIR = _REPO / "core" / "launchers"
+# The two launcher homes, `core/launchers/` and `core/tools/kensai/entrypoints/`, as
+# `testing.launcher_scripts` lists them. This excludes `.worktrees/` structurally: that tree sits
+# beside `core/` at the repo root, not under it, so a sweep rooted under `core/` never reaches it —
+# the same reasoning `test_agent_id_handover.py:32-34` states for its own `core/`-rooted sweep. A
+# synthetic tree a case builds is read one level deep, as the folder it hands in.
+_CORE_DIR = _REPO / "core"
+_LAUNCHERS_DIR = _CORE_DIR / "launchers"
 
 _CALL_LIBRARY = Path("core/tools/run_telemetry.sh")
 
@@ -104,9 +107,16 @@ def _calls_instrumenting(lines: list[str]) -> bool:
     return any(_is_instrumenting_call(line) for line in lines)
 
 
+def _scripts_of(launchers_dir: Path) -> list[Path]:
+    """The real tree's two homes when asked for the real folder, else the handed folder's own."""
+    if launchers_dir == _LAUNCHERS_DIR:
+        return launcher_scripts(_CORE_DIR)
+    return sorted(launchers_dir.glob("*/launcher.sh"))
+
+
 def _launcher_files() -> dict[Path, list[str]]:
     found = {}
-    for path in sorted(_LAUNCHERS_DIR.glob("*/launcher.sh")):
+    for path in _scripts_of(_LAUNCHERS_DIR):
         lines = _non_comment_lines(path)
         if _invokes_claude(lines):
             found[path.relative_to(_REPO)] = lines
@@ -129,13 +139,17 @@ def test_the_sweep_finds_the_launchers_it_is_meant_to_check():
     )
 
 
+def test_the_real_tree_sweeps_read_the_skeleton_launcher():
+    assert launcher_script(_CORE_DIR, "product-skeleton") in _scripts_of(_LAUNCHERS_DIR)
+
+
 def test_a_non_spawning_launcher_is_correctly_outside_the_sweep():
     """The negative half of the sweep's correctness: a launcher that spawns nothing must not be
     swept in and must not carry the call either — both are asserted, so a future edit that adds
     a stray instrumenting call to one of these is caught as loudly as a missing one would be."""
     found = _launcher_files()
     for name in ("change", "product-docs", "prd-and-finish-line", "product-skeleton"):
-        path = Path(f"core/launchers/{name}/launcher.sh")
+        path = launcher_script(_CORE_DIR, name).relative_to(_REPO)
         assert path not in found, f"{name} invokes no claude run and should not be in the sweep"
         lines = _non_comment_lines(_REPO / path)
         assert not _calls_instrumenting(lines), (
@@ -360,12 +374,12 @@ _INSTRUMENTED_LAUNCHER_COUNT = 6
 
 
 def _instrumented_launchers(launchers_dir: Path = _LAUNCHERS_DIR) -> dict[Path, list[str]]:
-    """Every `<launchers_dir>/*/launcher.sh` whose non-comment lines hold an instrumenting call
-    (`run_telemetry`) — enumerated by the call itself, not by
+    """Every launcher of `_scripts_of(launchers_dir)` whose non-comment lines hold an
+    instrumenting call (`run_telemetry`) — enumerated by the call itself, not by
     `_invokes_claude`, which never sees the `--shape turn` launcher (`companion-self-answer`) that
     is instrumented too."""
     found = {}
-    for path in sorted(launchers_dir.glob("*/launcher.sh")):
+    for path in _scripts_of(launchers_dir):
         lines = _non_comment_lines(path)
         if _calls_instrumenting(lines):
             found[path] = lines

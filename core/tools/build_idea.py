@@ -104,6 +104,7 @@ import pin
 import product_checkout
 import reporters
 import providers
+import seed_route
 import walk_stop
 from chain import LAUNCHERS as DOCUMENT_LAUNCHERS
 from chain import (EXIT_ALREADY_WALKING, PROVIDERS, Files, IdSource, Notifier, Processes,
@@ -115,7 +116,7 @@ from chain_development import (_FINISHED, DEFAULT_CONTEXT_CAP, AdvanceResult,
 from chain_development import StateStore as WalkStateStore
 from providers import ProviderFiles, ProvidersRefused
 
-__version__ = "2.24.0"
+__version__ = "2.29.0"
 
 
 # --- the kinds a row can be ---------------------------------------------------------------------
@@ -198,6 +199,8 @@ KINDS: dict[str, Kind] = {
     "drop a seed": Kind(Disposition.SKIP),
     "cut a seed": Kind(Disposition.SKIP),
     "route across projects": Kind(Disposition.SKIP),
+    # The card is the Principal PM's to write; the row is named for the owner and runs nothing.
+    "re-run the card": Kind(Disposition.SKIP),
 }
 
 RETIRE_MOVE = "retire a seed"
@@ -593,6 +596,10 @@ class QueueState:
     pending: dict = field(default_factory=dict)
     ended: str | None = None
     ended_reason: str = ""
+    # When the queue ended (ISO 8601, UTC), set with `ended` and cleared with it; "" while it
+    # runs, and on a record written before the time was kept. The file is saved again after the
+    # end (a late delivery, an owner's stop), so its last write is not when the queue ended.
+    ended_at: str = ""
     started_at: str = ""
     reentries: int = 0
     # The owner's stop. It lives on this one state file, so the lock that already serialises the
@@ -693,7 +700,8 @@ _NOT_LANDED = {
     Landed.STATION_CLOSED: "the station's move from the shukuba root to trail/ is not in the "
                            "last commit",
     Landed.SEED_PICKED: "no seed sits at the seedbed root, committed as it is on disk",
-    Landed.ROUTE_CUT: "the seed at the seedbed root has no station checklist, committed",
+    Landed.ROUTE_CUT: ("the seed at the seedbed root carries no **Route:** mark for the route as it "
+                       "stands, committed"),
     Landed.SEED_RETIRED: "the recorded seed's move from the root to trail/ is not in the last "
                          "commit",
     Landed.SEED_REFINED: "no fresh nemawashi-refine report was written",
@@ -739,21 +747,23 @@ class BuildIdea:
     """The queue. Everything it uses is handed to it; it constructs nothing.
 
     `store` is the state file, `reader` the `DiskReader` that finds the sealed unit and its report,
-    `journey` the seedbed (`root_seeds(nemawashi_dir)`, `checklist_items(seed_path)`), `files`
+    `journey` the seedbed (`root_seeds(nemawashi_dir)`, `route_cut(seed_path)`), `files`
     the disk, `processes` what launchers are started through, `notifier` the owner's channel,
     `lock` the exclusive hold every advance and the stop share, `log` the queue's log, `id_source`
     what mints a queue's id, `environ` the environment a launch inherits and `engine_path` what
     each row's shim will run — pinned at start, so an edit to the engine cannot change a queue
     already in flight, `process_table` the port a stop reaches processes through and `checkout`
     the port that reads the product checkout, `watcher` the port that leaves a watch on a walk
-    behind and waits between its readings."""
+    behind and waits between its readings, `providers` the provider files a launch is checked
+    against, and `clock` the time the queue records as its end."""
 
     def __init__(self, *, store: QueueStore, reader: DiskReader, journey: Journey, files: Files,
                  processes: Processes, notifier: Notifier, lock: FileLock, log: WalkLog,
                  id_source: IdSource, environ: dict, engine_path: str, providers: ProviderFiles,
                  process_table: walk_stop.ProcessTable, checkout: product_checkout.Checkout,
-                 watcher: WalkWatcher):
+                 watcher: WalkWatcher, clock: Clock):
         self.store = store
+        self.clock = clock
         self.watcher = watcher
         self.checkout = checkout
         self.process_table = process_table
@@ -991,7 +1001,7 @@ class BuildIdea:
         state.report_digest = state.report_digest or plan.digest
         state.core_dir, state.shim_dir = core_dir, shim_dir
         state.notifier, state.keep_awake = notifier_command, keep_awake
-        state.pending, state.ended, state.ended_reason = {}, None, ""
+        state.pending, state.ended, state.ended_reason, state.ended_at = {}, None, "", ""
         # This start has just checked the provider file again (`start`), so an earlier refusal no
         # longer stands; the row it failed goes back to waiting with every other failed row.
         state.provider_refused = False
@@ -1117,7 +1127,7 @@ class BuildIdea:
             self.notifier.send(f"{self._headline(state)} — continuing — {state.waiting_on_walk} "
                                f"is no longer walking, so the queue carries on from the rows "
                                f"that waited for it")
-            state.ended, state.ended_reason = None, ""
+            state.ended, state.ended_reason, state.ended_at = None, "", ""
             state.waiting_on_walk, state.walk_watched = "", False
             self._settle(state)
             self.store.save(state)
@@ -1370,7 +1380,7 @@ class BuildIdea:
         if fact is Landed.SEED_PICKED:
             return bool(seeds) and self.journey.clean(state.instance_root, seeds[0])
         if fact is Landed.ROUTE_CUT:
-            return (bool(seeds) and self.journey.checklist_items(seeds[0]) > 0
+            return (bool(seeds) and self.journey.route_cut(seeds[0])
                     and self.journey.clean(state.instance_root, seeds[0]))
         return True
 
@@ -1537,6 +1547,15 @@ class BuildIdea:
             owner_rows = [owner["number"] for owner in state.rows
                           if KINDS[owner["move"]].disposition is Disposition.OWNER
                           and owner.get("from_refinement") == entry.get("from_refinement")]
+            # An owner's act whose After reaches a walk row is one the report ordered after that
+            # walk — a station whose change is walked before the owner's part of it — so it never
+            # blocks the walk. Only an owner's act the report left unordered with it does. A retire
+            # gets no such release: a retire ahead of the owner's act is the misordering this guard
+            # is for, so every owner's act blocks it.
+            unordered = [number for number in owner_rows
+                         if entry["move"] == RETIRE_MOVE
+                         or not self._waits_on_any(state, self._row(state, number),
+                                                   {entry["number"]})]
             if retired and entry["number"] > retired[0] and not entry.get("from_refinement"):
                 entry["status"] = RowStatus.BLOCKED.value
                 entry["reason"] = f"the retire (row {retired[0]}) continues through nemawashi-refine"
@@ -1546,12 +1565,12 @@ class BuildIdea:
                 moved = True
             # Applied on every settle, not once when the row is entered: a resume puts every blocked
             # row back to waiting, so a rule applied only at entry would be lost on the first one.
-            elif (owner_rows
+            elif (unordered
                     and (KINDS[entry["move"]].disposition is Disposition.HAND_OFF
                          or entry["move"] == RETIRE_MOVE)
                     and not self._waits_on_any(state, entry, set(owner_rows))):
                 entry["status"] = RowStatus.BLOCKED.value
-                entry["reason"] = f"the owner's act comes first (row {owner_rows[0]})"
+                entry["reason"] = f"the owner's act comes first (row {unordered[0]})"
                 moved = True
         return moved
 
@@ -1745,7 +1764,8 @@ class BuildIdea:
         entry["status"] = RowStatus.LAUNCHED.value
         state.pending[str(number)] = pending
         self.store.save(state)
-        exit_code = self.processes.run(argv, cwd=state.instance_root, env=env)
+        exit_code, errors = self.processes.run_keeping_errors(argv, cwd=state.instance_root,
+                                                              env=env)
         if exit_code != 0:
             state.pending.pop(str(number), None)
             if kind.disposition in _CHAIN_STARTS and exit_code == EXIT_ALREADY_WALKING:
@@ -1758,7 +1778,7 @@ class BuildIdea:
                 state.waiting_on_walk = walk
                 return
             entry["status"] = RowStatus.FAILED.value
-            entry["reason"] = f"its launcher exited {exit_code}"
+            entry["reason"] = _launcher_failed(exit_code, errors)
             return
         self.notifier.send(f"{self._headline(state)} — launched {number}. {entry['move']}")
         if kind.disposition is Disposition.HAND_OFF:
@@ -1778,8 +1798,17 @@ class BuildIdea:
         then every row that did not run — never run, failed, skipped, blocked — one per line."""
         by_status = {status: [entry for entry in state.rows if entry["status"] == status.value]
                      for status in RowStatus}
+        # An owner's act ordered after a row that handed off waits on that walk, not on the
+        # owner: the walk's own refine names it again once its change lands, so it is told
+        # with the hand-off and does not end the queue owner-owed.
+        handed_off = {entry["number"] for entry in by_status[RowStatus.HANDED_OFF]
+                      if KINDS[entry["move"]].disposition is Disposition.HAND_OFF}
+        after_the_walk = [entry for entry in by_status[RowStatus.END]
+                          if KINDS[entry["move"]].disposition is Disposition.OWNER
+                          and self._waits_on_any(state, entry, handed_off)]
         owner_rows = [entry for entry in by_status[RowStatus.END]
-                      if KINDS[entry["move"]].disposition is Disposition.OWNER]
+                      if KINDS[entry["move"]].disposition is Disposition.OWNER
+                      and entry not in after_the_walk]
         if state.stop_requested:
             end, what = QueueEnd.STOPPED, "stopped — the owner asked, and nothing new was started"
         elif by_status[RowStatus.FAILED]:
@@ -1809,10 +1838,12 @@ class BuildIdea:
                     + f" — once it is made, resume with: {resume}")
         elif by_status[RowStatus.HANDED_OFF]:
             end = QueueEnd.HANDED_OFF
-            what = "handed off — the next change is walking"
+            what = "handed off — the next change is walking" + "".join(
+                f"; {entry['number']}. {entry['command']} waits on it, for the refine after "
+                f"that change to name again" for entry in after_the_walk)
         else:
             end, what = QueueEnd.DONE, "done — every row ran or was named"
-        state.ended, state.ended_reason = end.value, what
+        state.ended, state.ended_reason, state.ended_at = end.value, what, self.clock.now()
         self.store.save(state)
         lines = [f"{self._headline(state)} — {what}"]
         if end is QueueEnd.STOPPED or self._held(state):
@@ -1907,14 +1938,22 @@ class Journey:
         folders with no `seed.md`, so they are not among them."""
         return [str(seed) for seed in journey_status._seed_entries(Path(nemawashi_dir))]
 
-    def checklist_items(self, seed_path: str) -> int:
-        """How many station items the seed's own text carries, ticked or not. `0` for a seed whose
-        text cannot be read, which is a seed with no route cut."""
+    def route_cut(self, seed_path: str) -> bool:
+        """Whether the seed's route is cut — `stations-from-seed`'s `**Route:**` line, or a
+        station item already ticked (`seed_route.owed`). A proposed checklist is not a cut, and a
+        seed whose text cannot be read is a seed with no route cut."""
         try:
             text = journey_status._seed_text_path(Path(seed_path)).read_text(encoding="utf-8")
         except OSError:
-            return 0
-        return journey_status._checklist_counts(text)[1]
+            return False
+        return seed_route.owed(text, None) is not seed_route.RouteMove.CUT
+
+
+class Clock:
+    """The time now, for the one moment the queue records: when it ended."""
+
+    def now(self) -> str:
+        return datetime.now(timezone.utc).isoformat()
 
 
 def build_queue(state_path: str, *, notifier_command: str, engine_path: str) -> BuildIdea:
@@ -1936,6 +1975,7 @@ def build_queue(state_path: str, *, notifier_command: str, engine_path: str) -> 
         process_table=walk_stop.ProcessTable(),
         checkout=product_checkout.Checkout(),
         watcher=WalkWatcher(),
+        clock=Clock(),
     )
 
 
@@ -1959,6 +1999,41 @@ def _describe_line(planned: PlannedRow) -> str:
     if planned.refused:
         what = f"refused: {planned.refused}"
     return f"{planned.number}. {planned.move} — after {after} — {what}"
+
+
+def _launcher_failed(exit_code: int, errors: str) -> str:
+    """A failed row's reason: the launcher's exit status, then every line it wrote to stderr, in
+    order and joined. A launcher writes to stderr only to say why it failed, and the cause is not
+    always its last line: a launcher that wraps a refusal writes its own line after it — the walk
+    launcher's "the definition walk did not start", the skill launcher's "the … launch did not
+    start" — so keeping one line would keep the wrapper and lose the cause. A launcher that said
+    nothing reads its status alone. A Python traceback in it keeps only its last line, the
+    exception: the frames above it are the crash's place rather than its cause, and a reason is
+    also the queue's message, which a notifier may refuse once it is long."""
+    said = [line.strip() for line in _without_traceback_frames(errors.splitlines())
+            if line.strip()]
+    status = f"its launcher exited {exit_code}"
+    return f"{status}: {'; '.join(said)}" if said else status
+
+
+_TRACEBACK_HEADER = "Traceback (most recent call last):"
+
+
+def _without_traceback_frames(lines: list[str]) -> list[str]:
+    """`lines` with each traceback's header and indented frames dropped, so only the exception
+    line that ends it is left. A traceback chained under another ("During handling …") is
+    dropped the same way, its connecting sentence kept."""
+    kept: list[str] = []
+    in_traceback = False
+    for line in lines:
+        if line.strip() == _TRACEBACK_HEADER:
+            in_traceback = True
+            continue
+        if in_traceback and (not line.strip() or line[:1].isspace()):
+            continue
+        in_traceback = False
+        kept.append(line)
+    return kept
 
 
 def main(argv: list[str] | None = None) -> int:

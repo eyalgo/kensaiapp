@@ -25,6 +25,11 @@ the FDR is used as context when it exists.
 - **Halts with a report** instead of guessing or interviewing, using its own halt-report shape.
 - **Writes into the change folder** under the project's `journey/tobiishi/<YYYY-MM-DD>_<slug>/`, on the
   change branch.
+- **Folds a spec's blind review.** Given a project and a change key, the fold run reads the change
+  folder's `spec-review.md`, written by `change-blind-review`, fixes each finding in `change_spec.md`
+  or says there why it stands, marks the spec folded against the review, and commits that one file.
+  It leaves the review as it was, writes no halt report, and refuses without writing when the review
+  does not describe the spec it found. It is one round.
 
 ## File Structure
 
@@ -38,6 +43,10 @@ development-specs/
 │   ├── change_spec_template.preserving_docs.md
 │   ├── deferred_decisions_template.md
 │   └── halt_report_template.md
+├── scripts/                  # the fold run's program, tested beside it
+│   ├── fold.py
+│   ├── fakes.py
+│   └── test_fold.py
 └── evals/                    # behaviour evals, fixtures, and the trigger-eval set
 ```
 
@@ -46,6 +55,8 @@ development-specs/
 - `<CORE>/doctrine/flow/change_classification.md` — how a change is classified.
 - `<CORE>/doctrine/flow/step_outcome_contract.md` — what a flow step must report.
 - `<CORE>/tools/create_change_worktree.py` — run in Step 4 to create the change's branch and worktree.
+- `<CORE>/tools/seed_route.py` — writes and reads the folded mark the fold run leaves in a spec,
+  and refuses a review that does not describe the spec it found.
 
 ## When to Use
 

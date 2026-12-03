@@ -1,5 +1,5 @@
 ---
-version: "1.1.1"
+version: "1.2.0"
 ---
 
 # Swift — toolchain
@@ -179,18 +179,21 @@ new.
 
 ## Adding, pinning and locking a dependency
 
-- **A dependency is a decision, and the smallest one is none. A product departs from zero in its own
-  `docs/adr/`**, naming the dependency and the reason, because the departure is a decision that
-  outranks this packet (`languages/README.md` § Precedence). The floor's YAGNI rule
+- **A dependency is a decision, and the smallest one is none. A product that adds a package this packet
+  does not name records it in its own `docs/adr/`**, naming the dependency and the reason, because
+  that addition is a decision that outranks this packet (`languages/README.md` § Precedence). The floor's YAGNI rule
   (`<CORE>/doctrine/engineering/languages/developer_standards.md`, "YAGNI — implement what is needed now") means
   here: reach for the standard library, Foundation or the platform SDK before reaching for a package.
   SwiftPM's own documentation names the cost: "adding dependencies to a project has an associated
   coordination cost"
   (https://github.com/swiftlang/swift-package-manager/blob/swift-6.3.3-RELEASE/Sources/PackageManagerDocs/Documentation.docc/IntroducingPackages.md).
-  **Zero dependencies is this packet's default, and a package with no `dependencies:` at all is a
-  complete and legitimate shape.** On Apple platforms the packet names no third-party package: its
-  formatter and linter ship with the toolchain (`quality_gates.md`), its test framework ships with
-  the toolchain (`testing.md`), and its logger is the operating system's (`errors_logging.md`). A
+  **Zero dependencies besides its mock library is this packet's default.** A package with no
+  `dependencies:` at all is a complete and legitimate shape where no test needs a checked mock. On
+  Apple platforms the packet names one third-party package, its mock library, Mockable
+  (`testing.md`). The target that declares a port depends on Mockable, because `@Mockable` sits on
+  the port's protocol in that target, and a release build generates no mock from it. Its formatter
+  and linter ship with the toolchain (`quality_gates.md`), its test framework ships with the
+  toolchain (`testing.md`), and its logger is the operating system's (`errors_logging.md`). A
   product that also targets a platform without the `os` module has a logging decision to make, which
   may add a dependency (`errors_logging.md` § Logging).
 - **A dependency is added with SwiftPM, and the manifest is formatted afterwards.** `swift package
@@ -246,7 +249,8 @@ lists no advisory subcommand; its one audit command, `experimental-audit-binary-
 static-library binary artifact, not dependency advisories. A web search on 2026-09-23 found only
 third-party scanners, such as the Swift analyzer in OWASP Dependency-Check
 (https://jeremylong.github.io/DependencyCheck/analyzers/swift.html), and none that ships with the
-Swift toolchain or is published by the Swift project. The packet's default of zero dependencies also
-leaves such a gate nothing to scan. A product that takes dependencies records how it audits them in
+Swift toolchain or is published by the Swift project. The packet's default names one package, its
+mock library Mockable (`testing.md`), so such a gate would have that package and the packages it
+resolves to scan. A product that takes dependencies records how it audits them in
 its own `docs/nfdr.md`. The day one Swift product here does, that record is the evidence this
 section is revised against.

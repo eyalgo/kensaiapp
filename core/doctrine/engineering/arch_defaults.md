@@ -1,5 +1,5 @@
 ---
-version: "2.1.0"
+version: "2.2.1"
 ---
 
 # Architectural Defaults
@@ -95,10 +95,10 @@ only once that SDD has chosen it.
 
 **The dependency rule:** `domain` and `ports` reach no process, no network, no filesystem, no
 environment variable and no clock, by import or by call, through the standard library or any other;
-they neither read the clock nor wait on it. That is what makes every unit testable with fakes: no
-other path to the machine exists, so a test that hands fakes through the ports has handed in
+they neither read the clock nor wait on it. That is what makes every unit testable with doubles: no
+other path to the machine exists, so a test that hands a double in through each port has handed in
 everything the unit can touch (`testing_doctrine.md` § *A unit test hands its unit fakes and touches
-nothing real*).
+nothing real*, where "fake" means any double).
 
 **`domain` and `ports` import each other.** Where a language's units of packaging may not depend on
 each other in a cycle, as Rust's crates and Swift's targets may not, the two share one unit;
@@ -126,6 +126,6 @@ to whichever of the two states the rule it realizes.
 ## The Python overlay
 
 `arch_defaults_python.md` carries the Python spellings of the rules above — entity immutability,
-repository typing, and the exception base — the way `testing_python.md` carries `testing_doctrine.md`'s.
+repository typing, and the exception base — the way `languages/python/testing.md` carries `testing_doctrine.md`'s.
 It adds no rule this file does not state; if the two disagree about a rule, this file is right and the
 overlay is the copy.

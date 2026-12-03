@@ -33,7 +33,7 @@ def test_native_turn_discovers_then_loads_canonical_skill_and_preserves_permissi
             return {}
         def receive(self):
             return {'method': 'turn/completed', 'params': {'threadId': 'thread', 'turn': {'id': 'turn', 'status': 'completed', 'error': None}}}
-    assert run_skill(Server(), cwd=tmp_path, name='example', path=skill, roots=[skill.parent.parent], prompt='task', model='chosen-model', effort='high', add_dirs=['/product'], emit=events.append) == 0
+    assert run_skill(Server(), cwd=tmp_path, name='example', path=skill, roots=[skill.parent.parent], execution_context="Execution instructions.", prompt='task', model='chosen-model', effort='high', add_dirs=['/product'], emit=events.append) == 0
     methods = [method for method, _ in calls]
     assert methods.index('skills/extraRoots/set') < methods.index('thread/start') < methods.index('turn/start')
     thread = dict(calls)['thread/start']
@@ -42,8 +42,7 @@ def test_native_turn_discovers_then_loads_canonical_skill_and_preserves_permissi
     assert thread['approvalsReviewer'] == 'auto_review'
     assert thread['config']['sandbox_workspace_write']['writable_roots'] == ['/product']
     turn = dict(calls)['turn/start']
-    instructions = (Path(__file__).parents[1] / "prompts" / "codex_execution.md").read_text()
-    assert turn["input"][0] == {"type": "text", "text": instructions}
+    assert turn["input"][0] == {"type": "text", "text": "Execution instructions."}
     assert turn["input"][1] == {"type": "text", "text": "task"}
     assert {'type': 'skill', 'name': 'example', 'path': str(skill.resolve())} in turn['input']
     assert turn['effort'] == 'high'
@@ -57,7 +56,7 @@ def test_native_turn_refuses_missing_skill_before_start(tmp_path):
             assert method not in ('thread/start', 'turn/start')
             return {'data': []} if method == 'skills/list' else {}
     with pytest.raises(ProtocolError, match='not discovered'):
-        run_skill(Server(), cwd=tmp_path, name='missing', path=tmp_path/'SKILL.md', roots=[tmp_path], prompt='task', model=None, effort=None, add_dirs=[], emit=lambda event: None)
+        run_skill(Server(), cwd=tmp_path, name='missing', path=tmp_path/'SKILL.md', roots=[tmp_path], execution_context="Execution instructions.", prompt='task', model=None, effort=None, add_dirs=[], emit=lambda event: None)
 
 
 def test_stdio_keeps_notifications_arriving_before_response():
@@ -135,6 +134,8 @@ for line in sys.stdin:
     message = json.loads(line)
     if message["method"] == "turn/start":
         record["turn"] = message["params"]
+    if message["method"] == "skills/extraRoots/set":
+        record["roots"] = message["params"]["extraRoots"]
     # Recorded before answering: the runner terminates the server once the turn completes.
     with open({record_file!r}, "w") as out:
         json.dump(record, out)
@@ -227,3 +228,121 @@ def test_runner_uses_its_own_pinned_instructions_or_refuses_before_thread(tmp_pa
         assert events[0]["type"] == "turn.failed"
         assert "codex_execution.md" in events[0]["error"]
         assert not record_file.exists()
+
+
+def _root(folder: Path, *skills: str) -> Path:
+    """A skills root at `folder` holding one skill folder per name in `skills`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for name in skills:
+        (folder / name).mkdir()
+        (folder / name / "SKILL.md").write_text(f"---\nname: {name}\n---\n")
+    return folder
+
+
+def _host(tmp_path: Path) -> dict[str, Path]:
+    """A host whose skill roots hold the served names in two places, beside two that hold none."""
+    groups = tmp_path / "host" / "skills"
+    return {
+        "core": tmp_path / "host" / "core",
+        "flat": _root(tmp_path / "host" / ".claude" / "skills", "ad-hoc-plan", "other-flat"),
+        "architect": _root(groups / "architect" / ".claude" / "skills", "development-design"),
+        "developer": _root(groups / "developer" / ".claude" / "skills", "development-build"),
+        "tech-lead": _root(
+            groups / "tech-lead" / ".claude" / "skills", "development-plan", "ad-hoc-plan"
+        ),
+        "copy": _root(tmp_path / "run" / "copy", "development-plan", "ad-hoc-plan"),
+    }
+
+
+def test_a_served_root_leaves_out_every_root_holding_a_served_name(tmp_path):
+    from codex_skill_run import skill_roots
+
+    host = _host(tmp_path)
+    # Only a folder of the served root names a skill: a file beside them drops no root.
+    (host["copy"] / "notes").write_text("not a skill")
+    (host["developer"] / "notes").write_text("not a skill")
+    selected = host["copy"] / "development-plan" / "SKILL.md"
+
+    roots = skill_roots(host["core"], selected, host["copy"])
+
+    assert roots == [host[name].resolve() for name in ("copy", "architect", "developer")]
+
+
+def test_a_served_root_is_registered_when_the_skill_is_selected_elsewhere(tmp_path):
+    from codex_skill_run import skill_roots
+
+    host = _host(tmp_path)
+    selected = host["developer"] / "development-build" / "SKILL.md"
+
+    roots = skill_roots(None, selected, host["copy"])
+
+    assert roots == [host["developer"].resolve(), host["copy"].resolve()]
+
+
+@pytest.mark.parametrize("linked", ["served_root", "skill_path"])
+def test_a_served_root_reached_through_a_link_is_kept_once(tmp_path, linked):
+    from codex_skill_run import skill_roots
+
+    host = _host(tmp_path)
+    link = tmp_path / "link"
+    link.symlink_to(host["copy"], target_is_directory=True)
+    served = link if linked == "served_root" else host["copy"]
+    selected_root = link if linked == "skill_path" else host["copy"]
+
+    roots = skill_roots(host["core"], selected_root / "development-plan" / "SKILL.md", served)
+
+    assert roots.count(host["copy"].resolve()) == 1
+    assert roots == [host[name].resolve() for name in ("copy", "architect", "developer")]
+
+
+def test_without_a_served_root_the_roots_are_unchanged(tmp_path):
+    from codex_skill_run import skill_roots
+
+    host = _host(tmp_path)
+    selected = host["copy"] / "development-plan" / "SKILL.md"
+
+    roots = skill_roots(host["core"], selected)
+
+    assert roots == [
+        host[name].resolve()
+        for name in ("copy", "flat", "architect", "developer", "tech-lead")
+    ]
+
+
+def test_the_command_line_hands_the_served_root_to_the_registered_roots(tmp_path):
+    """The script's own command line. `codex` on `PATH` is the external boundary, faked as a real
+    executable that records what it receives."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    host = _host(tmp_path)
+    selected = (host["copy"] / "development-plan" / "SKILL.md").resolve()
+    record_file = tmp_path / "record.json"
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_codex = fake_bin / "codex"
+    fake_codex.write_text(
+        _FAKE_CODEX.format(
+            python=sys.executable, skill=str(selected), record_file=str(record_file)
+        ).replace('"name": "example"', '"name": "development-plan"')
+    )
+    fake_codex.chmod(0o755)
+
+    result = subprocess.run(
+        [sys.executable, str(Path(__file__).with_name("codex_skill_run.py")), "--json",
+         "--skill-name", "development-plan", "--skill-path", str(selected),
+         "--core-dir", str(host["core"]), "--served-root", str(host["copy"]), "task"],
+        cwd=tmp_path, env={**os.environ, "PATH": f"{fake_bin}{os.pathsep}{os.environ['PATH']}"},
+        capture_output=True, text=True,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    record = json.loads(record_file.read_text())
+    assert record["roots"] == [
+        str(host[name].resolve()) for name in ("copy", "architect", "developer")
+    ]
+    assert record["turn"]["input"][2] == {
+        "type": "skill", "name": "development-plan", "path": str(selected)
+    }

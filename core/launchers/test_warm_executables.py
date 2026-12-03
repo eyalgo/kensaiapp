@@ -1,4 +1,4 @@
-"""The `warm_executables` facility in `conftest.py`, checked against what it is for.
+"""The warm-stub facility in `testing.warm_executables`, checked against what it is for.
 
 Why the facility exists is `conftest.py`'s module docstring. What it must do, checked here: one
 warm file per distinct stub body, exec'd once while it is linked and never again;

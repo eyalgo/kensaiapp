@@ -18,9 +18,14 @@ Every refusal is printed and exits 1; nothing is written or moved on a refusal. 
 root, the git runner, today's date, the file port and the home folder are given to `run_command`,
 never derived; `main` alone builds them, so the checks are testable at their seams.
 
-Stdlib only, plus `<CORE>/tools/journey_names.py`, which owns a station slug's characters, and
-`<CORE>/tools/development_path.py`, which owns how a project card's `Product path:` line is read.
-Both are reached through this file's own path.
+Stdlib only, plus `<CORE>/tools/journey_names.py`, which owns a station slug's characters,
+`<CORE>/tools/development_path.py`, which owns how a project card's `Product path:` line is read,
+and `<CORE>/tools/seed_route.py`, which owns whether the seed's route is cut, reviewed blind and
+folded. All three are reached through this file's own path.
+
+`check` refuses a station on a route that still owes one of those three moves, unless the seed
+carries no `**Route:**` line and a station of it is parked: a route walked as far as a park before
+the marks existed is not a proposal.
 """
 
 from __future__ import annotations
@@ -38,8 +43,9 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parents[6] / "core" / "tools"))
 import development_path  # noqa: E402
 import journey_names  # noqa: E402
+import seed_route  # noqa: E402
 
-__version__ = "1.5.0"
+__version__ = "1.7.0"
 
 Git = Callable[[Path, list[str]], str]
 Today = Callable[[], datetime.date]
@@ -53,6 +59,17 @@ _PLACEHOLDER = re.compile(r"^<[^>]*>$", re.DOTALL)
 _PARTS = ("What it is", "Reached when", "Guardrail")
 _RAISED_SECTION = "Raised from downstream"
 _TRACKED_BY = "**Tracked by:**"
+
+
+# What `check` says when the seed's route still owes a move (`seed_route.owed`).
+_ROUTE_OWED = {
+    seed_route.RouteMove.CUT: ("the route is still the cutter's proposal — the seed carries no "
+                               "**Route:** line; stations-from-seed first"),
+    seed_route.RouteMove.REVIEW: ("the route has not been reviewed blind — stations-blind-review "
+                                  "first, as a fresh run"),
+    seed_route.RouteMove.FOLD: ("the route's blind review raised findings not yet folded — "
+                                "stations-from-seed first, to fold them"),
+}
 
 
 class Refused(Exception):
@@ -175,6 +192,13 @@ def _parked_for(folder: Path, slug: str, seed: str, *, files: Files) -> list[Pat
     )
 
 
+def _a_station_of_the_seed_is_parked(folder: Path, seed: str, *, files: Files) -> bool:
+    """Whether any station parked under `folder` was opened from `seed`, by
+    `seed_route.parked_of_seed` — the reading the walk makes, so the two never disagree."""
+    return any(seed_route.parked_of_seed(files.read(p), seed)
+               for p in _visible(folder, set(), files=files) if p.name.endswith(".md"))
+
+
 def check(root: Path, project: str, *, git: Git, files: Files) -> Next:
     """Refuse unless the journey lets a station open now; return the item it opens from.
 
@@ -193,7 +217,8 @@ def check(root: Path, project: str, *, git: Git, files: Files) -> Next:
         raise Refused(f"a change unit is open: {unit[0].name}")
 
     seed = _seed_name(seeds[0])
-    items = _route(_seed_text(seeds[0], files=files))
+    text = _seed_text(seeds[0], files=files)
+    items = _route(text)
     if not items:
         raise Refused("the route section lists no station — stations-from-seed first")
     unticked = [(n, line) for n, (ticked, line) in enumerate(items, 1) if not ticked]
@@ -208,6 +233,13 @@ def check(root: Path, project: str, *, git: Git, files: Files) -> Next:
     parked = _parked_for(j / "shukuba" / "parked", slug, seed, files=files)
     if len(parked) > 1:
         raise Refused(f"more than one parked station carries '{slug}': {', '.join(p.name for p in parked)}")
+    if seed_route.route_line(text) is not None or not _a_station_of_the_seed_is_parked(
+            j / "shukuba" / "parked", seed, files=files):
+        review = (j.parent / "docs" / seed_route.REVIEW_FOLDER
+                  / f"{seed}{seed_route.REVIEW_SUFFIX}")
+        owed = seed_route.owed(text, files.read_text(review))
+        if owed is not None:
+            raise Refused(_ROUTE_OWED[owed])
     # Only the journey an open writes. The instance's one checkout is shared by every project's
     # walk, so another project's edit in flight is not ours to refuse on.
     if git(root, ["status", "--porcelain", "--", str(j.relative_to(root))]).strip():
@@ -350,7 +382,12 @@ def run_command(
             if nxt.parked is not None:
                 print(f"Parked: {nxt.parked.relative_to(root)}")
         elif args.command == "apply":
-            station = files.read(args.station)
+            try:
+                station = files.read(args.station)
+            except OSError as failure:
+                raise Refused(
+                    f"cannot read the station file {args.station}: {failure.strerror}"
+                ) from failure
             print(apply(root, args.project, station, git=git, today=today, files=files))
         else:
             old, new = take_up(root, args.project, git=git, files=files)

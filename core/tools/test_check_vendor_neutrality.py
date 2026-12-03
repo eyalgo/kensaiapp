@@ -324,16 +324,34 @@ def test_docstring_states_the_record_exclusion_and_its_ground():
     assert "live-versus-retired" in cvn.__doc__
 
 
-def _is_one_of_the_three_record_shapes(relative: str) -> bool:
-    """Decision 5's three shapes, written out here rather than borrowed from `cvn._is_record`, so
+def _is_one_of_the_record_shapes(relative: str) -> bool:
+    """Decision 5's four shapes, written out here rather than borrowed from `cvn._is_record`, so
     the live test below checks the exclusion against the rule instead of against itself."""
     parts = Path(relative).parts
     name = parts[-1]
+    directories = "/" + "/".join(parts[:-1]) + "/"
     return (
         "evidence" in parts[:-1]
         or name == "code-integrity-report.md"
         or ("references" in parts[:-1] and name.endswith("_ratification_verdict.md"))
+        or "/docs/trail/" in directories
     )
+
+
+@pytest.mark.parametrize(
+    ("relative", "is_record"),
+    [
+        ("core/mcp/docs/trail/prd/self_answer-1.md", True),
+        ("core/example/docs/trail/companion.md", True),
+        ("core/example/trail/live.md", False),
+        ("core/example/docs/trail.md", False),
+        ("core/example/docs/live.md", False),
+    ],
+)
+def test_a_products_docs_trail_is_a_record_and_a_bare_trail_is_not(relative, is_record):
+    """A product's `docs/trail/` holds what its definition runs retired, so it is a record. A bare
+    `trail/` folder, or a file named `trail.md`, may be live and stays scanned."""
+    assert cvn._is_record(relative) is is_record
 
 
 def test_over_the_live_tree_the_exclusion_drops_records_and_only_records():
@@ -354,7 +372,7 @@ def test_over_the_live_tree_the_exclusion_drops_records_and_only_records():
     record_only = tracked_before_record_exclusion - tracked_now
 
     assert record_only, "the record exclusion dropped nothing from the live tree"
-    not_records = sorted(p for p in record_only if not _is_one_of_the_three_record_shapes(p))
+    not_records = sorted(p for p in record_only if not _is_one_of_the_record_shapes(p))
     assert not not_records, f"the exclusion dropped files that are not records: {not_records}"
 
 
@@ -554,20 +572,19 @@ def test_load_allowlist_rejects_an_entry_with_a_blank_reason(tmp_path):
         load_allowlist(allowlist)
 
 
-def test_main_fails_on_a_malformed_allowlist_rather_than_trusting_it(tmp_path, monkeypatch):
+def test_main_fails_on_a_malformed_allowlist_rather_than_trusting_it(tmp_path):
     """Task 2's intent is that the *checker* fails on a malformed allowlist, not only the loader
     called in isolation — a run that swallowed the error would silently trust the file."""
     repo = _repo(tmp_path)
     _commit_file(repo, "core/tools/a.py", "clean\n")
     allowlist = repo / "allow.json"
     allowlist.write_text(json.dumps({"core/tools/a.py:1": ""}), encoding="utf-8")
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", allowlist)
 
     with pytest.raises(ValueError):
-        cvn.main(["--repo", str(repo), "--quiet"])
+        cvn.main(["--repo", str(repo), "--quiet"], allowlist_path=allowlist)
 
 
-def test_main_refuses_an_ambiguous_anchor_rather_than_running_past_it(tmp_path, monkeypatch):
+def test_main_refuses_an_ambiguous_anchor_rather_than_running_past_it(tmp_path):
     """Task 1's fourth behaviour has to reach a *run*. `apply_allowlist` raising proves the check
     exists; only driving `main()` proves the checker stops on it instead of reporting around it,
     and naming both lines is what makes the refusal actionable rather than merely loud."""
@@ -582,10 +599,9 @@ def test_main_refuses_an_ambiguous_anchor_rather_than_running_past_it(tmp_path, 
     allowlist.write_text(
         json.dumps({"core/doctrine/a.md:system/projects/alpha": "reason"}), encoding="utf-8"
     )
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", allowlist)
 
     with pytest.raises(ValueError) as exc_info:
-        cvn.main(["--repo", str(repo), "--quiet"])
+        cvn.main(["--repo", str(repo), "--quiet"], allowlist_path=allowlist)
 
     message = str(exc_info.value)
     assert "core/doctrine/a.md" in message
@@ -748,41 +764,37 @@ def _allowlist_with_no_entries(repo: Path) -> Path:
     return path
 
 
-def test_main_returns_zero_on_a_clean_tree(tmp_path, monkeypatch):
+def test_main_returns_zero_on_a_clean_tree(tmp_path):
     repo = _repo(tmp_path)
     _commit_file(repo, "core/tools/a.py", "clean\n")
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", _allowlist_with_no_entries(repo))
 
-    assert cvn.main(["--repo", str(repo), "--quiet"]) == 0
+    assert cvn.main(["--repo", str(repo), "--quiet"], allowlist_path=_allowlist_with_no_entries(repo)) == 0
 
 
-def test_main_returns_one_when_a_hit_is_found(tmp_path, monkeypatch):
+def test_main_returns_one_when_a_hit_is_found(tmp_path):
     repo = _repo(tmp_path)
     _commit_file(repo, "core/doctrine/a.md", "system/projects/alpha/journey/x.md\n")
     (repo / "system" / "projects" / "alpha").mkdir(parents=True)
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", _allowlist_with_no_entries(repo))
 
-    assert cvn.main(["--repo", str(repo), "--quiet"]) == 1
+    assert cvn.main(["--repo", str(repo), "--quiet"], allowlist_path=_allowlist_with_no_entries(repo)) == 1
 
 
-def test_main_returns_one_when_only_a_stale_allowlist_entry_is_found(tmp_path, monkeypatch):
+def test_main_returns_one_when_only_a_stale_allowlist_entry_is_found(tmp_path):
     repo = _repo(tmp_path)
     _commit_file(repo, "core/tools/a.py", "clean\n")
     allowlist = repo / "allow.json"
     stale_entry = {"core/doctrine/gone.md:1": "no longer real"}
     allowlist.write_text(json.dumps(stale_entry), encoding="utf-8")
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", allowlist)
 
-    assert cvn.main(["--repo", str(repo), "--quiet"]) == 1
+    assert cvn.main(["--repo", str(repo), "--quiet"], allowlist_path=allowlist) == 1
 
 
-def test_main_prints_each_hit_and_the_totals(tmp_path, monkeypatch, capsys):
+def test_main_prints_each_hit_and_the_totals(tmp_path, capsys):
     repo = _repo(tmp_path)
     _commit_file(repo, "core/doctrine/a.md", "system/projects/alpha/journey/x.md\n")
     (repo / "system" / "projects" / "alpha").mkdir(parents=True)
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", _allowlist_with_no_entries(repo))
 
-    exit_code = cvn.main(["--repo", str(repo)])
+    exit_code = cvn.main(["--repo", str(repo)], allowlist_path=_allowlist_with_no_entries(repo))
 
     out = capsys.readouterr().out
     assert exit_code == 1
@@ -790,18 +802,17 @@ def test_main_prints_each_hit_and_the_totals(tmp_path, monkeypatch, capsys):
     assert "1 hits, 0 stale allowlist entries" in out
 
 
-def test_main_prints_a_clean_message_when_nothing_is_found(tmp_path, monkeypatch, capsys):
+def test_main_prints_a_clean_message_when_nothing_is_found(tmp_path, capsys):
     repo = _repo(tmp_path)
     _commit_file(repo, "core/tools/a.py", "clean\n")
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", _allowlist_with_no_entries(repo))
 
-    exit_code = cvn.main(["--repo", str(repo)])
+    exit_code = cvn.main(["--repo", str(repo)], allowlist_path=_allowlist_with_no_entries(repo))
 
     assert exit_code == 0
     assert "clean" in capsys.readouterr().out
 
 
-def test_main_names_each_stale_entry_in_its_report(tmp_path, monkeypatch, capsys):
+def test_main_names_each_stale_entry_in_its_report(tmp_path, capsys):
     """Reached-when 5 — the stale-entry *report* is kept, not just the exit code. A durable key
     makes a stale entry more meaningful, not redundant: it stops being drift and starts being
     evidence that the thing it excused has changed, which a reader can only act on if the report
@@ -812,9 +823,8 @@ def test_main_names_each_stale_entry_in_its_report(tmp_path, monkeypatch, capsys
     allowlist.write_text(
         json.dumps({"core/doctrine/gone.md:an-anchor": "no longer real"}), encoding="utf-8"
     )
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", allowlist)
 
-    exit_code = cvn.main(["--repo", str(repo)])
+    exit_code = cvn.main(["--repo", str(repo)], allowlist_path=allowlist)
 
     out = capsys.readouterr().out
     assert exit_code == 1
@@ -1353,12 +1363,46 @@ def test_a_product_inside_a_vendored_root_is_refused(tmp_path):
         cvn._shipped_roots(repo)
 
 
-def test_fix_never_rewrites_a_shipped_projects_tests(tmp_path, monkeypatch):
+def test_fix_never_rewrites_a_shipped_projects_tests(tmp_path):
     """Its tests are the product's own and their names are real — not stand-ins."""
     repo = _shipped_repo(tmp_path)
     _commit_file(repo, "products/widget/tests/test_w.py", "# from gadget-old, built in kensaiapp-quill\n")
     seen = []
-    monkeypatch.setattr(cvn, "repair", lambda r, hits, *a: seen.extend(hits) or cvn.Repair())
-    monkeypatch.setattr(cvn, "ALLOWLIST_PATH", tmp_path / "none.json")
-    cvn.main(["--repo", str(repo), "--fix", "--quiet"])
+    fixer = lambda r, hits, *a: seen.extend(hits) or cvn.Repair()
+    cvn.main(["--repo", str(repo), "--fix", "--quiet"], allowlist_path=tmp_path / "none.json", repairer=fixer)
     assert seen == []
+
+
+_TRACKED = "- **Tracked by:** `mcp \u00b7 nemawashi \u00b7 2026-11-26_a-seed-watching-this-item`"
+
+
+def test_a_companions_tracked_by_line_may_name_its_seed():
+    """The open-issues templates require a `Tracked by:` line naming the watching seed's triple,
+    and shukuba-open reads it, so a companion under `core/` may carry one (owner, 2026-12-02)."""
+    assert scan_text("core/tools/docs/architecture_open_issues.md", _TRACKED, set()) == []
+
+
+def test_a_companions_other_lines_still_may_not_name_a_seed():
+    line = "- **What it blocks:** `mcp \u00b7 nemawashi \u00b7 2026-11-26_a-seed-watching-this-item`"
+    hits = scan_text("core/tools/docs/architecture_open_issues.md", line, set())
+    assert [h.kind for h in hits] == ["journey-stem"]
+
+
+def test_a_tracked_by_line_outside_a_companion_is_still_a_hit():
+    hits = scan_text("core/tools/docs/nfdr.md", _TRACKED, set())
+    assert [h.kind for h in hits] == ["journey-stem"]
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- **Tracked by:** journey/nemawashi/unpicked/2026-11-26_a-seed.md",
+        "  - **Tracked by:** 2026-11-26_a-seed.md",
+        "- **Tracked by:** `mcp \u00b7 nemawashi \u00b7 2026-11-26_a`; station journey/shukuba/2026-11-27_b.md",
+    ],
+    ids=["path", "bare-stem", "second-pointer"],
+)
+def test_a_tracked_by_line_that_is_not_only_a_triple_is_still_a_hit(line):
+    """The templates allow the seed's triple there and never a path, which a pick or a retire moves."""
+    hits = scan_text("core/tools/docs/architecture_open_issues.md", line, set())
+    assert [h.kind for h in hits] == ["journey-stem"]

@@ -1,6 +1,6 @@
 # TypeScript skeleton tree
 
-What `core/launchers/product-skeleton/launcher.sh` will copy wholesale into a TypeScript
+What `core/tools/kensai/entrypoints/product-skeleton/launcher.sh` will copy wholesale into a TypeScript
 product before any product-specific code exists — the frame every TypeScript product here
 always needs and never varies. Every choice below traces to
 `core/doctrine/engineering/languages/typescript/<file>.md`, which is that language's packet, and
@@ -125,7 +125,7 @@ product-free spelling for it — flagged here rather than presented as doctrine:
 ## The placeholder this tree carries
 
 One token, `__PROJECT__`, wherever the product's own name belongs.
-`core/launchers/product-skeleton/launcher.sh` replaces it with the project card's `Package slug:`
+`core/tools/kensai/entrypoints/product-skeleton/launcher.sh` replaces it with the project card's `Package slug:`
 when it copies this tree — in file contents and in path names alike. It substitutes nothing else,
 and that this tree invents no second token is held by `core/tools/test_skeleton_trees.py` rather
 than by the launcher: the trees are ours, so the check belongs where they are authored rather than

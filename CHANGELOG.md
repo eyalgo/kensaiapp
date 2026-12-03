@@ -11,6 +11,261 @@ clone of the release before must act, the release says so first, under *Upgradin
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-03
+
+### Upgrading from 0.6.0
+
+- The doctor and the install list moved into `onboarding/`: `core/tools/doctor.sh` is now
+  `onboarding/doctor.sh`, and the `Brewfile` at the root is now `onboarding/Brewfile`. Nothing is left
+  at the old paths. Type `/bin/bash onboarding/doctor.sh`, and `brew bundle --file onboarding/Brewfile`.
+- In your own `.providers.toml`, add five entries under `[steps]`, as `.providers.toml.example` now
+  has them: `route`, `route-review`, `route-fix`, `spec-review` and `spec-fold`, each naming a provider
+  (the example names `claude`). A `walk` or `change` whose `.providers.toml` lacks an entry it needs
+  is refused.
+- Type `core/tools/kensai/entrypoints/product-skeleton/launcher.sh <project>` in place of
+  `core/launchers/product-skeleton/launcher.sh <project>`. The old folder is gone.
+- A change designed under 0.6.0 and not yet planned needs a `**Needs a plan:**` line in its
+  `change_design.md`, reading `yes — <why>` or `no — <why>`, before it walks on. Without it the walk
+  halts at the plan step with `missing-plan-verdict`, and the halt report gives the two lines to add.
+- `tobiishi-seal` now takes a change to `main` only with the record of the close's whole-suite run,
+  unless the project card reads `Test command: none`. A seal you launch by hand on any other card
+  refuses with `deliver-precondition-failed`: walk the change instead, and its close hands the seal
+  the record.
+- `core/tools/gate_suite.py run` now needs `--step close`. A call by hand without it is refused.
+- The test-isolation checker moved to `core/tools/testing/check_test_isolation.py`, and the pytest
+  guard module to `core/tools/testing/pytest_guardrails.py`. Nothing is left at the old paths. Where
+  you load the guards by hand, type `-p testing.pytest_guardrails`.
+- `git commit` now refuses a staged Python test under `core/`, `.claude/`, `skills/` or `system/` that
+  patches the code it tests or builds a mock with no spec: `mock.patch`, `patch.object`, a
+  `monkeypatch.setattr` or `monkeypatch.delattr` aimed at a module outside `testing/`, or a bare
+  `Mock()` or `MagicMock()`. The whole file is read each time it is staged. Hand the double in through
+  the unit's inputs, build it with `create_autospec(<class>, spec_set=True, instance=True)`, and set
+  the environment with `monkeypatch.setenv`. A line that patches nothing of the code under test is
+  excused with `test-isolation: allowed — <reason>` on that line.
+- For a product kept in its own repository, add `CHANGELOG.md merge=union` to its root
+  `.gitattributes`, as the skeleton launcher now does for a new one, so a seal does not stop on a
+  changelog conflict.
+
+### Added
+
+- **`onboarding/setup.sh` checks a clone and sets it up.** Run from the clone's root,
+  `/bin/bash onboarding/setup.sh` works on a Mac and asks before each change, in one fixed order: the
+  tools KensaiApp runs on (offering Homebrew where it is missing), the providers file, the commit
+  hooks, the tools a project in the clone needs, the security scanners, the journey server and
+  ka-telemetry. For the providers file it offers Claude Code for every step, Codex wherever a step can
+  run on it, or a copy of the example. It never writes over a file the clone holds, and it ends set
+  up, set up without the parts you declined, or stopped; running it again picks up where it stopped.
+- `/bin/bash onboarding/setup.sh --unattended` runs on a Mac or on Linux with no one to answer, as in
+  CI. It asks nothing and installs nothing. It stops when a required tool is missing or too old;
+  otherwise it writes `.providers.toml` from the example when the clone has none, switches on the
+  commit hooks when none are set, and names what it left out. Exit 0 means finished, 1 stopped and 2
+  a usage error.
+- **The journey server, `kensaiapp`.** An MCP server that a Claude Code or Codex session talks to
+  over standard input and output. Add it from the instance root with
+  `claude mcp add kensaiapp -- core/tools/locked_python.sh core/mcp/kensaiapp_server.py`, or the same
+  line with `codex`; the header of `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py` also gives a
+  line that adds it for every session, and `onboarding/setup.sh` offers to add it. Its tools show as
+  `mcp__kensaiapp__<tool>`, and each takes a project's name; the instance root may be left out.
+- The server reads: `read_journey` returns a project's picked seed and its stations, the trail and
+  each open station's *Reached when*; `read_change_step` returns the steps a change walk is waiting
+  on; `read_walk_states` returns where each of the project's four walks stands and the next moves of
+  its latest refine report. It asks for journey moves: one `ask_` tool per move of the PM, the
+  Principal PM and the Scrum Master, such as `ask_shukuba_retire`, which starts the move's skill
+  under the seat's agent and returns `started` or `refused` without waiting for the run. It starts
+  the owner's launchers: `start_walk`, `start_change`, `start_build_idea`, `start_product_docs`,
+  `start_prd_and_finish_line`, `stop_launcher` and `preview_launcher`, which returns a launcher's
+  `--dry-run`. The server's own process writes no file in a journey folder.
+- `--role pm`, `--role principal-pm` or `--role scrum-master` at the end of the add line limits the
+  server to the reading tools and that seat's moves; any other role gets the reading tools alone.
+  Inside a launched run, one that carries `KENSAIAPP_SEAT`, the server lists no tool.
+- The server serves the Tech Lead's two skills, `development-plan` and `ad-hoc-plan`, through the
+  MCP skills extension. A Claude Code session shows them as `kensaiapp:development-plan` and
+  `kensaiapp:ad-hoc-plan`. If they do not appear, start a session once with
+  `MCP_PROTOCOL_NEGOTIATION=auto`. The change chain's plan step reads the two skills from a copy the
+  agent runner fetches from the server, checked against the listing's SHA-256 and size, so a server
+  that fails to start stops the plan step.
+- **The spec is reviewed blind.** `change` and `walk` run two new steps after `specs`: `spec-review`
+  runs `change-blind-review`, a Product Owner skill that reads `change_spec.md` as a fresh run and
+  writes `spec-review.md` with a `**Findings:**` line; `spec-fold` runs `development-specs
+  <project> <key>`, which fixes each finding in the spec or says why it stands and marks the spec
+  `**Review folded:**`. Each step runs only while the spec owes it. A finding never halts the change,
+  and the folded spec is not reviewed again.
+- **The small lane.** `tobiishi-open` writes `**Lane:** small` or `**Lane:** full` into every change
+  request, judged by six clauses in `core/doctrine/flow/development_flow.md` § *The small lane*; size
+  is not one of them. A small change skips the spec, its review and fold, design, plan, QA's step and
+  the audit, and walks implementation, the changelog step, code integrity, security, the close and
+  the seal. Code integrity reports a `Lane check:` line, and where it finds the change not small the
+  chain relabels it `full` and goes on from the spec step without stopping. A sealed small change
+  leaves `files_and_lines.md`, the files and lines it touched. `tobiishi-open` now runs on Opus.
+- **A project card's `Unit-tier command:`** names the command that runs the unit tests alone.
+  `product-card` writes it from the testing guide and the skeleton frame of the card's language, for
+  Python (through `uv run`), Rust and TypeScript, and keeps `none` otherwise, saying why. On a card
+  that names one, every suite run a planned task makes runs that command instead of the whole suite,
+  and each landing commit carries a `Gate command:` line. `core/tools/gate_suite.py unit-tier` prints it.
+- `core/tools/seed_route.py` reads and writes a seed route's marks and a spec's fold mark. From the
+  command line, `owed <seed> [<review>]` prints which route move is still owed, `mark` writes the
+  seed's `**Route:**` line, `digest` prints the route's digest and `current` says whether a review
+  describes the route as it stands.
+- `core/tools/seat.py <seat> [<seat> ...]` says whether a run holds a seat, from the stamp its
+  launcher wrote as `KENSAIAPP_SEAT`: exit 0 for a seat named, 1 for another, 2 for no stamp. Every
+  skill limited to one seat opens its `## Posture` by running it. A launched run passes or halts on
+  the stamp; only a run no launcher stamped, such as a `<role>:` session, still judges its posture.
+- `core/tools/locked_python.sh core/tools/kensai/entrypoints/security_register.py <commit>` prints a
+  commit's security evidence register: each `security-report.md` the commit holds, listed under the
+  NIST SSDF (SP 800-218) controls it is evidence of, from the catalogue `ssdf_catalogue.toml` beside
+  it (PW.4.4, PW.7.2 and RV.1.1). A check that did not run is not evidence: a line saying a check
+  did not run or was skipped withholds that check alone, so a skipped dependency audit does not cost
+  a report its `osv-scanner` evidence. Each `Evidence:` statement it prints says that rule. It writes
+  nothing.
+- The product skeleton launcher places a Rust binary crate for a units-table row of the Kind
+  `binary crate`: a `Cargo.toml` depending on every Rust `crate` unit in the table, and `src/main.rs`.
+  The Rust frame now holds the library and the binary as two crates, in `crates/<slug>/` and
+  `crates/<slug>-app/`.
+- The product skeleton launcher places a Shell tree for a product that declares `Shell`:
+  `tests/run.sh`, one harness test in `tests/unit/` to delete once the product has a real one, and an
+  empty `tests/e2e/`. Run the unit tests with `bash tests/run.sh tests/unit`.
+- The instance root holds `.gitattributes`, which gives every `CHANGELOG.md` git's `union` merge, so
+  a merge where a branch and `main` both add entries keeps both instead of stopping.
+- When a definition walk ends with the project's setup seed all ticked and committed, the chain
+  starts the Scrum Master's `nemawashi-retire` for the project, once. If the start fails it says so,
+  and `core/launchers/skill/launcher.sh nemawashi-retire <project>` starts it by hand.
+- `core/tools/` holds two packages laid out as ports and adapters: `kensai` (`domain`, `ports`,
+  `adapters`, `entrypoints`) and `testing` (`fakes`, `contracts`). `kensai.ports` defines
+  `ProcessRunner`, `Clock`, `FileSystem`, `Git`, `Environment`, `Notifier` and `Http`, each with a
+  real adapter in `kensai.adapters`; a hand-written fake is checked against the real adapter by a
+  contract suite in `testing.contracts`.
+- A test filed under `tests/unit/` in `core/tools/`, `core/launchers/` or `core/mcp/` fails with
+  `RealResourceInUnitTest` when it starts a process, calls `time.sleep` or connects on loopback, and
+  the message names the port to use instead. Only the test's folder decides it. The refusal is not an
+  `Exception`, so a test cannot catch it, and no fixture, hook or wrapper can stand in for the
+  sandbox.
+- Every test in KensaiApp's own suites runs under one time limit of 300 seconds, set once in
+  `core/pytest.ini` through `pytest-timeout` 2.4.0. A run stops before any test when the plugin is
+  not loaded or a test would run under another limit. Run the suites through `uv run --locked`.
+- `pyproject.toml` declares PyYAML 6.0.4, so `import yaml` works under `uv run --locked` from the
+  instance root.
+- Two commit checks guard the code layout. `core/tools/unmoved_modules.md` lists every Python and
+  shell module under `core/tools/`, `core/launchers/` and `.claude/hooks/` that sits outside
+  `core/tools/kensai/` and `core/tools/testing/`, and only shrinks: the `pre-commit` hook and a new
+  `pre-merge-commit` hook refuse a commit or merge that adds an unlisted module there, gets the
+  queue's counts wrong or carries a listed module's content off it. A listed module may be edited
+  where it stands. A second check refuses a journey-server file below `core/tools/kensai/`, since the
+  server lives in `core/mcp/`.
+- The empty home a product's suite gets on your Mac carries Selenium Manager's driver folder,
+  `~/.cache/selenium`, across, as it carries Playwright's browsers. Set `SE_CACHE_PATH` to keep the
+  drivers elsewhere.
+- `.providers.toml.example` lists the entries that run only on Claude once, under
+  `# Entries that run only on Claude:` near its top. The setup script's Codex choice reads that list.
+
+### Changed
+
+- **A walk cuts its own route.** Before it opens a station, a walk runs `stations-from-seed`, then
+  `stations-blind-review` as a fresh run, then `stations-from-seed` again to fold the review when it
+  raised findings. `stations-from-seed` marks the route `**Route:** cut <date> — <digest>`, and
+  `shukuba-open` refuses to open a station while the route is uncut, unreviewed or holds unfolded
+  findings. `launcher.sh stations-from-seed <project> [<review-path>]` folds a named review.
+- **The close runs the whole suite.** A `change` or `walk` runs the project card's whole
+  `Test command:` once, at the close, on the card as `main` has it, in a throwaway copy of the change
+  branch's tip. It stops with `close-suite-red`, naming up to ten failing tests and the log
+  `system/logs/close-suite-<project>-<key>.log`, with `environment-not-ready` or with
+  `suite-unavailable`. No other step runs the whole suite: implementation, code integrity, security,
+  `dependency-repair`, `tobiishi-seal` and the refactoring skills run only the tests that reach the
+  change. `--gate-owners-mac` now runs the close's suite on the owner's Mac.
+- **The plan step runs only when the design asks for it.** `development-design` writes
+  `**Needs a plan:** yes — <why>` or `no — <why>` in every `change_design.md`. On `no` the chain
+  passes the plan step, and the steps after it read the design where they read `tl_instruction.md`.
+- **Products without an SDD.** `product-fdr` now needs only the PRD, `product-architecture` only the
+  FDR, and `product-card` and `seeds-from-product-docs` none of the SDD, the decision records, the
+  FDR or the NFDR; each reads the SRS and SDD where present, and the PRD, the finish line and the
+  card's `Source material:` otherwise. Without an SDD, `product-architecture` asks you only about
+  choices that set the product's shape or carry a cost, a risk or a limit, and decides the rest. The
+  product skeleton launcher builds such a product from its card alone, placing each language at the
+  folder `Language roots:` names.
+- **Stand-in answers are marked.** `companion-self-answer` ends every answer it writes with
+  `(stand-in answer, not the owner's)`, and `companion-answer` ends yours with `(owner's answer)`.
+  `companion-answer` counts stand-in slots apart and walks only yours. The skills that fold a
+  companion cite a stand-in answer as the stand-in's, never as yours, and a slot with neither ending
+  as "who gave it unknown".
+- The skills that write or walk an open-issues companion no longer put three kinds of item to you:
+  file housekeeping, KensaiApp's own rules, and a technical choice another step owns.
+  `companion-self-answer` answers them, and `companion-answer` lists them apart for you to answer if
+  you choose. A question about what the product does for its user is still yours.
+- A definition walk keeps the setup seed's checklist true to the documents on disk: a document's
+  line is ticked when the document is present with no open-issues companion, and unticked
+  otherwise. The setup seed opens no station, and under `Definition: full` it holds the FDR, the ADR
+  and the NFDR as stations 6 and 7. `project-setup` starts `product-docs` when you choose everything,
+  writing PRD through NFDR in one run.
+- A definition walk goes on to the next document when a self-answer round leaves every item for
+  you, even on the last allowed round, instead of ending on your question or running a rewrite with
+  nothing to fold.
+- `product-card` writes a test run into `Test command:` only once the run can find a test; a run over
+  a folder holding only `.gitkeep` stays out until a test lands there, and `shukuba-refine` then names
+  a `re-run the card` move. A Python product's `Test command:` runs through `uv run`.
+- The doctor sorts tools into Required (uv, git, and `claude` or `codex`, one being enough), Needed by
+  the product (podman, tart, and Chromium where a project has behaviour scenarios) and Optional (the
+  three scanners). It exits 1 only when a required tool is missing or too old.
+- `development-implementation` is split by phase: `SKILL.md` holds the orchestration, and each
+  phase's thinking is a prompt under its `prompts/`. A resumed run checks only the finished tasks no
+  earlier resumed run checked, a run with no task left to build finishes its close rather than
+  pausing, and a case named as not delivered stays named until a test delivers it.
+- `build-idea` starts a `walk the next change` row that an owner's-act row names in its After, and a
+  failing launcher's row now quotes what the launcher wrote to stderr. The kensaiapp pane names each
+  change's lane, lists every change opened for a station, and drops from WAITING ON YOU a stopped
+  queue you already dealt with.
+- The Tech Lead's planning prompt moved into `development-plan` as `prompts/plan.md`, and
+  `ad-hoc-plan` reads it there.
+- Every unattended skill passes the launch's reasoning effort to the commit builder, so its commits
+  carry the `Reasoning-Effort:` trailer the launch named.
+- `project-setup` writes a card's `Source material:` line as the owner's answers to its interview
+  with the date, and no file path.
+- The testing doctrine states how a test at layer 2 or 5 waits: on the event, never a sleep, with the
+  suite's one hang limit as its only deadline. Below end-to-end, a test's double is the language's
+  checked mock (`create_autospec`, Vitest's `vi`, `mockall`, Mockable), and a hand-written fake is
+  allowed only where a language has none or for a port that keeps state or drives time.
+- Each language's testing guide files tests by layer in `tests/unit/`, `tests/integration/`,
+  `tests/application/`, `tests/ui/` and `tests/e2e/` where its tooling allows, says where the suite's
+  hang limit is set, and gives a command that runs the unit tests alone. Python's rules moved to
+  `core/doctrine/engineering/languages/python/testing.md`.
+- `core/doctrine/governance/talking_to_the_owner.md` rule 4: when the next thing is a journey move, a
+  reply names the owner's command that carries it, such as the walk, and what it will do.
+- The developer's loader says the skill governs a launched run; propose → approve, a suite run after
+  every change and the six-part answer bind only an interactive session.
+
+### Removed
+
+- The `red-suite` and `missing-suite` halts. The developer's closing marker carries no `Suite:`,
+  `Environment:` or `Failing:` line, and a red marker no longer launches `dependency-repair`.
+- `core/prompts/tech_lead_create_tl_instruction.md`. Its body is `development-plan`'s
+  `prompts/plan.md`.
+- `gh` is no longer among the tools the doctor checks or the Brewfile installs.
+
+### Fixed
+
+- On a Mac whose `git` is Apple's `/usr/bin/git`, a test under `core/` and a product's suite run on
+  your Mac no longer start an Xcode licence check before every git call, which could push a git-heavy
+  test past its time limit.
+- `commit_builder.py commit` no longer refuses a versioned file moved with `git mv` and then grown
+  past git's rename pairing with "new artifact starts at 1.0.0".
+- `git commit`'s test-isolation check reads a test holding a form feed or `\u2028` on the right
+  lines.
+- A test session of KensaiApp's own suites no longer errors before its first test on a machine with
+  no `git` on `PATH`.
+- The product skeleton launcher refuses, writing nothing, a Rust `crate` or `binary crate` unit at
+  the product root and any `crate`, `binary crate` or `package` unit whose Unit cell ends in `.`,
+  which it used to place as half a crate. Its refusals name what is in the way: a `docs` that is a
+  file or a broken link, a missing or empty `Product path:`, and a `Product path:` naming a file,
+  trailing slashes included.
+- `product-card` now writes the `Language roots:` line, from an ADR decision record or the SDD's § 3.
+- A change moved from the small lane to the full lane, whose seal stopped partway, no longer walks
+  on as small when started again. A small change whose product is its own repository now seals
+  fully, instead of stopping with the product merged and the instance not.
+- A walk's `route-fix` step names the review it should fold, rather than folding none and halting;
+  where it cannot, it halts with `no-review-to-hand`.
+- `shukuba-open apply` refuses an unreadable `--station` file with one line, not a traceback.
+- Two runs launched at once from one pin each read their own settings.
+- The `run-skill-evals` workflow saves an answer-only run's whole answer to `outputs/answer.md`, the
+  eval viewer shows it, and both grading tiers grade that run on it.
+
 ## [0.6.0] - 2026-11-16
 
 ### Upgrading from 0.5.1
@@ -696,7 +951,11 @@ clone of the release before must act, the release says so first, under *Upgradin
 - The first release: the shared core, the roles, the skills, the tools, the launchers, the hooks and
   the templates a fresh clone needs, with two example projects, tracker17 and swe-benchmark-poc.
 
-[unreleased]: https://github.com/eyalgo/kensaiapp/compare/v0.4.0...HEAD
+[unreleased]: https://github.com/eyalgo/kensaiapp/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/eyalgo/kensaiapp/compare/v0.6.0...v0.7.0
+[0.6.0]: https://github.com/eyalgo/kensaiapp/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/eyalgo/kensaiapp/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/eyalgo/kensaiapp/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/eyalgo/kensaiapp/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/eyalgo/kensaiapp/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/eyalgo/kensaiapp/compare/v0.1.0...v0.2.0

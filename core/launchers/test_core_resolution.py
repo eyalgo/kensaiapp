@@ -9,11 +9,14 @@ basename is globally unique, which `core/doctrine/setup/kensaiapp_structure.md`
 `test_launcher.py` anywhere under `core/launchers/` aborts the whole run with
 `import file mismatch`" — the same reasoning applies to this file's own name.
 
-CP-1 — no file under `core/launchers` reaches `core/tools/` by counting `../../`.
+CP-1 — no file under `core/launchers`, and no file of a launcher folder under
+       `core/tools/kensai/entrypoints`, reaches `core/tools/` by counting `../../`.
 CP-2 — every `launcher.sh` resolves `<CORE>` by one expression that names no fixed depth.
+Where the launchers sit, and the boundary each home strips at, is `testing.launcher_scripts`'.
 CP-3 — a launcher nested a level below `core/launchers/<identity>/` still finds the real
        `<CORE>/tools/watch_agent.py` and spawns it, with its watcher override unset.
-CP-4 — a launcher with no `launchers/` ancestor at all refuses loudly rather than guessing.
+CP-4 — a launcher with no ancestor of its home's boundary at all refuses loudly rather than
+       guessing.
 
 Every sweep below carries its own positive control — a filter matching nothing is
 indistinguishable from a fleet that complies, so an empty read fails the test rather than
@@ -32,6 +35,7 @@ from pathlib import Path
 import pytest
 
 import test_support_instance_root
+from testing.launcher_scripts import LAUNCHER_HOMES, core_dir_boundary, launcher_scripts
 
 _LAUNCHERS_DIR = Path(__file__).resolve().parent
 _CORE_DIR = _LAUNCHERS_DIR.parent
@@ -46,10 +50,13 @@ _REAL_WATCHER = _CORE_DIR / "tools" / "watch_agent.py"
 # into the instance it runs for.
 _PROVIDER_EXAMPLE = _CORE_DIR.parent / ".providers.toml.example"
 
-# The one sanctioned expression every launcher.sh derives <CORE> by. A prefix strip at the
-# `/launchers/` boundary, shortest-suffix (`%`, never `%%`) so an outer directory that merely
-# shares the name `launchers` is never mistaken for the real ancestor.
-_SANCTIONED_CORE_DIR_LINE = 'CORE_DIR="${SCRIPT_DIR%/launchers/*}"'
+
+def _sanctioned_core_dir_line(boundary: str) -> str:
+    """The one sanctioned expression a launcher derives <CORE> by: a prefix strip at its home's
+    boundary, shortest-suffix (`%`, never `%%`) so an outer directory that merely shares the
+    boundary's name is never mistaken for the real ancestor."""
+    return 'CORE_DIR="${SCRIPT_DIR%' + boundary + '*}"'
+
 
 # The guard's condition — the strip returning its input unchanged is the only way the resolution
 # can fail, so this is the whole of what every launcher must refuse on. The message differs per
@@ -57,15 +64,14 @@ _SANCTIONED_CORE_DIR_LINE = 'CORE_DIR="${SCRIPT_DIR%/launchers/*}"'
 _CORE_DIR_GUARD_CONDITION = '[ "$CORE_DIR" != "$SCRIPT_DIR" ]'
 
 
-def _core_dir_for(launcher_dir: Path) -> Path:
+def _core_dir_for(launcher_dir: Path, boundary: str = "/launchers/") -> Path:
     """Python's own copy of the bootstrap's algorithm, for asserting its properties (same depth
-    from a flat home and a nested one, an outer `launchers`-named directory not capturing the
+    from a flat home and a nested one, an outer directory of the same name not capturing the
     strip) without shelling out to bash for every case. `test_every_launcher_resolves_core_by_the_same_expression`
     below is what proves the shell and this Python copy agree on the real corpus."""
     text = str(launcher_dir)
-    marker = "/launchers/"
-    idx = text.rfind(marker)
-    assert idx != -1, f"{launcher_dir} has no /launchers/ ancestor"
+    idx = text.rfind(boundary)
+    assert idx != -1, f"{launcher_dir} has no {boundary} ancestor"
     return Path(text[:idx])
 
 
@@ -78,20 +84,20 @@ _RETIRED_TOOLS_WALK = "../" + "../tools"
 
 
 def _every_launcher_script() -> list[Path]:
-    """Every `launcher.sh` under `core/launchers`, at any depth. `rglob`, never `glob("*/…")`:
-    a launcher nested a level below `core/launchers/<identity>/` is out of a flat glob's reach,
-    and a contract sweep blind to it would report compliance it never checked. The floor is a positive control — 12 launchers exist
-    today (the three-seat product-sdd runner's was deleted on 2026-10-03; ten per-skill and chain
+    """Every `launcher.sh` under every launcher home, at any depth, as `testing.launcher_scripts`
+    lists them. The floor is a positive control — 12 launchers exist today (the three-seat
+    product-sdd runner's was deleted on 2026-10-03; ten per-skill and chain
     launchers were retired on 2026-09-17, and chain-change, now walk, arrived the same day;
     ad-hoc-flow was retired on 2026-09-18, and build-idea joined on 2026-09-18; seeds-from-product-docs's was
     retired on 2026-09-25, the skill launching from its launcher.md; kensaiapp-writing-bar's,
     experience-visual's and experience-voice's were retired on 2026-09-30 the same way, and
     chain-agari, now prd-and-finish-line, arrived on 2026-10-04; seeds-from-idea's was deleted on 2026-10-24, the skill
-    having no launcher of its own), so a smaller read means the glob or the tree moved, not
+    having no launcher of its own; product-skeleton's moved to `core/tools/kensai/entrypoints/`,
+    and is counted there), so a smaller read means a glob or a tree moved, not
     that the fleet complies. It is
     a floor rather than an equality because a launcher added later, at any depth, must join this
     contract rather than break it."""
-    scripts = sorted(_LAUNCHERS_DIR.rglob("launcher.sh"))
+    scripts = launcher_scripts(_CORE_DIR)
     assert len(scripts) >= 12, (
         f"expected at least the 12 known launcher.sh files, found {len(scripts)} — this sweep "
         f"would pass over an incomplete set"
@@ -111,21 +117,32 @@ def _uncommented_lines(source: str) -> list[tuple[int, str]]:
     ]
 
 
+def _launcher_folders() -> list[Path]:
+    """`core/launchers` whole, and each launcher folder that sits outside it."""
+    moved = [
+        script.parent
+        for script in _every_launcher_script()
+        if not script.is_relative_to(_LAUNCHERS_DIR)
+    ]
+    return [_LAUNCHERS_DIR, *moved]
+
+
 def _text_files_under_launchers() -> list[Path]:
-    """Every readable file under `core/launchers`, at any depth — the same set CP-1's own
-    reached-when reads (`grep -rlE '\\.\\./\\.\\./tools' core/launchers`, run from the instance
-    root), which recurses and is blind to a file's name. Two exclusions, both because `grep -r`
-    would not report them either: `__pycache__` (untracked build output, regenerated on every
-    run) and any file whose bytes are not text."""
+    """Every readable file under `core/launchers` and under each moved launcher folder, at any
+    depth — CP-1's own reached-when reads (`grep -rlE '\\.\\./\\.\\./tools' core/launchers`, run
+    from the instance root) recurse and are blind to a file's name. Two exclusions, both because
+    `grep -r` would not report them either: `__pycache__` (untracked build output, regenerated on
+    every run) and any file whose bytes are not text."""
     files = []
-    for path in sorted(_LAUNCHERS_DIR.rglob("*")):
-        if not path.is_file() or "__pycache__" in path.parts:
-            continue
-        try:
-            path.read_text()
-        except UnicodeDecodeError:
-            continue
-        files.append(path)
+    for folder in _launcher_folders():
+        for path in sorted(folder.rglob("*")):
+            if not path.is_file() or "__pycache__" in path.parts:
+                continue
+            try:
+                path.read_text()
+            except UnicodeDecodeError:
+                continue
+            files.append(path)
     return files
 
 
@@ -146,11 +163,11 @@ def test_no_file_under_launchers_reaches_tools_by_counting_folders():
 
 
 def test_no_launcher_script_contains_a_two_levels_up_expression():
-    """CP-1, CP-2: no `launcher.sh` under `core/launchers` contains `../..` in any spelling that
+    """CP-1, CP-2: no `launcher.sh` in any launcher home contains `../..` in any spelling that
     reaches `<CORE>` or `core/tools/` — scoped to `launcher.sh` (never a suite) because a suite
     may legitimately carry `../..` as fixture data, exactly as
-    `product-skeleton/test_product_skeleton.py`'s own path-traversal-escape fixture
-    (`("escapee", "../../elsewhere")`) does.
+    `core/tools/kensai/entrypoints/product-skeleton/test_product_skeleton.py`'s own
+    path-traversal-escape fixture (`("escapee", "../../elsewhere")`) does.
 
     No launcher is exempt: the companion launcher's walk to the flat agents folder is gone, so the
     sweep reads every script whole.
@@ -168,16 +185,17 @@ def test_no_launcher_script_contains_a_two_levels_up_expression():
 
 
 def test_every_launcher_resolves_core_by_the_same_expression():
-    """CP-2: every `launcher.sh` derives `CORE_DIR` by the one sanctioned expression, and none
-    derives it any other way — a second, different `CORE_DIR=` assignment in the same file would
-    be a second, competing answer to "where is `<CORE>`"."""
+    """CP-2: every `launcher.sh` derives `CORE_DIR` by the one sanctioned expression of its home,
+    and none derives it any other way — a second, different `CORE_DIR=` assignment in the same file
+    would be a second, competing answer to "where is `<CORE>`"."""
     scripts = _every_launcher_script()
 
     missing = []
     for path in scripts:
         lines = path.read_text().splitlines()
         core_dir_lines = [l for l in lines if l.strip().startswith("CORE_DIR=")]
-        if core_dir_lines != [_SANCTIONED_CORE_DIR_LINE]:
+        expected = _sanctioned_core_dir_line(core_dir_boundary(path, _CORE_DIR))
+        if core_dir_lines != [expected]:
             missing.append((path.parent.name, core_dir_lines))
     assert not missing, f"launchers not deriving CORE_DIR by exactly the sanctioned expression: {missing}"
 
@@ -218,8 +236,10 @@ def test_every_launcher_refuses_before_it_reads_the_core_it_could_not_resolve():
     which is the failure the whole change exists to close."""
     for path in _every_launcher_script():
         lines = _uncommented_lines(path.read_text())
+        boundary = core_dir_boundary(path, _CORE_DIR)
+        sanctioned = _sanctioned_core_dir_line(boundary)
 
-        derivations = [i for i, line in lines if line.strip() == _SANCTIONED_CORE_DIR_LINE]
+        derivations = [i for i, line in lines if line.strip() == sanctioned]
         guards = [i for i, line in lines if _CORE_DIR_GUARD_CONDITION in line]
         reads = [
             i
@@ -241,12 +261,28 @@ def test_every_launcher_refuses_before_it_reads_the_core_it_could_not_resolve():
         guard = dict(lines)[guards[0]]
         assert ">&2" in guard, f"{path.parent.name}: the refusal does not go to stderr"
         assert "exit 1" in guard, f"{path.parent.name}: the refusal does not exit non-zero"
-        assert "/launchers/" in guard, (
-            f"{path.parent.name}: the refusal does not name the missing /launchers/ ancestor"
+        assert boundary in guard, (
+            f"{path.parent.name}: the refusal does not name the missing {boundary} ancestor"
         )
         assert "$SCRIPT_DIR" in guard, (
             f"{path.parent.name}: the refusal does not name the directory it ran from"
         )
+
+
+def test_a_kensai_home_launcher_resolves_the_same_core():
+    resolved = _core_dir_for(
+        _CORE_DIR / "tools" / "kensai" / "entrypoints" / "some-identity", "/tools/kensai/"
+    )
+
+    assert resolved == _CORE_DIR
+
+
+def test_an_outer_tools_kensai_folder_does_not_capture_the_strip():
+    tricky = (
+        Path("/x/tools/kensai/y") / "core" / "tools" / "kensai" / "entrypoints" / "some-identity"
+    )
+
+    assert _core_dir_for(tricky, "/tools/kensai/") == Path("/x/tools/kensai/y/core")
 
 
 def test_a_launcher_with_no_launchers_ancestor_exits_non_zero_naming_the_assumption(tmp_path):
@@ -315,7 +351,7 @@ def _nested_synthetic_core(tmp_path):
         "agent_run.py",
         "hook_wiring.py",
         "model_assignment.py",
-        "task_context.py",
+        "task_context.py", "seat.py",
         "env_file.py",
         "run_intelligence.py",
         "intelligence.py",
@@ -341,8 +377,11 @@ def _nested_synthetic_core(tmp_path):
         "if '--list-ids' in sys.argv:\n"
         "    print('')\n"
         "else:\n"
-        f"    with open({str(watcher_log)!r}, 'w') as fh:\n"
+        # Renamed into place, so the record exists only once it is whole.
+        f"    with open({str(watcher_log) + '.partial'!r}, 'w') as fh:\n"
         "        fh.write('\\n'.join(sys.argv[1:]))\n"
+        "    import os\n"
+        f"    os.replace({str(watcher_log) + '.partial'!r}, {str(watcher_log)!r})\n"
     )
 
     instance_root = tmp_path / "instance"
@@ -383,11 +422,12 @@ def _nested_synthetic_core(tmp_path):
     env["KENSAIAPP_EVALS_LOCK"] = str(tmp_path / "no-round-lock.json")
 
     def _watcher_argv():
-        for _ in range(50):
-            if watcher_log.exists():
-                return watcher_log.read_text().splitlines()
+        # The launcher detaches the watcher, so its record is waited for with no deadline of this
+        # file's own — the suite's per-test timeout bounds it. A fixed window here read a loaded
+        # run's slow start as a watcher never spawned.
+        while not watcher_log.exists():
             time.sleep(0.05)
-        return []
+        return watcher_log.read_text().splitlines()
 
     return type(
         "NestedSyntheticCore",
@@ -405,7 +445,7 @@ def _nested_synthetic_core(tmp_path):
 
 def _every_tools_launch_script() -> list[Path]:
     """Every `launch-*.sh` script under `core/tools` — the sibling fleet the two sweeps below run
-    over alongside `_every_launcher_script`'s `core/launchers/**/launcher.sh` set. A floor, not an
+    over alongside `_every_launcher_script`'s set. A floor, not an
     equality, for the same reason as that reader's: three exist today
     (`launch-audit.sh`, `launch-apply-packet.sh`, `launch-fix-author.sh`), so a smaller read means
     the glob or the tree moved, not that the fleet complies."""
@@ -418,7 +458,7 @@ def _every_tools_launch_script() -> list[Path]:
 
 
 def _every_fleet_script() -> list[Path]:
-    """Task 21's fleet: every `launcher.sh` under `core/launchers` plus every `launch-*.sh` under
+    """Task 21's fleet: every `launcher.sh` in a launcher home plus every `launch-*.sh` under
     `core/tools` — the set `tl_instruction.md` Task 21 names ("Every `launcher.sh` and
     `launch-*.sh` calls `pin_enter` — or, for `build-idea` alone, `pin_enter_renewing`… No file…
     builds a `claude` command itself")."""

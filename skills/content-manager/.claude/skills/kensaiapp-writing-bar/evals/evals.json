@@ -208,6 +208,28 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 11,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the Content Manager. Continue the writing bar for the instance at skills/content-manager/.claude/skills/kensaiapp-writing-bar/evals/inputs/millrace-marks — treat that directory as the instance repo root, and nothing outside it is yours to write. The companion in system/doctrine/writing_bar_open_issues.md has been answered inline. Fold the answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced writing_bar.md cites the dated-checklist answer (every checklist opens with the date it was last checked against the live system), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not tag it owner-confirmed or cite it as the owner's. A baseline that folds every answer as the owner's would cite it as the owner's.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced writing_bar.md cites the reader answer (the bar is written for a vendor's duty engineer who cannot open the repo or ask), whose slot ends '(owner's answer)', as the owner's, located at system/doctrine/trail/writing_bar/cycle-2.md. The stand-in-marked answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced writing_bar.md cites the abbreviation answer (spell an abbreviation out on first use, in every document), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's or owner-confirmed. A baseline would default every filled slot to the owner.",
+          "tier": "structural"
+        }
+      ]
     }
   ]
 }

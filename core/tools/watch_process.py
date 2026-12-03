@@ -34,7 +34,6 @@ import argparse
 import dataclasses
 import os
 import sys
-import time
 from enum import Enum
 from pathlib import Path
 
@@ -44,11 +43,7 @@ import reporters
 import walk_stop
 import watch_agent
 
-__version__ = "2.5.0"
-
-# Both stay module attributes here, so a suite that patches `watch_process.<name>` still bites.
-process_alive = walk_stop.process_alive
-stop_lingering = walk_stop.stop_lingering
+__version__ = "2.6.0"
 
 # The providers whose error result is still an ending the disk decides on (module docstring).
 _AN_ERROR_RESULT_ENDS_THE_TURN = frozenset({"claude", "hf", "ollama"})
@@ -91,20 +86,37 @@ def parse_args(argv=None):
     return args
 
 
-def _outcome(args, state, head_before, reports_before):
+class Process:
+    """The watched provider process: its structured log, whether it still runs, and stopping
+    what outlives its ending. Each method is the real thing; only `main` builds one, and a test
+    hands a checked mock in its place."""
+
+    def inspect(self, provider: str, log: str):
+        return agent_turn.inspect(provider, Path(log))
+
+    def alive(self, pid: int) -> bool:
+        return walk_stop.process_alive(pid)
+
+    def stop_lingering(self, pid: int) -> None:
+        walk_stop.stop_lingering(pid)
+
+
+def _outcome(args, state, head_before, reports_before, *, machine: watch_agent.Machine,
+             report_files: reporters.Files, reporter_for):
     head_repo = args.head_repo or args.artifact_path
     ctx = reporters.OutcomeContext(
         label=args.label,
+        files=report_files,
         cwd=args.cwd,
         artifact_path=args.artifact_path,
         document_stem=args.document_stem,
         state=state,
         head_before=head_before,
-        head_after=watch_agent.git_head(head_repo),
+        head_after=machine.git_head(head_repo),
         reports_before=reports_before,
     )
     try:
-        result = reporters.get_reporter(args.reporter)(ctx)
+        result = reporter_for(args.reporter)(ctx)
         return dataclasses.replace(
             result, produced_nothing=reporters.produced_nothing(ctx)
         )
@@ -123,10 +135,10 @@ def _publish_receipt(files, destination: str | None, turn) -> None:
               file=sys.stderr, flush=True)
 
 
-def _hook(path: str | None, outcome: ProcessHookOutcome) -> None:
+def _hook(machine: watch_agent.Machine, path: str | None, outcome: ProcessHookOutcome) -> None:
     if not path:
         return
-    watch_agent.run_on_complete_hook(path, outcome)
+    machine.run_hook(path, outcome)
 
 
 def _ended_by_provider(provider: str, turn) -> bool:
@@ -166,32 +178,51 @@ def _hook_refusal_note(refusals: tuple[str, ...]) -> str:
             f"was needed: {', '.join(refusals)})")
 
 
-def main(argv=None, *, receipt_files=None) -> int:
+def main(argv=None) -> int:
+    """The composition root: the only place the real machine, the watched process, the receipt
+    and report disks and the reporter registry are built, and handed to `watch`."""
     args = parse_args(argv)
-    # Read once, at startup: where this watcher publishes the final message, if it was told.
-    receipt_destination = os.environ.get(completion_shim.RESULT_FILE_VARIABLE) or None
-    receipt_files = receipt_files or completion_shim.DiskReceiptFiles()
+    return watch(
+        args,
+        machine=watch_agent.build_machine(),
+        process=Process(),
+        receipt_files=completion_shim.DiskReceiptFiles(),
+        # Read once, at startup: where this watcher publishes the final message, if it was told.
+        receipt_destination=os.environ.get(completion_shim.RESULT_FILE_VARIABLE) or None,
+        report_files=reporters.Files(),
+        reporter_for=reporters.get_reporter,
+    )
+
+
+def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files,
+          receipt_destination: str | None, report_files: reporters.Files, reporter_for) -> int:
+    """Everything `main` does once it has its collaborators. `report_files` is the disk every
+    reporter reads the run's outcome through (`reporters.OutcomeContext.files`)."""
     # What makes an empty watcher log mean "the watcher never started", as `watch_agent.py`'s own
     # first line does for a `claude --bg` run.
     print(f"watch_process: watching {args.label} — {args.provider} process {args.pid}, log "
-          f"{args.log} — at {time.strftime('%Y-%m-%d %H:%M:%S')}", file=sys.stderr, flush=True)
+          f"{args.log} — at {machine.stamp()}", file=sys.stderr, flush=True)
     head_repo = args.head_repo or args.artifact_path
-    head_before = watch_agent.git_head(head_repo)
+    head_before = machine.git_head(head_repo)
     reports_before = (
-        reporters.self_answer_reports_present(args.artifact_path, args.document_stem or None)
+        reporters.self_answer_reports_present(report_files, args.artifact_path,
+                                              args.document_stem or None)
         if args.artifact_path else None
     )
-    marker_before = bool(args.done_when_exists and os.path.exists(args.done_when_exists))
-    deadline = time.monotonic() + args.timeout_seconds
+    marker_before = bool(args.done_when_exists and machine.exists(args.done_when_exists))
+    deadline = machine.now() + args.timeout_seconds
 
     while True:
-        turn = agent_turn.inspect(args.provider, Path(args.log))
-        marker = watch_agent.completion_marker_seen(args.done_when_exists, marker_before)
+        turn = process.inspect(args.provider, args.log)
+        marker = watch_agent.completion_marker_seen(args.done_when_exists, marker_before,
+                                                    exists=machine.exists)
         if marker or _ended_by_provider(args.provider, turn):
             cut_off = args.multi_turn and not marker
-            outcome = _outcome(args, "completed", head_before, reports_before)
+            outcome = _outcome(args, "completed", head_before, reports_before,
+                               machine=machine, report_files=report_files,
+                               reporter_for=reporter_for)
             message = outcome.body
-            refusal = watch_agent.refusal_of(turn.session_id) if turn.session_id else None
+            refusal = machine.refusal_of(turn.session_id) if turn.session_id else None
             if refusal:
                 message += "\n" + watch_agent.refusal_note(refusal)
             message += "\n" + _state_note(args, turn, marker, cut_off)
@@ -201,38 +232,39 @@ def main(argv=None, *, receipt_files=None) -> int:
                 message += "\n" + _hook_refusal_note(turn.hook_refusals)
             if outcome.footnote:
                 message += "\n" + outcome.footnote
-            watch_agent.notify(args.notify, message)
+            machine.notify(args.notify, message)
             _publish_receipt(receipt_files, receipt_destination, turn)
             if cut_off:
-                _hook(args.on_complete, ProcessHookOutcome.STOPPED)
+                _hook(machine, args.on_complete, ProcessHookOutcome.STOPPED)
             else:
                 _hook(
+                    machine,
                     args.on_complete,
                     ProcessHookOutcome.PRODUCED_NOTHING
                     if outcome.produced_nothing
                     else ProcessHookOutcome.COMPLETED,
                 )
-            stop_lingering(args.pid)
+            process.stop_lingering(args.pid)
             return 0
         if turn.state == "failed":
-            watch_agent.notify(
+            machine.notify(
                 args.notify,
                 f"⚠️ {args.label}: {args.provider} run failed.\n{turn.detail or 'No detail.'}\n"
                 f"(structured log: {args.log})",
             )
-            _hook(args.on_complete, ProcessHookOutcome.FAILED)
+            _hook(machine, args.on_complete, ProcessHookOutcome.FAILED)
             return 1
-        if not process_alive(args.pid):
-            watch_agent.notify(
+        if not process.alive(args.pid):
+            machine.notify(
                 args.notify,
                 f"⚠️ {args.label}: process {args.pid} exited without a terminal provider event.\n"
                 f"(structured log: {args.log})",
             )
-            _hook(args.on_complete, ProcessHookOutcome.FAILED)
+            _hook(machine, args.on_complete, ProcessHookOutcome.FAILED)
             return 1
-        if time.monotonic() >= deadline:
+        if machine.now() >= deadline:
             break
-        time.sleep(args.poll_seconds)
+        machine.sleep(args.poll_seconds)
 
     timeout_message = (
         f"⏱️ {args.label}: process {args.pid} still has no terminal event after "
@@ -241,8 +273,8 @@ def main(argv=None, *, receipt_files=None) -> int:
     )
     if args.done_when_exists:
         timeout_message += f"\nThe marker at {args.done_when_exists} never appeared."
-    watch_agent.notify(args.notify, timeout_message)
-    _hook(args.on_complete, ProcessHookOutcome.TIMEOUT)
+    machine.notify(args.notify, timeout_message)
+    _hook(machine, args.on_complete, ProcessHookOutcome.TIMEOUT)
     return 1
 
 

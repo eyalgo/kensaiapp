@@ -183,6 +183,10 @@ placeholder identity writes no bar, so there is nothing to stage and an `--add` 
 would halt the builder. Case 4 (`tidepool`) is that run, and no assertion there asks for a staged or
 written bar.
 
+### `millrace-marks/` — case 11
+
+The `millrace` fixture with a third open issue added (1.2, a checklist's last-checked date), and its answered companion carrying three filled slots that differ only in how they end: 2.1 (the reader) ends `(owner's answer)`, 1.2 ends `(stand-in answer, not the owner's)`, and 1.1 (abbreviations) carries neither mark. Re-running `kensaiapp-writing-bar` should cite each answer by its giver. What the folded bar must say lives in `../evals.json`, case 11, and nowhere in the fixture.
+
 ## Three things a run of these evals should know
 
 **`<CORE>` still resolves to this repo's own `core/`.** A staged fixture is an instance whose doctrine,

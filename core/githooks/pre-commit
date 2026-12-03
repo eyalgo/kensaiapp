@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
-# pre-commit — git-native hook shim. Git invokes this before every ordinary
-# commit (not a --no-ff merge; git invokes pre-merge-commit for that, and no
-# hook is registered there — see core/doctrine/setup/kensaiapp_structure.md
-# § Git-native hooks).
+# pre-commit — git-native hook shim. Git invokes this before every commit
+# `git commit` makes, the commit that concludes a two-step merge included
+# (one stopped by `git merge --no-commit`). A one-step merge, the commit
+# `git merge` makes by itself, invokes pre-merge-commit instead, which runs
+# the last two checkers below. See
+# core/doctrine/setup/kensaiapp_structure.md § Git-native hooks.
 #
+# Version: 1.7.1 — a test cannot patch the code it tests — the commit-time checker gains the patching rule and moves out of the queue
+# Version: 1.7.0 — a commit check refuses a file of the journey server that returns below core/tools/kensai/, run by both commit hooks and the tools suite
+# Version: 1.6.1 — the queue of unmoved modules holds at the landing merge: the version line the merge writes passes, a one-step merge is judged, and a listed module renamed off the queue is refused
+# Version: 1.6.0 — tools: the queue of unmoved modules, held by the commit hook so it only shrinks
 # Version: 1.5.0 — a record names no machine — record-privacy check, its pre-commit hook, the rule and the skills' pointers
 # Version: 1.4.0 — a test reads nothing of the machine it runs on — refused at commit in every repo, an empty home wherever it runs
 # Version: 1.3.0 — hooks run on the locked python
@@ -23,19 +29,29 @@
 # core while git commits in theirs. Conflating the two roots would scan this
 # repo's tree and pass every satellite commit.
 #
-# Performs no checking itself: runs three checkers through
+# Performs no checking itself: runs five checkers through
 # core/tools/locked_python.sh against the committing repo, so each runs on the
 # Python that `.python-version` names at the root of the instance holding this
-# core — the written-forward checker, then the test-isolation checker (a test
-# reads nothing of the machine it runs on), then the record-privacy checker (a
-# record names no machine). All three run whatever the others answer, so one
-# commit hears every refusal at once; it exits 1 if any refused.
+# core — the written-forward checker, then the test-isolation checker
+# (core/tools/testing/check_test_isolation.py: a test reads nothing of the
+# machine it runs on, and a Python test under core/, .claude/, skills/ or
+# system/ of the host neither patches the code it tests nor builds a bare
+# mock), then the record-privacy checker (a record names no machine), then the
+# unmoved-modules checker
+# (core/tools/kensai/entrypoints/check_unmoved_modules.py: the queue of unmoved
+# modules only shrinks), then the server-mark check
+# (core/tools/kensai/entrypoints/check_server_marks.py: no file of the
+# kensaiapp server returns below core/tools/kensai/). All five run whatever the
+# others answer, so one commit hears every refusal at once; it exits 1 if any
+# refused.
 set -euo pipefail
 
 core="$(cd "$(dirname "$0")/.." && pwd)"
 repo="$(git rev-parse --show-toplevel)"
 status=0
 "$core/tools/locked_python.sh" "$core/tools/written_forward.py" --staged --repo "$repo" || status=1
-"$core/tools/locked_python.sh" "$core/tools/check_test_isolation.py" --staged --repo "$repo" || status=1
+"$core/tools/locked_python.sh" "$core/tools/testing/check_test_isolation.py" --staged --repo "$repo" || status=1
 "$core/tools/locked_python.sh" "$core/tools/check_record_privacy.py" --staged --repo "$repo" || status=1
+"$core/tools/locked_python.sh" "$core/tools/kensai/entrypoints/check_unmoved_modules.py" --staged --repo "$repo" || status=1
+"$core/tools/locked_python.sh" "$core/tools/kensai/entrypoints/check_server_marks.py" --staged --repo "$repo" || status=1
 exit "$status"

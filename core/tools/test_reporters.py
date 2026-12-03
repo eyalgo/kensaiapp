@@ -26,9 +26,11 @@ What is pinned:
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import sys
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -36,6 +38,26 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import reporters  # noqa: E402
 from reporters import OutcomeContext  # noqa: E402
+
+# The disk a reporter reads through. Every test here reads a tree it wrote under its own
+# temporary folder, so the real reader is handed in; a test of a failing read hands `_disk`.
+DISK = reporters.Files()
+
+
+def _disk(**faults):
+    """A checked mock of `reporters.Files` that reads the real disk, except that each method
+    named in `faults` does what is given for it: raises an exception, or answers through a
+    function."""
+    disk = create_autospec(reporters.Files, spec_set=True, instance=True)
+    for name in ("isfile", "read_text", "listdir", "glob", "real_path", "home",
+                 "changed_paths"):
+        getattr(disk, name).side_effect = faults.get(name, getattr(DISK, name))
+    return disk
+
+
+def _reading(ctx: OutcomeContext, disk) -> OutcomeContext:
+    """`ctx`, reading through `disk` in place of the real one."""
+    return dataclasses.replace(ctx, files=disk)
 
 
 # --- product-shape builders (the tree product-prd authors into) --------------
@@ -80,7 +102,7 @@ def product(tmp_path, prd=True, open_issues=False, status="Settled", version=2,
 
 
 def prd_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -119,7 +141,7 @@ def test_a_new_reporter_is_reachable_once_registered():
 
 
 def test_generic_says_only_that_the_run_ended():
-    out = reporters.generic(OutcomeContext(label="example-product"))
+    out = reporters.generic(OutcomeContext(files=DISK, label="example-product"))
     assert out.body == "example-product: run ended."
     assert out.footnote is None
 
@@ -134,27 +156,29 @@ def test_generic_says_only_that_the_run_ended():
 
 
 def test_unchanged_head_and_unchanged_report_set_is_produced_nothing(tmp_path):
-    ctx = OutcomeContext(label="example-product", artifact_path=str(tmp_path),
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path=str(tmp_path),
                          head_before="same-sha", head_after="same-sha", reports_before=())
     assert reporters.produced_nothing(ctx) is True
 
 
 def test_a_moved_head_is_not_produced_nothing(tmp_path):
-    ctx = OutcomeContext(label="example-product", artifact_path=str(tmp_path),
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path=str(tmp_path),
                          head_before="before-sha", head_after="after-sha", reports_before=())
     assert reporters.produced_nothing(ctx) is False
 
 
 def test_a_new_self_answer_report_is_not_produced_nothing(tmp_path):
     self_answer_report(tmp_path / "docs", document="DESIGN", stem="design")
-    ctx = OutcomeContext(label="example-product", artifact_path=str(tmp_path), document_stem="DESIGN",
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path=str(tmp_path),
+                         document_stem="DESIGN",
                          head_before="same-sha", head_after="same-sha", reports_before=())
     assert reporters.produced_nothing(ctx) is False
 
 
 def test_a_moved_head_and_a_new_report_is_not_produced_nothing(tmp_path):
     self_answer_report(tmp_path / "docs", document="DESIGN", stem="design")
-    ctx = OutcomeContext(label="example-product", artifact_path=str(tmp_path), document_stem="DESIGN",
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path=str(tmp_path),
+                         document_stem="DESIGN",
                          head_before="before-sha", head_after="after-sha", reports_before=())
     assert reporters.produced_nothing(ctx) is False
 
@@ -164,7 +188,8 @@ def test_a_report_already_in_reports_before_does_not_count_as_new(tmp_path):
     not evidence the run wrote something — the rule `find_self_answer_report` already holds
     for the locator, applied here to the fact of whether anything new appeared at all."""
     stale = self_answer_report(tmp_path / "docs", document="DESIGN", stem="design")
-    ctx = OutcomeContext(label="example-product", artifact_path=str(tmp_path), document_stem="DESIGN",
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path=str(tmp_path),
+                         document_stem="DESIGN",
                          head_before="same-sha", head_after="same-sha",
                          reports_before=(str(stale),))
     assert reporters.produced_nothing(ctx) is True
@@ -175,14 +200,15 @@ def test_no_artifact_path_is_never_produced_nothing_on_head_alone(tmp_path):
     unchanged HEAD is the only fact in evidence, and that alone must not read as `True` — a
     run this watcher was never pointed at a product path for is not proven to have done
     nothing just because a repo it was never told to watch sat still."""
-    ctx = OutcomeContext(label="example-product", head_before="same-sha", head_after="same-sha")
+    ctx = OutcomeContext(files=DISK, label="example-product", head_before="same-sha",
+                         head_after="same-sha")
     assert reporters.produced_nothing(ctx) is False
 
 
 def test_an_unreadable_head_is_never_produced_nothing():
     """`head_before is None` reads as "not proven" here exactly as it already does for
     `prd()`'s own unchanged-HEAD check — never as a match by default."""
-    ctx = OutcomeContext(label="example-product", artifact_path="/some/path",
+    ctx = OutcomeContext(files=DISK, label="example-product", artifact_path="/some/path",
                          head_before=None, head_after=None)
     assert reporters.produced_nothing(ctx) is False
 
@@ -198,7 +224,8 @@ def test_no_reporter_in_the_registry_sets_produced_nothing_itself(tmp_path):
     field has to argue with this test — and driven with a context that WOULD read as
     produced-nothing, so a reporter setting it by accident cannot hide behind a context
     that says False anyway."""
-    ctx = OutcomeContext(label="example-product", cwd=str(tmp_path), artifact_path=str(tmp_path),
+    ctx = OutcomeContext(files=DISK, label="example-product", cwd=str(tmp_path),
+                         artifact_path=str(tmp_path),
                          head_before="same-sha", head_after="same-sha", reports_before=())
     assert reporters.produced_nothing(ctx) is True, "the context itself must say True"
 
@@ -347,7 +374,7 @@ def test_fenced_code_is_not_parsed_as_buckets():
 
 def test_trail_cycles_is_zero_without_a_trail(tmp_path):
     (tmp_path / "docs").mkdir()
-    assert reporters.trail_cycles(str(tmp_path / "docs")) == 0
+    assert reporters.trail_cycles(DISK, str(tmp_path / "docs")) == 0
 
 
 # --- companion_state: is an open-issues companion still waiting on the owner? -----
@@ -366,7 +393,8 @@ def test_trail_cycles_is_zero_without_a_trail(tmp_path):
 def test_no_companion_on_disk_is_the_no_companion_state(tmp_path):
     docs = tmp_path / "docs"
     docs.mkdir()
-    assert reporters.companion_state(str(docs), "SRS") is reporters.CompanionState.NO_COMPANION
+    assert (reporters.companion_state(DISK, str(docs), "SRS")
+            is reporters.CompanionState.NO_COMPANION)
 
 
 def test_an_answer_slot_still_at_its_placeholder_is_unanswered(tmp_path):
@@ -374,7 +402,7 @@ def test_an_answer_slot_still_at_its_placeholder_is_unanswered(tmp_path):
     docs.mkdir()
     (docs / "SRS_open_issues.md").write_text(
         "## 1. Open issues\n\n### 1.1 a question\n\n- **Answer:** <the owner fills this in>\n")
-    assert reporters.companion_state(str(docs), "SRS") is reporters.CompanionState.UNANSWERED
+    assert reporters.companion_state(DISK, str(docs), "SRS") is reporters.CompanionState.UNANSWERED
 
 
 def test_a_confirm_or_override_slot_still_bracketed_is_unanswered(tmp_path):
@@ -383,7 +411,7 @@ def test_a_confirm_or_override_slot_still_bracketed_is_unanswered(tmp_path):
     (docs / "PRD_open_issues.md").write_text(
         "## 2. Choices to confirm\n\n### 2.1 a choice\n\n"
         "- **Confirm or override:** <\"confirm\", or \"override: <what to do instead>\">\n")
-    assert reporters.companion_state(str(docs), "PRD") is reporters.CompanionState.UNANSWERED
+    assert reporters.companion_state(DISK, str(docs), "PRD") is reporters.CompanionState.UNANSWERED
 
 
 def test_a_keep_or_recut_slot_still_bracketed_is_unanswered(tmp_path):
@@ -394,7 +422,7 @@ def test_a_keep_or_recut_slot_still_bracketed_is_unanswered(tmp_path):
     (docs / "SDD_open_issues.md").write_text(
         "## 3. Cut calls to confirm\n\n### 3.1 a cut\n\n"
         "- **Keep or re-cut:** <\"keep\", or \"re-cut: <the shape to take instead>\">\n")
-    assert reporters.companion_state(str(docs), "SDD") is reporters.CompanionState.UNANSWERED
+    assert reporters.companion_state(DISK, str(docs), "SDD") is reporters.CompanionState.UNANSWERED
 
 
 def test_a_your_call_slot_still_bracketed_is_unanswered(tmp_path):
@@ -405,7 +433,7 @@ def test_a_your_call_slot_still_bracketed_is_unanswered(tmp_path):
     (docs / "SDD_open_issues.md").write_text(
         "## 4. Disagreements\n\n### 4.1 a disagreement\n\n"
         "- **Your call:** <the position to take, by seat — or \"neither: <what to do instead>\">\n")
-    assert reporters.companion_state(str(docs), "SDD") is reporters.CompanionState.UNANSWERED
+    assert reporters.companion_state(DISK, str(docs), "SDD") is reporters.CompanionState.UNANSWERED
 
 
 def test_every_slot_filled_is_the_answered_state(tmp_path):
@@ -414,7 +442,7 @@ def test_every_slot_filled_is_the_answered_state(tmp_path):
     (docs / "UXD_open_issues.md").write_text(
         "## 1. Open issues\n\n### 1.1 a question\n\n- **Answer:** ship the modal variant\n\n"
         "## 2. Choices to confirm\n\n### 2.1 a choice\n\n- **Confirm or override:** confirm\n")
-    assert reporters.companion_state(str(docs), "UXD") is reporters.CompanionState.ANSWERED
+    assert reporters.companion_state(DISK, str(docs), "UXD") is reporters.CompanionState.ANSWERED
 
 
 def test_angle_brackets_in_prose_outside_a_slot_do_not_count(tmp_path):
@@ -427,7 +455,7 @@ def test_angle_brackets_in_prose_outside_a_slot_do_not_count(tmp_path):
         "## 1. Open issues\n\n### 1.1 a question\n\n"
         "- **Grounds:** the corpus used <the old term> until this run\n"
         "- **Answer:** rename it everywhere\n")
-    assert reporters.companion_state(str(docs), "DESIGN") is reporters.CompanionState.ANSWERED
+    assert reporters.companion_state(DISK, str(docs), "DESIGN") is reporters.CompanionState.ANSWERED
 
 
 def test_companion_case_is_read_off_disk_not_composed(tmp_path):
@@ -438,15 +466,15 @@ def test_companion_case_is_read_off_disk_not_composed(tmp_path):
     docs.mkdir()
     (docs / "srs_open_issues.md").write_text(
         "## 1. Open issues\n\n### 1.1 a question\n\n- **Answer:** <the owner fills this in>\n")
-    assert reporters.companion_state(str(docs), "SRS") is reporters.CompanionState.UNANSWERED
+    assert reporters.companion_state(DISK, str(docs), "SRS") is reporters.CompanionState.UNANSWERED
 
 
 def test_companion_state_with_no_docs_dir_is_the_no_companion_state():
-    assert reporters.companion_state(None, "SRS") is reporters.CompanionState.NO_COMPANION
-    assert reporters.companion_state("", "SRS") is reporters.CompanionState.NO_COMPANION
+    assert reporters.companion_state(DISK, None, "SRS") is reporters.CompanionState.NO_COMPANION
+    assert reporters.companion_state(DISK, "", "SRS") is reporters.CompanionState.NO_COMPANION
 
 
-def test_an_unreadable_companion_degrades_to_answered(tmp_path, monkeypatch):
+def test_an_unreadable_companion_degrades_to_answered(tmp_path):
     """Best-effort like every other reader here: a companion that exists but cannot be read
     must not manufacture a claim it cannot back. Falling back to ANSWERED is deliberate — it
     leaves `_committed_nothing` on today's stall message rather than inventing a "waiting on
@@ -455,11 +483,8 @@ def test_an_unreadable_companion_degrades_to_answered(tmp_path, monkeypatch):
     docs.mkdir()
     (docs / "SRS_open_issues.md").write_text("- **Answer:** <the owner fills this in>\n")
 
-    def boom(*_a, **_kw):
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(reporters, "open", boom, raising=False)
-    assert reporters.companion_state(str(docs), "SRS") is reporters.CompanionState.ANSWERED
+    disk = _disk(read_text=OSError("permission denied"))
+    assert reporters.companion_state(disk, str(docs), "SRS") is reporters.CompanionState.ANSWERED
 
 
 # --- _committed_nothing: a no-op and a stall get different words ------------------
@@ -555,7 +580,7 @@ def test_angle_brackets_in_plain_prose_do_not_make_a_companion_unanswered(tmp_pa
         "> <the owner fills this in> is one nobody has answered yet.\n\n"
         "## 1. Open issues\n\n### 1.1 a question\n\n"
         "- **Answer:** use the batched writer\n")
-    assert reporters.companion_state(str(docs), "SRS") is reporters.CompanionState.ANSWERED
+    assert reporters.companion_state(DISK, str(docs), "SRS") is reporters.CompanionState.ANSWERED
 
 
 def test_a_siblings_unanswered_companion_does_not_speak_for_this_document(tmp_path):
@@ -663,24 +688,21 @@ def test_a_product_that_is_not_a_repo_still_reads_the_product(tmp_path):
 # --- the outcome read is best-effort -----------------------------------------
 
 
-def test_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(listdir=OSError("permission denied"), isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os, "listdir", boom)
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.prd(prd_ctx(product(tmp_path)))
+    out = reporters.prd(_reading(prd_ctx(product(tmp_path)), disk))
     assert "could not be read" in out.body or "run ended" in out.body
 
 
-def test_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
-    def boom(_text):
-        raise ValueError("unexpected shape")
+def test_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `count_buckets` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("unexpected shape"))
 
-    monkeypatch.setattr(reporters, "count_buckets", boom)
-
-    out = reporters.prd(prd_ctx(product(tmp_path, status="Draft", open_issues=True)))
+    ctx = prd_ctx(product(tmp_path, status="Draft", open_issues=True))
+    out = reporters.prd(_reading(ctx, disk))
     assert "run ended" in out.body
 
 
@@ -690,14 +712,14 @@ def test_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
 def test_fix_author_reports_the_packet_it_authored(tmp_path):
     packet = tmp_path / "fix_packet.md"
     packet.write_text("# Fix packet\n\n**State:** awaiting-owner\n")
-    out = reporters.fix_author(OutcomeContext(
+    out = reporters.fix_author(OutcomeContext(files=DISK,
         label="thing v1.0.0", artifact_path=str(packet), state="blocked"))
     assert "fix packet" in out.body.lower()
     assert str(packet) in out.body
 
 
 def test_fix_author_flags_a_run_that_wrote_no_packet(tmp_path):
-    out = reporters.fix_author(OutcomeContext(
+    out = reporters.fix_author(OutcomeContext(files=DISK,
         label="thing v1.0.0", artifact_path=str(tmp_path / "fix_packet.md"),
         state="stopped"))
     assert "no packet" in out.body
@@ -707,7 +729,7 @@ def test_fix_author_flags_a_run_that_wrote_no_packet(tmp_path):
 def test_fix_author_flags_an_empty_packet(tmp_path):
     packet = tmp_path / "fix_packet.md"
     packet.write_text("   \n")
-    out = reporters.fix_author(OutcomeContext(
+    out = reporters.fix_author(OutcomeContext(files=DISK,
         label="thing v1.0.0", artifact_path=str(packet), state="stopped"))
     assert "no packet" in out.body
 
@@ -716,7 +738,7 @@ def test_fix_author_flags_an_empty_packet(tmp_path):
 
 
 def test_apply_packet_reports_a_committed_round(tmp_path):
-    out = reporters.apply_packet(OutcomeContext(
+    out = reporters.apply_packet(OutcomeContext(files=DISK,
         label="v1.0.0", state="blocked",
         head_before="before-sha", head_after="after-sha"))
     assert "committed" in out.body
@@ -724,7 +746,7 @@ def test_apply_packet_reports_a_committed_round(tmp_path):
 
 
 def test_apply_packet_flags_a_round_that_committed_nothing(tmp_path):
-    out = reporters.apply_packet(OutcomeContext(
+    out = reporters.apply_packet(OutcomeContext(files=DISK,
         label="v1.0.0", state="stopped",
         head_before="same-sha", head_after="same-sha"))
     assert "committed nothing" in out.body
@@ -733,7 +755,7 @@ def test_apply_packet_flags_a_round_that_committed_nothing(tmp_path):
 
 def test_apply_packet_outside_a_repo_does_not_claim_success(tmp_path):
     """No HEAD to compare — it must not announce a commit it cannot see."""
-    out = reporters.apply_packet(OutcomeContext(
+    out = reporters.apply_packet(OutcomeContext(files=DISK,
         label="v1.0.0", state="stopped", head_before=None, head_after=None))
     assert "✅" not in out.body
 
@@ -798,7 +820,7 @@ def srs_product(tmp_path, srs=True, open_issues=False, status="Draft", version=2
 
 
 def srs_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -990,29 +1012,26 @@ def test_srs_a_product_that_is_not_a_repo_still_reads_the_product(tmp_path):
     assert "is Locked — nothing pending" in out.body
 
 
-def test_srs_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_srs_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.srs(srs_ctx(srs_product(tmp_path, status="Locked")))
+    out = reporters.srs(_reading(srs_ctx(srs_product(tmp_path, status="Locked")), disk))
     assert "could not be read" in out.body or "run ended" in out.body
 
 
-def test_srs_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
-    def boom(_text):
-        raise ValueError("unexpected shape")
+def test_srs_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `count_buckets` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("unexpected shape"))
 
-    monkeypatch.setattr(reporters, "count_buckets", boom)
-
-    out = reporters.srs(srs_ctx(
-        srs_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1))))
+    out = reporters.srs(_reading(srs_ctx(
+        srs_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1))), disk))
     assert "run ended" in out.body
 
 
 def test_srs_without_an_artifact_path_degrades_to_run_ended(tmp_path):
-    out = reporters.srs(OutcomeContext(label="example-product"))
+    out = reporters.srs(OutcomeContext(files=DISK, label="example-product"))
     assert out.body == "example-product: run ended."
 
 
@@ -1078,7 +1097,7 @@ def uxd_product(tmp_path, uxd=True, open_issues=False, status="Draft", version=2
 
 
 def uxd_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -1293,13 +1312,10 @@ def test_uxd_a_product_that_is_not_a_repo_still_reads_the_product(tmp_path):
     assert "is Locked — nothing pending" in out.body
 
 
-def test_uxd_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_uxd_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.uxd(uxd_ctx(uxd_product(tmp_path, status="Locked")))
+    out = reporters.uxd(_reading(uxd_ctx(uxd_product(tmp_path, status="Locked")), disk))
     # The intent names this body specifically — "could not be read — what it produced is
     # unknown" — not merely "something other than a traceback". A disjunction with the plain
     # `run ended.` fallback would pass on either branch and so pin neither.
@@ -1308,19 +1324,19 @@ def test_uxd_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_
     assert "✅" not in out.body
 
 
-def test_uxd_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
-    def boom(_text):
-        raise ValueError("unexpected shape")
+def test_uxd_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `count_buckets` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("unexpected shape"))
 
-    monkeypatch.setattr(reporters, "count_buckets", boom)
-
-    out = reporters.uxd(uxd_ctx(
-        uxd_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1))))
+    out = reporters.uxd(_reading(uxd_ctx(
+        uxd_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1))), disk))
     assert "run ended" in out.body
 
 
 def test_uxd_without_an_artifact_path_degrades_to_run_ended(tmp_path):
-    out = reporters.uxd(OutcomeContext(label="example-product"))
+    out = reporters.uxd(OutcomeContext(files=DISK, label="example-product"))
     assert out.body == "example-product: run ended."
 
 
@@ -1399,7 +1415,7 @@ def design_product(tmp_path, design=True, open_issues=False, status="Draft", ver
 
 
 def design_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -1416,13 +1432,10 @@ def test_design_run_that_wrote_no_design_is_not_a_success(tmp_path):
     assert "✅" not in out.body
 
 
-def test_design_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_design_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.design(design_ctx(design_product(tmp_path, status="Locked")))
+    out = reporters.design(_reading(design_ctx(design_product(tmp_path, status="Locked")), disk))
     assert "could not be read" in out.body
     assert "what it produced is unknown" in out.body
     assert "✅" not in out.body
@@ -1643,19 +1656,19 @@ def test_design_a_product_that_is_not_a_repo_still_reads_the_product(tmp_path):
     assert "is Locked — nothing pending" in out.body
 
 
-def test_design_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
-    def boom(_text):
-        raise ValueError("unexpected shape")
+def test_design_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `count_buckets` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("unexpected shape"))
 
-    monkeypatch.setattr(reporters, "count_buckets", boom)
-
-    out = reporters.design(design_ctx(
-        design_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1, 1))))
+    out = reporters.design(_reading(design_ctx(
+        design_product(tmp_path, status="Draft", open_issues=True, buckets=(1, 1, 1))), disk))
     assert "run ended" in out.body
 
 
 def test_design_without_an_artifact_path_degrades_to_run_ended(tmp_path):
-    out = reporters.design(OutcomeContext(label="example-product"))
+    out = reporters.design(OutcomeContext(files=DISK, label="example-product"))
     assert out.body == "example-product: run ended."
 
 
@@ -1740,7 +1753,8 @@ def instance_layer(tmp_path, docs_rel, documents, trail_name=None, trail=()):
 
 
 def instance_ctx(artifact_path, *, head_before="aaa", head_after="bbb"):
-    return OutcomeContext(label="kensaiapp-example-8792fa", cwd="/repo", artifact_path=artifact_path,
+    return OutcomeContext(files=DISK, label="kensaiapp-example-8792fa", cwd="/repo",
+                          artifact_path=artifact_path,
                           state="blocked", head_before=head_before, head_after=head_after)
 
 
@@ -1833,15 +1847,12 @@ def test_an_unchanged_head_reports_that_and_does_not_read_the_layer(tmp_path):
     assert "5 open issues" not in out.body
 
 
-def test_an_unreadable_layer_falls_back_rather_than_failing(monkeypatch, tmp_path):
+def test_an_unreadable_layer_falls_back_rather_than_failing(tmp_path):
     root = instance_layer(tmp_path, "system/doctrine", [
         ("writing_bar.md", None, "Settled", 1, (0, 0, 0))])
 
-    def boom(_path):
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-    out = reporters.get_reporter("writing-bar")(instance_ctx(root))
+    disk = _disk(isfile=OSError("permission denied"))
+    out = reporters.get_reporter("writing-bar")(_reading(instance_ctx(root), disk))
     assert "could not be read" in out.body
     assert "✅" not in out.body
 
@@ -1923,7 +1934,7 @@ def finish_line_project(tmp_path, finish_line=True, placeholder=False, open_issu
 def finish_line_ctx(artifact_path, *, state="blocked", head_before="aaa", head_after="bbb"):
     """Default HEADs DIFFER — the finish_line run commits into the instance repo, so a moved HEAD is
     the ordinary case and the unchanged-HEAD guard is asked for explicitly."""
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -2115,26 +2126,23 @@ def test_finish_line_a_project_that_is_not_a_repo_still_reads_the_files(tmp_path
 # --- best-effort: a parser bug costs specificity, never the message -------------------
 
 
-def test_finish_line_unreadable_project_falls_back_rather_than_failing(monkeypatch, tmp_path):
+def test_finish_line_unreadable_project_falls_back_rather_than_failing(tmp_path):
     root = finish_line_project(tmp_path)
 
-    def boom(_path):
-        raise OSError("permission denied")
-
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-    out = reporters.finish_line(finish_line_ctx(root))
+    disk = _disk(isfile=OSError("permission denied"))
+    out = reporters.finish_line(_reading(finish_line_ctx(root), disk))
     assert "could not be read" in out.body
     assert "✅" not in out.body
 
 
-def test_finish_line_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
+def test_finish_line_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
     root = finish_line_project(tmp_path, open_issues=True, buckets=(1, 0))
 
-    def boom(_text):
-        raise ValueError("bad regex")
-
-    monkeypatch.setattr(reporters, "count_buckets", boom)
-    out = reporters.finish_line(finish_line_ctx(root))
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `count_buckets` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("bad regex"))
+    out = reporters.finish_line(_reading(finish_line_ctx(root), disk))
     assert out.body == "example-product: run ended."
 
 
@@ -2242,7 +2250,7 @@ def content_product(tmp_path, content=True, open_issues=False, status="Draft", v
 
 
 def content_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -2259,13 +2267,10 @@ def test_content_run_that_wrote_no_content_is_not_a_success(tmp_path):
     assert "✅" not in out.body
 
 
-def test_content_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_content_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.content(content_ctx(content_product(tmp_path, status="Locked")))
+    out = reporters.content(_reading(content_ctx(content_product(tmp_path, status="Locked")), disk))
     assert "could not be read" in out.body
     assert "what it produced is unknown" in out.body
 
@@ -2483,7 +2488,7 @@ def test_sdd_reads_the_record_from_the_sdd_trail(tmp_path):
                           ended="the **1-round-no-reply cap** fired")
 
     assert (Path(product) / "docs/trail/sdd/run-1.md").is_file()
-    assert reporters.read_sdd(product)["ended"] == "the **1-round-no-reply cap** fired"
+    assert reporters.read_sdd(DISK, product)["ended"] == "the **1-round-no-reply cap** fired"
 
 
 def test_sdd_a_run_state_json_beside_the_record_is_never_read_as_one(tmp_path):
@@ -2495,7 +2500,7 @@ def test_sdd_a_run_state_json_beside_the_record_is_never_read_as_one(tmp_path):
     (Path(product) / "docs" / "trail" / "sdd" / "run-1.state.json").write_text(
         '{"schema_version": 1}')
 
-    assert reporters.read_sdd(product)["ended"] == "the **1-round-no-reply cap** fired"
+    assert reporters.read_sdd(DISK, product)["ended"] == "the **1-round-no-reply cap** fired"
 
 
 def test_sdd_a_record_left_at_the_old_path_is_not_read(tmp_path):
@@ -2510,11 +2515,11 @@ def test_sdd_a_record_left_at_the_old_path_is_not_read(tmp_path):
         "# SDD conversation — run 1\n\n## How this run ended\n\n"
         "- **Ended because:** a cap fired\n")
 
-    assert reporters.read_sdd(product)["ended"] is None
+    assert reporters.read_sdd(DISK, product)["ended"] is None
 
 
 def sdd_ctx(artifact_path, *, state="blocked", head_before="a", head_after="b"):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -2588,7 +2593,7 @@ def test_sdd_document_counts_an_item_raised_from_downstream(tmp_path):
         SDD_FIVE_BUCKETS.split("## 2.")[0]
         + "## 5. Raised from downstream\n\n### 5.1 a finding\n\n- **Answer:** <fill>\n")
 
-    assert reporters.read_sdd(root)["items"] == 1
+    assert reporters.read_sdd(DISK, root)["items"] == 1
     assert "1 open item for you" in reporters.sdd_document(sdd_ctx(root)).body
 
 
@@ -2597,7 +2602,7 @@ def test_sdd_counts_every_bucket_of_a_five_bucket_companion(tmp_path):
                        ended="the seats' own close")
     Path(root, "docs", "SDD_open_issues.md").write_text(SDD_FIVE_BUCKETS)
 
-    assert reporters.read_sdd(root)["items"] == 4
+    assert reporters.read_sdd(DISK, root)["items"] == 4
 
 
 def test_sdd_document_draft_run_counts_the_open_items(tmp_path):
@@ -2762,7 +2767,7 @@ def fdr_product(tmp_path, fdr=True, open_issues=False, status="Draft", version=2
 
 
 def fdr_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -2798,13 +2803,10 @@ def test_fdr_reads_the_lowercase_names_and_not_a_siblings_uppercase():
                    {"fdr.md", "fdr_open_issues.md", "trail/fdr"} for c in names)
 
 
-def test_fdr_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_fdr_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.fdr(fdr_ctx(fdr_product(tmp_path, status="Locked")))
+    out = reporters.fdr(_reading(fdr_ctx(fdr_product(tmp_path, status="Locked")), disk))
     assert "could not be read" in out.body
     assert "what it produced is unknown" in out.body
 
@@ -2974,15 +2976,15 @@ def test_fdr_without_an_artifact_path_degrades_to_run_ended(tmp_path):
     assert out.body == "example-product: run ended."
 
 
-def test_fdr_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
+def test_fdr_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
     """The wide `except Exception` is deliberate — the person is waiting on a phone, so a
     malformed document costs specificity and never the message."""
-    def boom(_text):
-        raise ValueError("bad parse")
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `parse_status` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("bad parse"))
 
-    monkeypatch.setattr(reporters, "parse_status", boom)
-
-    out = reporters.fdr(fdr_ctx(fdr_product(tmp_path, status="Settled")))
+    out = reporters.fdr(_reading(fdr_ctx(fdr_product(tmp_path, status="Settled")), disk))
     assert out.body == "example-product: run ended."
 
 
@@ -3152,7 +3154,7 @@ def architecture_product(tmp_path, records=(), nfdr=True, open_issues=False, sta
 
 
 def architecture_ctx(artifact_path, *, state="blocked", head_before=None, head_after=None):
-    return OutcomeContext(
+    return OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=artifact_path,
         state=state, head_before=head_before, head_after=head_after,
     )
@@ -3474,27 +3476,24 @@ def test_architecture_without_an_artifact_path_degrades_to_run_ended(tmp_path):
     assert out.body == "example-product: run ended."
 
 
-def test_architecture_unreadable_product_falls_back_rather_than_failing(monkeypatch, tmp_path):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_architecture_unreadable_product_falls_back_rather_than_failing(tmp_path):
+    disk = _disk(isfile=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters.os.path, "isfile", boom)
-
-    out = reporters.architecture(architecture_ctx(architecture_product(
-        tmp_path, records=("a-decision",), status="Settled")))
+    out = reporters.architecture(_reading(architecture_ctx(architecture_product(
+        tmp_path, records=("a-decision",), status="Settled")), disk))
     assert "could not be read" in out.body
     assert "what it produced is unknown" in out.body
     assert "✅" not in out.body
 
 
-def test_architecture_a_parser_bug_costs_specificity_not_the_message(monkeypatch, tmp_path):
-    def boom(_text):
-        raise ValueError("bad parse")
+def test_architecture_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `parse_status` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("bad parse"))
 
-    monkeypatch.setattr(reporters, "parse_status", boom)
-
-    out = reporters.architecture(architecture_ctx(architecture_product(
-        tmp_path, records=("a-decision",), status="Settled")))
+    out = reporters.architecture(_reading(architecture_ctx(architecture_product(
+        tmp_path, records=("a-decision",), status="Settled")), disk))
     assert out.body == "example-product: run ended."
 
 
@@ -3536,6 +3535,52 @@ def test_architecture_reads_the_real_open_issues_and_nfdr_templates(tmp_path):
     assert "1 item raised from downstream" in out.body
     assert "cycle 1 complete" in out.body
     assert "directive" not in out.body.lower()
+
+
+def shipped_nfdr_template_text():
+    templates = Path(__file__).resolve().parent.parent / "templates" / "product-templates"
+    return templates.joinpath("nfdr_template.md").read_text(encoding="utf-8")
+
+
+def test_nfdr_template_has_one_inputs_read_line_above_its_first_heading():
+    """`_unsettled_inputs` reads the first line that opens with the label, so the shipped
+    template must hold exactly one such line and keep it in the header, above the sections.
+    Anchored on the label and the heading prefix only, never on a phrase that wraps."""
+    lines = shipped_nfdr_template_text().splitlines()
+    label_lines = [n for n, line in enumerate(lines) if line.startswith("**Inputs read:**")]
+    heading_lines = [n for n, line in enumerate(lines) if line.startswith("## ")]
+
+    assert len(label_lines) == 1
+    assert heading_lines
+    assert label_lines[0] < heading_lines[0]
+
+
+def test_nfdr_template_inputs_read_line_reports_nothing_unsettled():
+    """A longer `Inputs read:` line must not make the parser read an unsettled input where
+    none was written: the template's own line holds no `Draft`."""
+    assert reporters._unsettled_inputs([shipped_nfdr_template_text()]) == []
+
+
+def test_inputs_read_line_in_the_longer_form_reports_a_tracked_input_at_draft():
+    """The template's line now carries the PRD, the finish line, the `Source material:` entries
+    and the decisions document beside the SRS, the SDD and the FDR. A tracked input written at
+    Draft among them is still reported, and only that one."""
+    assert reporters._unsettled_inputs(
+        ["**Inputs read:** FDR Settled · PRD Settled · Finish line Settled · "
+         "docs/notes/ Settled · SRS Draft · SDD Settled · "
+         "architecture_decisions.md Settled\n"]) == ["SRS"]
+    assert reporters._unsettled_inputs(
+        ["**Inputs read:** FDR Draft · PRD Draft · Finish line Draft · "
+         "docs/notes/ Draft\n"]) == ["FDR"]
+
+
+def test_inputs_read_line_in_the_longer_form_reads_no_status_off_an_untracked_entry():
+    """A Draft on an entry the parser does not track is not carried over the ` · ` separator
+    onto the tracked input beside it, so a settled SRS, SDD or FDR stays unreported."""
+    assert reporters._unsettled_inputs(
+        ["**Inputs read:** FDR Settled · PRD Draft · Finish line Draft · "
+         "docs/notes/ Draft · SRS Settled · SDD Settled · "
+         "architecture_decisions.md Draft\n"]) == []
 
 
 def test_existing_reporters_are_unaffected_by_the_architecture_addition():
@@ -3672,7 +3717,8 @@ def self_answer_report(dir_path, n=1, stem="PRD", **kwargs):
 
 def self_answer_ctx(artifact_path, *, label="example-product", state="stopped", document_stem="",
                     reports_before=None):
-    return OutcomeContext(label=label, cwd="/repo", artifact_path=artifact_path, state=state,
+    return OutcomeContext(files=DISK, label=label, cwd="/repo", artifact_path=artifact_path,
+                          state=state,
                           document_stem=document_stem, reports_before=reports_before)
 
 
@@ -3902,8 +3948,7 @@ def test_companion_self_answer_falls_back_to_the_targets_own_docs_when_no_projec
     assert "1 of 1 items answered" in out.body
 
 
-def test_companion_self_answer_unreadable_report_says_so_and_names_the_path(
-        monkeypatch, tmp_path):
+def test_companion_self_answer_unreadable_report_says_so_and_names_the_path(tmp_path):
     """Trap fence 2 of the plan — *"Where the report is missing or unreadable, the message
     says that, naming the path it looked for — never a bare `run ended.`, which is
     indistinguishable from the fallback this plan removes."* A found-but-unreadable report is
@@ -3918,27 +3963,23 @@ def test_companion_self_answer_unreadable_report_says_so_and_names_the_path(
     report = self_answer_report(tmp_path / "system" / "doctrine", worked=["answered"])
     assert report.exists()
 
-    def boom(*_a, **_k):
-        raise OSError("permission denied")
+    disk = _disk(read_text=OSError("permission denied"))
 
-    monkeypatch.setattr(reporters, "open", boom, raising=False)
-
-    out = reporters.companion_self_answer(self_answer_ctx(str(tmp_path)))
+    out = reporters.companion_self_answer(_reading(self_answer_ctx(str(tmp_path)), disk))
     assert out.body != "example-product: run ended."
     assert "could not be read" in out.body
     assert str(report) in out.body
 
 
-def test_companion_self_answer_a_parser_bug_costs_specificity_not_the_message(
-        monkeypatch, tmp_path):
+def test_companion_self_answer_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
     self_answer_report(tmp_path / "system" / "doctrine", worked=["answered"])
 
-    def boom(_text):
-        raise ValueError("bad parse")
+    # A fault other than OSError under the read (a document that is not UTF-8 raises
+    # UnicodeDecodeError, a ValueError) lands in the wide `except Exception`, as a fault in
+    # `_parse_self_answer_report` would. That parser is the subject, so no test here makes it raise.
+    disk = _disk(read_text=ValueError("bad parse"))
 
-    monkeypatch.setattr(reporters, "_parse_self_answer_report", boom)
-
-    out = reporters.companion_self_answer(self_answer_ctx(str(tmp_path)))
+    out = reporters.companion_self_answer(_reading(self_answer_ctx(str(tmp_path)), disk))
     assert out.body == "example-product: run ended."
 
 
@@ -3948,10 +3989,10 @@ def test_companion_self_answer_has_no_unchanged_head_branch(tmp_path):
     the body is identical whatever head_before/head_after carry."""
     self_answer_report(tmp_path / "system" / "doctrine", worked=["answered"])
 
-    moved = reporters.companion_self_answer(OutcomeContext(
+    moved = reporters.companion_self_answer(OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=str(tmp_path),
         head_before="a", head_after="b")).body
-    unchanged = reporters.companion_self_answer(OutcomeContext(
+    unchanged = reporters.companion_self_answer(OutcomeContext(files=DISK,
         label="example-product", cwd="/repo", artifact_path=str(tmp_path),
         head_before="a", head_after="a")).body
 
@@ -4474,9 +4515,9 @@ def test_the_finder_itself_is_scoped_by_stem(tmp_path):
     self_answer_report(docs, n=3, stem="fdr", document="docs/fdr.md")
     wanted = self_answer_report(docs, n=1, stem="architecture", document="docs/nfdr.md")
 
-    assert reporters.find_self_answer_report(str(tmp_path)) == str(
+    assert reporters.find_self_answer_report(DISK, str(tmp_path)) == str(
         docs / "trail" / "fdr" / "self_answer-3.md")
-    assert reporters.find_self_answer_report(str(tmp_path), "architecture") == str(wanted)
+    assert reporters.find_self_answer_report(DISK, str(tmp_path), "architecture") == str(wanted)
 
 
 # ---------------------------------------------------------------------------------------
@@ -4492,16 +4533,16 @@ def test_round_locator_excludes_launch_time_reports(tmp_path):
     before = tuple(str(self_answer_report(docs, n=n, stem="prd")) for n in (1, 2, 3))
     new = [str(self_answer_report(docs, n=n, stem="prd")) for n in (4, 5, 6)]
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd", before) == tuple(new)
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd", before) == tuple(new)
 
 
 def test_round_locator_without_before_reading_returns_all_reports(tmp_path):
     docs = tmp_path / "docs"
     every = tuple(str(self_answer_report(docs, n=n, stem="prd")) for n in (1, 2, 3))
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd") == every
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd", None) == every
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd", ()) == every
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd") == every
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd", None) == every
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd", ()) == every
 
 
 def test_round_locator_ignores_non_report_names(tmp_path):
@@ -4511,7 +4552,7 @@ def test_round_locator_ignores_non_report_names(tmp_path):
                   "self_answer-4.md~"):
         (kept.parent / stray).write_text("not a report")
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd") == (str(kept),)
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd") == (str(kept),)
 
 
 def test_round_locator_sorts_numeric_report_numbers(tmp_path):
@@ -4521,7 +4562,7 @@ def test_round_locator_sorts_numeric_report_numbers(tmp_path):
     two = self_answer_report(docs, n=2, stem="prd")
     nine = self_answer_report(docs, n=9, stem="prd")
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd") == (
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd") == (
         str(two), str(nine), str(ten))
 
 
@@ -4532,9 +4573,9 @@ def test_round_locator_preserves_document_home_and_stem_scope(tmp_path):
     in_system = self_answer_report(tmp_path / "system" / "doctrine", n=3, stem="prd")
     in_project = self_answer_report(tmp_path / "system" / "projects" / "p", n=4, stem="prd")
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "PrD") == (
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "PrD") == (
         str(in_docs), str(in_system), str(in_project))
-    assert reporters.new_self_answer_reports(str(tmp_path), "architecture") == ()
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "architecture") == ()
 
 
 def test_round_locator_excludes_alias_of_existing_report(tmp_path):
@@ -4544,7 +4585,7 @@ def test_round_locator_excludes_alias_of_existing_report(tmp_path):
     alias = tmp_path / "alias.md"
     alias.symlink_to(old)
 
-    assert reporters.new_self_answer_reports(str(tmp_path), "prd", (str(alias),)) == (
+    assert reporters.new_self_answer_reports(DISK, str(tmp_path), "prd", (str(alias),)) == (
         str(new),)
 
 
@@ -4554,7 +4595,7 @@ def test_singular_locator_still_returns_highest_new_report(tmp_path):
     for n in (4, 5, 6):
         self_answer_report(docs, n=n, stem="prd")
 
-    assert reporters.find_self_answer_report(str(tmp_path), "prd", before) == str(
+    assert reporters.find_self_answer_report(DISK, str(tmp_path), "prd", before) == str(
         docs / "trail" / "prd" / "self_answer-6.md")
 
 
@@ -4564,7 +4605,7 @@ def test_singular_equal_number_winner_is_unchanged(tmp_path):
     first = self_answer_report(tmp_path / "system" / "alpha", n=2, stem="prd")
     self_answer_report(tmp_path / "system" / "projects" / "p", n=2, stem="prd")
 
-    assert reporters.find_self_answer_report(str(tmp_path), "prd") == str(first)
+    assert reporters.find_self_answer_report(DISK, str(tmp_path), "prd") == str(first)
 
 
 # ---------------------------------------------------------------------------------------
@@ -4636,12 +4677,14 @@ def _refine_project(tmp_path, report=_REFINE_REPORT_TEXT, recs=_REFINE_RECS_TEXT
 
 
 def _refine_ctx(project, before="aaa", after="bbb", cwd=None):
-    return OutcomeContext(label="dev · proj · shukuba-refine", cwd=str(cwd or ""),
+    return OutcomeContext(files=DISK, label="dev · proj · shukuba-refine", cwd=str(cwd or ""),
                           artifact_path=str(project), head_before=before, head_after=after)
 
 
 def _refine(changed):
-    return reporters._shukuba_refine_reporter(lambda _p, _b, _a: changed)
+    """The shukuba-refine reporter, over a disk whose git says the range changed `changed`."""
+    disk = _disk(changed_paths=lambda _p, _b, _a: changed)
+    return lambda ctx: reporters.shukuba_refine(_reading(ctx, disk))
 
 
 def test_shukuba_refine_is_registered():
@@ -4721,15 +4764,16 @@ def test_shukuba_refine_unreadable_heads_fall_back_to_plain(tmp_path):
         "dev · proj · shukuba-refine: run ended."
 
 
-def test_shukuba_refine_a_parser_bug_costs_specificity_not_the_message(tmp_path):
-    def boom(*_a):
-        raise RuntimeError("bug")
+def test_shukuba_refine_a_fault_under_the_read_costs_specificity_not_the_message(tmp_path):
+    """A fault other than OSError under the read lands in the wide `except Exception`, as a
+    fault in the refine parser would."""
     project = _refine_project(tmp_path)
-    assert reporters._shukuba_refine_reporter(boom)(_refine_ctx(project)).body == \
+    disk = _disk(changed_paths=RuntimeError("git answered nonsense"))
+    assert reporters.shukuba_refine(_reading(_refine_ctx(project), disk)).body == \
         "dev · proj · shukuba-refine: run ended."
 
 
-def test_git_changed_paths_lists_what_the_range_added_relative_to_the_project(tmp_path):
+def test_the_disk_lists_what_the_range_added_relative_to_the_project(tmp_path):
     import subprocess
 
     def git(*args):
@@ -4749,10 +4793,10 @@ def test_git_changed_paths_lists_what_the_range_added_relative_to_the_project(tm
     git("commit", "-q", "-m", "two")
     after = subprocess.run(["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
                            capture_output=True, text=True).stdout.strip()
-    changed = reporters._git_changed_paths(str(project), before, after)
+    changed = DISK.changed_paths(str(project), before, after)
     assert set(changed) == {_REFINE_REPORT,
                             f"journey/nemawashi/2026-09-01_a-seed/{_REFINE_KEY}_recommendations.md"}
-    assert reporters._git_changed_paths(str(tmp_path / "nope"), before, after) is None
+    assert DISK.changed_paths(str(tmp_path / "nope"), before, after) is None
 
 
 # Every launcher backgrounds its run and returns at once, so a wait read as "once 1 is launched":
@@ -5075,13 +5119,13 @@ class SddDocumentReads:
         self.paths = []
         self.unchanged = []
 
-    def read(self, path):
+    def read(self, _files, path):
         self.paths.append(path)
         if self.error:
             raise self.error
         return self.document
 
-    def committed_nothing(self, label, stem, docs):
+    def committed_nothing(self, _files, label, stem, docs):
         self.unchanged.append((label, stem, docs))
         return f"{label}: waiting on you."
 

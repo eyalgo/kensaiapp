@@ -3,7 +3,7 @@ name: development-plan
 description: Tech Lead-posture skill for ongoing work; halts outside a tech-lead session or the tech-lead subagent. Reads change_spec.md + change_design.md + docs/adr/ + docs/fdr.md + docs/nfdr.md + the parts table of docs/SDD.md § 3 + the resolved language packet, critically reviews the design against the spec, puts each new piece of logic in the task for the part that owns it, plans no task its language packet forbids, and produces tl_instruction.md — a scaffold the developer implements from failing tests.
 license: MIT
 metadata:
-  version: "3.3.0"
+  version: "3.5.2"
   category: planning
   risk: safe
 ---
@@ -15,7 +15,7 @@ metadata:
 Read `change_spec.md` (what was asked), `change_design.md` (the design delta), `docs/adr/` (the decision log — why the system is shaped as it is), `docs/fdr.md` (the behavioural contract, if it exists), `docs/nfdr.md` (the constraint set — the module set and its import graph, § 1.2), `docs/SDD.md` § 3 (the parts table — which part owns which logic), and the language packet the product resolves to (the practice every task's code follows), then produce `tl_instruction.md` — a **scaffold** the developer implements from failing tests.
 
 **This file says how the run reaches its inputs. How the plan is made is
-`<CORE>/prompts/tech_lead_create_tl_instruction.md`** — the planning body this skill shares with
+`prompts/plan.md`** — the planning body this skill shares with
 `ad-hoc-plan`, which reaches the same point from a brief instead. Read it in full and follow it once
 § *Enter the worktree* below has `$WORKTREE`. None of it is restated here.
 
@@ -26,6 +26,12 @@ Read `change_spec.md` (what was asked), `change_design.md` (the design delta), `
 - `development-plan` is explicitly requested
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" tech-lead`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Tech Lead only.** Run in a `tech-lead:` session or as the `tech-lead` subagent. Invoked from anywhere else,
 halt at once, say the posture is wrong, and name the way in — open a session with the `tech-lead:`
@@ -54,8 +60,8 @@ If `$WORKTREE` does not exist, **STOP**: the upstream stages have not run for th
 
 **A record names no machine.** No line this skill writes into a record names the home folder or the login name of the machine it runs on, or the repository's own `<owner>/<name>` address. Terminal output pasted into a record, and the commands an evidence line quotes, are the cases to look at first. The rule, with the placeholders to write instead, is `<CORE>/doctrine/governance/records_name_no_machine.md`. The pre-commit hook refuses a commit that adds such a line.
 
-Follow `<CORE>/prompts/tech_lead_create_tl_instruction.md` from § *Resolve the product* to its
-Step 4, with `--skill development-plan` at the commit. Where that file's § *A records defect is
+Follow `prompts/plan.md` from § *Resolve the product* to its
+Step 4, with `--skill development-plan` and `--reasoning-effort` at the commit. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Where that file's § *A records defect is
 raised, not planned around* ends the plan first, it ends in the halt report that section writes, in
 place of Step 4.
 
@@ -64,12 +70,12 @@ The run ends in one of two ways:
 - **The plan is made.** It ends when the plan commit lands.
 - **The halt is `records-owed`.** It ends when the halt report is committed on the change branch.
   Commit it through the shared builder, `<CORE>/doctrine/governance/commit_via_builder.md`, with
-  `<repo>` = `$WORKTREE`, the change folder's `halt_report.md` staged, `--actor tech-lead` and
-  `--skill development-plan`. No `tl_instruction.md` is left beside it.
+  `<repo>` = `$WORKTREE`, the change folder's `halt_report.md` staged, `--actor tech-lead`,
+  `--skill development-plan` and `--reasoning-effort`. No `tl_instruction.md` is left beside it.
 
 ## Critical Rules
 
 - **The worktree is upstream's.** If `$WORKTREE` is absent, STOP — do not create it and do not fall
   back to `main`.
 - **The planning rules are the shared body's.** Every other rule this run follows is
-  `<CORE>/prompts/tech_lead_create_tl_instruction.md` § *Critical Rules*.
+  `prompts/plan.md` § *Critical Rules*.

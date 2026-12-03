@@ -1,12 +1,12 @@
 ---
-version: "1.1.5"
+version: "1.3.0"
 ---
 
 # Python — layout
 
 The source tree, where a new file of each kind goes, and how files and modules are named. How the
 things *inside* a file are named is `conventions.md`. **Where a test file goes splits by tree** — a
-managed product's test location is `testing_python.md`'s to own, per test layer. This instance's
+managed product's test location is `testing.md`'s to own, per test layer. This instance's
 own Python is not a product, and its test location is this file's own, stated below in § Two
 trees, and which rule governs which.
 
@@ -14,7 +14,7 @@ trees, and which rule governs which.
 
 A **managed product** gets its package shape from `arch_defaults.md` § Package Structure — which is
 language-agnostic, so it is the body and not the Python overlay — and its test tree from
-`testing_python.md`. This file adds nothing to either.
+`testing.md`. This file adds nothing to either.
 
 **This instance's own Python is not a product** — it is a set of standalone executables and the
 small modules they import, and it is laid out accordingly:
@@ -26,10 +26,12 @@ core/launchers/<launcher-name>/    the launcher's shell script and its test, tog
 .claude/hooks/<hook>.py            one Claude Code hook per file
 ```
 
-**A test sits beside its subject, not under a `tests/` directory.** All 17 tests of `core/tools`
-are `core/tools/test_<module>.py` (`git ls-files 'core/tools/test_*.py' | wc -l`, 2026-08-21) and
-`core/tools` has no `tests/` subdirectory at all. Only two directories named `tests/` hold Python
-anywhere in the tree — `.claude/tests/` and `skills/interactive-product/.claude/skills/project-stamp/tests/`.
+**A test sits beside its subject, not under a `tests/` directory.** A tool's test is
+`core/tools/test_<module>.py` (`git ls-files 'core/tools/test_*.py'` lists them).
+A directory named `tests/` that holds Python is the exception, and `git ls-files '*/tests/*.py'`
+lists every one. Among them is `core/mcp/tests/`, where the journey server's tests are filed by test
+layer the way `testing.md` files a managed product's ("layer 1 in `tests/unit/`, layer 2 in
+`tests/integration/` and layer 5 in `tests/e2e/`").
 
 ## Where a new file goes
 
@@ -78,9 +80,10 @@ Two decisions, and they are not the same one.
   it rather than executing it.
 - **The executable bit is required where something execs the path directly, and carried by more
   files than need it.** 15 of the 30 carry mode `100755` (`git ls-files -s '*.py'`, 2026-08-21).
-  Two of those must: `core/githooks/commit-msg:20` ends `exec "$core/tools/verify_commit_msg.py"
-  "$1"` and `core/githooks/pre-commit:27` ends `exec "$core/tools/written_forward.py" --staged
-  --repo "$repo"`. The three executable files under `.claude/hooks/` do not — every hook command in
-  `.claude/settings.json` invokes its script as `python3 "<path>"`, which ignores the bit. **Set it
+  No git hook is such a caller: `core/githooks/commit-msg`, `core/githooks/pre-commit` and
+  `core/githooks/pre-merge-commit` each name the runner, `core/tools/locked_python.sh`, and hand it
+  the checker's path. Nor do the three
+  executable files under `.claude/hooks/` need the bit — every hook command in
+  `.claude/settings.json` hands its script's path to the same runner. **Set it
   when you add an `exec` of the path, and not because the file has a shebang**; every file with the
   bit does have one, and the reverse does not hold.

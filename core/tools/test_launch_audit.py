@@ -45,7 +45,7 @@ _SCRIPT = Path(__file__).resolve().parent / "launch-audit.sh"
 _TOOLS_DIR = Path(__file__).resolve().parent
 _AUDITRUN_DIR = Path(__file__).resolve().parent / "auditrun"
 _SKILL_PATH_PY = Path(__file__).resolve().parent / "skill_path.py"
-_PIN_TOOLS = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py",
+_PIN_TOOLS = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py", "seat.py",
                "env_file.py", "hook_wiring.py")
 # The provider reader, the one file it reads, and the two modules the reader imports: the launcher
 # asks the reader for its `launch-audit` entry before it resolves the skill.

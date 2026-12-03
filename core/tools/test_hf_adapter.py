@@ -361,6 +361,10 @@ def test_the_helper_command_survives_a_token_source_path_with_spaces(tmp_path):
 _CARRIED = {
     "prompt", "agent", "name", "resume_session_id", "model", "model_tier", "add_dirs",
     "settings", "shape", "session_id", "instance_root", "pin", "effort", "granted_skills",
+    # The seat rides the settings `env` (`agent_run.stamp_seat`), which this adapter carries.
+    "seat",
+    # Carried by the pin delivery, so refused only with no pin.
+    "served_skills",
 }
 _REFUSED = {"core_root", "skill_name", "skill_path"}
 
@@ -381,6 +385,7 @@ def test_every_request_field_is_carried_or_refused():
          "session_id on resume"),
         ({"instance_root": Path("/i")}, "instance_root without pin"),
         ({"granted_skills": ("g",)}, "granted_skills without pin"),
+        ({"served_skills": Path("/run/copy")}, "served_skills without pin"),
         ({"core_root": Path("/c"), "shape": Shape.BACKGROUND, "session_id": "s"},
          "core_root, session_id on background"),
     ],
@@ -886,9 +891,9 @@ def test_the_runner_withholds_what_the_adapter_names(tmp_path, adapter):
     _start_all_three_ways(AgentRunner({"hf": adapter}, processes), "hf", tmp_path)
 
     assert processes.withheld == {
-        "run": frozenset({"HF_TOKEN"}),
-        "run_to_log": frozenset({"HF_TOKEN"}),
-        "start_detached": frozenset({"HF_TOKEN"}),
+        "run": frozenset({"HF_TOKEN", agent_run.SEAT_VARIABLE}),
+        "run_to_log": frozenset({"HF_TOKEN", agent_run.SEAT_VARIABLE}),
+        "start_detached": frozenset({"HF_TOKEN", agent_run.SEAT_VARIABLE}),
     }
 
 
@@ -900,7 +905,9 @@ def test_the_runner_passes_whatever_set_the_adapter_names(tmp_path):
 
     _start_all_three_ways(AgentRunner({"naming": NamingAdapter()}, processes), "naming", tmp_path)
 
-    assert set(processes.withheld.values()) == {frozenset({"FIRST_NAME", "SECOND_NAME"})}
+    assert set(processes.withheld.values()) == {
+        frozenset({"FIRST_NAME", "SECOND_NAME", agent_run.SEAT_VARIABLE})
+    }
 
 
 def test_the_hf_adapter_names_the_token_it_withholds(adapter):
@@ -957,3 +964,11 @@ def test_the_port_inherits_everything_when_nothing_is_withheld(
 
     assert record["HF_TOKEN"] == _LAUNCH_SENTINEL
     assert record["CONTROL_VAR"] == "ctl"
+
+
+@pytest.mark.parametrize("shape", list(Shape), ids=lambda shape: shape.value)
+def test_the_runner_delivers_the_seat_in_every_shape(adapter, shape):
+    command = AgentRunner({"routed": adapter}, None).command(
+        "routed", _request(shape, agent="scrum-master", seat="scrum-master")
+    )
+    assert _settings_of(command)["env"][agent_run.SEAT_VARIABLE] == "scrum-master"

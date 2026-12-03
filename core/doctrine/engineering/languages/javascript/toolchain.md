@@ -1,5 +1,5 @@
 ---
-version: "1.1.3"
+version: "1.1.4"
 ---
 
 # JavaScript — toolchain
@@ -40,9 +40,9 @@ the floor above.
 fails with `SyntaxError: Illegal return statement` (exit 1, run 2026-09-18): `export const meta` forces
 ESM detection, and the script also carries a top-level `return`, which an ES module does not permit. They
 are run by Claude Code's Workflow runner instead (§ Runtime above), never by Node's module loader —
-`testing.md:69-70` states the same fact from the testing side: "A Claude Code Workflow script cannot
-be imported: it has top-level `return` and it reads `agent`, `log`, `phase` and `args` as globals its
-runner injects."
+`testing.md` § *Testing a file that is not an importable module* states the same fact from the testing
+side: "A Claude Code Workflow script cannot be imported: it has top-level `return` and it reads
+`agent`, `log`, `phase` and `args` as globals its runner injects."
 
 Node's own documentation names the cost: "Writing ES module syntax in 'ambiguous' files incurs a
 performance cost, and therefore it is encouraged that authors be explicit wherever possible" (same

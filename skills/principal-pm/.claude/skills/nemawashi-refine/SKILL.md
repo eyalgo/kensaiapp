@@ -25,7 +25,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.6.0"
+  version: "1.8.0"
   created: "2026-09-25"
   category: journey
   tags: nemawashi, seedbed, recommendations, principal-pm, journey
@@ -58,6 +58,12 @@ of the seed being walked. This one runs after a seed is retired, answers what th
 seat, and re-reads the pool the next pick is made from.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" principal-pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Principal PM only.** Run in a `principal-pm:` session or as the `principal-pm` subagent — the skill
 launcher starts it as the latter (`launcher.md`). Invoked from anywhere else, halt at once, say the
@@ -139,7 +145,10 @@ Make the moves in this order, so no move finds the ground changed by a later one
    pointer Step 2's check named, wherever it is; one in the product's repo goes with Step 4.3's commit
    there. Commit these edits
    together through `<CORE>/doctrine/governance/commit_via_builder.md` with
-   `--actor principal-pm --skill nemawashi-refine --prompt nemawashi-refine/rich`.
+   `--actor principal-pm --skill nemawashi-refine --prompt nemawashi-refine/rich` and
+   `--reasoning-effort`. Pass `--reasoning-effort` exactly as the run's bootstrap names the level,
+   and omit it when the bootstrap names none
+   (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 2. **Drop a candidate.** Invoke `nemawashi-drop` on it, saying the kill and giving the reason the
    prompt wrote, in one invocation — that closes both halves of its Step 1A. It checks and commits
    itself; where it refuses, record the refusal as a non-move.
@@ -158,7 +167,8 @@ Make the moves in this order, so no move finds the ground changed by a later one
    was done, and an ask line it left for a later cut is named as a next move. Where the cut halts,
    record the halt as a non-move and name its re-run as a next move.
 5. **Re-check, repair, and file.** Run the check again: the drops can break pointers aimed at what
-   they moved. Repair what it names, in one commit with the same `--actor`, `--skill` and `--prompt`.
+   they moved. Repair what it names, in one commit with the same `--actor`, `--skill`, `--prompt` and
+   `--reasoning-effort`.
    Then file a machinery finding, if the prompt found one, in `docs/findings/` in its own commit.
 
 Never edit the retired seed, never write under `trail/`, never write under `drop/` except through
@@ -173,7 +183,8 @@ run**, replacing an earlier one whole. It opens with `## Next moves`, names ever
 Step 4 produced, and carries every recommendation and every candidate as a row.
 
 Commit through `<CORE>/doctrine/governance/commit_via_builder.md`: `--add` the report,
-`--actor principal-pm --skill nemawashi-refine --prompt nemawashi-refine/rich`, subject
+`--actor principal-pm --skill nemawashi-refine --prompt nemawashi-refine/rich`,
+`--reasoning-effort`, subject
 `nemawashi-refine: <seed> — <n> recommendations, <m> candidates`. The directional follows
 `<CORE>/doctrine/governance/commit_format.md` § *Directional trailer*: `Finish-line: <project>`, with
 `progress:` when the seedbed moved and `aside:` when nothing did.

@@ -1,10 +1,10 @@
 ---
 name: product-fdr
-description: Principal PM-posture skill that authors a product's FDR — the behavioural contract, written off the settled PRD, SRS and SDD as the foundation step. Requires Principal PM posture (halts if invoked outside a principal-pm session or the principal-pm subagent). Non-interactive by design — it derives the whole FDR best-effort from the three upstream documents, and instead of interviewing live it surfaces everything it can't settle into a companion open-issues file (open issues, choices to confirm) for the owner to answer async. On re-run it consumes both files, retires the owner's answered companion whole to a permanent trail, folds their answers into the FDR, and when nothing is left unresolved it clears the companion — its absence means the FDR is done. The skill resolves where the files land from the project's Product path. Use when authoring, continuing, or revising a product's FDR. Do not use for per-change specs (development-specs), the PRD (product-prd), the SRS (product-srs), the SDD (product-sdd), the project's finish line (project-finish-line), or the ADR and NFDR (product-architecture).
+description: Principal PM-posture skill that authors a product's FDR, the behavioural contract, as the foundation step. The PRD is required; the SRS and the SDD are read when present, with the finish line and what the card's Source material line names. Halts outside a principal-pm session or the principal-pm subagent. Non-interactive — instead of interviewing live it derives the whole FDR best-effort and surfaces everything it can't settle into a companion open-issues file (open issues, choices to confirm) for the owner to answer async. On re-run it consumes both files, retires the owner's answered companion whole to a permanent trail, folds their answers into the FDR, and when nothing is left unresolved it clears the companion — its absence means the FDR is done. The skill resolves where the files land from the project's Product path. Use when authoring, continuing, or revising a product's FDR. Do not use for per-change specs (development-specs), the PRD (product-prd), the SRS (product-srs), the SDD (product-sdd), the project's finish line (project-finish-line), or the ADR and NFDR (product-architecture).
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.6.0"
+  version: "1.11.0"
   created: "2026-07-04"
   category: product-definition
   tags: fdr, principal-pm, foundation-step, behavioural-contract, product-definition
@@ -17,10 +17,11 @@ metadata:
 
 Author a product's **FDR** (Functional Design Requirements): the behavioural contract — what the
 product does, and the product decisions every change after it is built against. It is written
-**once per product**, from the settled **PRD**, **SRS** and **SDD**, as the foundation step; the ADR
-and the NFDR beside it are the Principal Architect's. The sequence and the reason the FDR waits for
-the SDD are `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*, which owns them
-and is not restated here.
+**once per product**, as the foundation step, from the **PRD**, which it requires, and
+from the **SRS** and the **SDD** where the product has them. The ADR and the NFDR beside it are the
+Principal Architect's. The sequence, and the reason the FDR waits for the SDD where the product has
+one, are `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*, which owns them and
+is not restated here.
 
 This file is the **orchestrator**: posture, the file loop, path resolution, staging, and the commit.
 **How to author** — the inputs and their authority order, the altitude test, the FDR-completeness
@@ -45,6 +46,12 @@ absence is a stated property of this document type, not an omission in this file
 
 ## Posture
 
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" principal-pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
+
 **Principal PM role required.** If invoked outside Principal PM posture (neither a `principal-pm:`
 session nor the `principal-pm` subagent), stop and say: *"product-fdr requires Principal PM posture.
 Switch? (Open a session with the `principal-pm:` prefix, or run the `principal-pm` subagent.)"* Do
@@ -64,11 +71,12 @@ product-fdr produces the files below under the product's `docs/` — the skill r
 | `<Product path>/docs/fdr.md` | The FDR — best-effort complete on every run. | Permanent; one document, revised and versioned in place (the bump-on-material-change rule is the template's own header note), never forked. |
 | `<Product path>/docs/fdr_open_issues.md` | The companion, holding what the run couldn't settle, in the buckets `fdr_open_issues_template.md` defines — kept distinct, never blurred. Which bucket an item lands in, and how it is led, is the prompt's. | Transient — exists only while something is unresolved. **Its absence is the done signal.** |
 | `<Product path>/docs/trail/fdr/cycle-<N>.md` | Each answered companion, retired whole. | Permanent. |
+| `<Product path>/docs/fdr_decisions.md` | The decisions document: each decision an FDR rule traces to that no other document the run read states, one entry per decision, headed `## D-<n> — <short title>`. Written only when at least one rule cites it; how an entry is shaped is the prompt's. | Permanent once written. `<n>` is one higher than the highest entry on disk, and an entry is never renumbered or removed, because a settled rule's trace cites it by number. |
 
-**The three names are lowercase, and they match each other on purpose.** The document is `fdr.md`
+**The four names are lowercase, and they match each other on purpose.** The document is `fdr.md`
 (`<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step* names that path), so the
-companion and the trail follow it rather than the upper-case spelling a sibling skill's document
-carries. A companion written at the upper-case path strands the loop on a case-sensitive
+companion, the trail and the decisions document follow it rather than the upper-case spelling a
+sibling skill's document carries. A companion written at the upper-case path strands the loop on a case-sensitive
 filesystem — the next intake finds no companion and the run reads as a first authoring — and is
 silently harmless on a case-insensitive one, which is what lets the wrong spelling survive a
 developer's machine and fail somewhere else.
@@ -107,27 +115,41 @@ citable. It is the skill's job; the owner never manages it.
 
 ## Inputs and where the files land
 
-- **The PRD, the SRS and the SDD** — the three documents the FDR is written from. Read each in full,
-  status line included. Their locations are the skills that wrote them to name — resolve each path
-  from `<CORE>/../skills/cpo/.claude/skills/product-prd/SKILL.md`, `<CORE>/../skills/cto/.claude/skills/product-srs/SKILL.md` and
-  `<CORE>/../skills/cto/.claude/skills/product-sdd/SKILL.md`, never from a path remembered here. **All three must exist:
-  if any is missing at its resolved path, halt and report which.** The FDR is the foundation step
-  dropped *after* the SDD settles, and every rule it states carries an upstream trace tag — with a
-  source absent there is nothing to trace to, and a document derived from two of the three is a
-  different document. What each contributes, and which wins where two disagree, is the prompt's
-  § *Inputs you work from*. What a status line means for the derivation — including one that is
-  missing or carries a value its own template's vocabulary does not hold — is the prompt's rule;
-  whatever it raises reaches the owner through the companion like any other item.
+- **The PRD** — the one document the FDR cannot be written without. Read it in full, status line
+  included. Its location is the skill that wrote it to name — resolve the path from
+  `<CORE>/../skills/cpo/.claude/skills/product-prd/SKILL.md`, never from a path remembered here. **If
+  the PRD is missing at its resolved path, halt and report that the PRD is missing.** No other missing
+  document halts the run.
+- **The SRS and the SDD** — read each in full, status line included, when it is present at its
+  resolved path. Resolve the two paths from `<CORE>/../skills/cto/.claude/skills/product-srs/SKILL.md`
+  and `<CORE>/../skills/cto/.claude/skills/product-sdd/SKILL.md`, never from a path remembered here.
+  **The absence of either, or of both, does not halt the run.** Every rule still traces to a document
+  that exists, by the prompt's § *The why is the gate — creation provenance*. What each input
+  contributes, which wins where two disagree, and what the run works from where the SRS or the SDD is
+  absent are the prompt's § *Inputs you work from*. What a status line means for the derivation —
+  including one that is missing or carries a value its own template's vocabulary does not hold — is
+  the prompt's rule; whatever it raises reaches the owner through the companion like any other item.
 - **`system/projects/<name>/finish_line.md`** — the project's finish line, the declared terminus, beside
   the card below. Read it in full. What it means for the derivation is the prompt's
   § *The terminus bounds the FDR*; it is the scope boundary, not a source of behaviour. **Its
   absence does not halt the run** — neither does a file still carrying the placeholder
   `project-stamp` stamps. The state reaches the owner through the companion.
+- **The card's `Source material:` line** — the product-intent source the card points at
+  (`<CORE>/templates/project_template.md`). Every run reads the PRD, the finish line and every folder
+  and file the card's `Source material:` line names. Resolve each entry the way **Path resolution**
+  below resolves `Product path:` — a relative path from the instance root, an absolute path as
+  written — and read a leading `~/` as the home directory. Read a folder by listing it and reading the
+  documents it holds, skipping binary assets, as for the product's `docs/` folder. Read a file in
+  full. An entry whose resolved path is missing, and an entry the run cannot open as a folder or a
+  file, such as a link, each is named in the Step 4 close report as the card writes it.
+  A line that is absent, empty or still `<blank>` adds no input. **None of these halts the run.** What
+  the material contributes, and where it gives way to the PRD, is the prompt's § *Inputs you work
+  from*.
 - **`system/projects/<name>/doctrine/`** — the project's own doctrine, if the folder holds anything.
   Read what is there. An empty or absent folder is silence, not a halt.
 - **The product's `docs/` folder** — read it by **listing the directory**, not by recalling a set of
-  filenames. Beyond the three inputs and the FDR loop files named here, whatever else the folder
-  holds is input the run is entitled to: the trails of owner answers on the upstream documents, the
+  filenames. Beyond the PRD, the SRS, the SDD and the FDR's own files named here, whatever else the
+  folder holds is input the run is entitled to: the trails of owner answers on the upstream documents, the
   UXD and the product's design and verbal language where they exist, anything a later round adds.
   What each carries, and which supersedes which, is the prompt's § *Inputs you work from*. Skip
   binary assets. Enumerating rather than naming is deliberate — a list of filenames kept here goes
@@ -159,15 +181,17 @@ Identify the target project and read:
   `git -C "<Product path>" rev-parse --show-toplevel`, because a product with its own repo need not
   sit at that repo's root. If more than one project exists and the target is ambiguous, halt and
   report the candidates — nothing can be resolved or filed without a project.
-- the **PRD, the SRS and the SDD**, at the paths resolved under *Inputs and where the files land* —
-  each in full. **All three must be on the record:** run
-  `git -C <repo> status --porcelain -- <the three resolved paths>`; any output halts the run, naming
-  the file, for the owner to commit or discard it before re-running. Settled FDR content is derived
-  from these three and then held stable against re-derivation (the prompt's *stability rule*), so
-  deriving from an uncommitted source can leave a settled rule traced to text the owner later
-  discards — a behavioural contract whose source was never on the record. Three paths, one question:
-  this asks about no other file, and their existence is established above, so the only states left
-  to tell apart are clean and not-clean.
+- the **PRD**, and the **SRS** and the **SDD** where each is present, at the paths resolved under
+  *Inputs and where the files land* — each in full. **Each one read must be on the record:** run
+  `git -C <repo> status --porcelain -- <the PRD's resolved path, and the SRS's and the SDD's where present>`;
+  any output halts the run, naming the file, for the owner to commit or discard it before re-running.
+  An absent SRS or SDD is not named in that command, so it is never reported as uncommitted and
+  never halts the run. Settled FDR content is derived from these documents and then held stable
+  against re-derivation (the prompt's *stability rule*), so deriving from an uncommitted source can
+  leave a settled rule traced to text the owner later discards — a behavioural contract whose source
+  was never on the record. The command asks about no other file. The PRD's existence is established
+  above, and the SRS and the SDD are named only when present, so the only states left to tell apart
+  are clean and not-clean.
 - `<Product path>/docs/fdr.md` — the existing FDR, if any. It is the settled baseline the prompt's
   *stability rule* reproduces; no FDR here means this run is a first authoring.
 - `<Product path>/docs/fdr_open_issues.md` — the existing companion, if any. **This is the loop's
@@ -176,8 +200,13 @@ Identify the target project and read:
   Read it: a value the owner set in an earlier cycle is authorized, and changing it needs a fresh
   authorization (the prompt's *stability rule*). The prompt's *provenance gate* cites these files by
   path, and a citation you have not opened is not one. It also gives you the next cycle number.
+- `<Product path>/docs/fdr_decisions.md` — the decisions document, if any. A settled rule's trace
+  can cite one of its entries, so the prompt's *stability rule* cannot reproduce that rule without
+  it, and the next entry's number is one higher than the highest entry it already holds.
 - `system/projects/<name>/finish_line.md` — the declared terminus, in full. Absent or still the
   placeholder: record it as an open issue and derive best-effort; never halt.
+- the card's `Source material:` entries — each read as *Inputs and where the files land* says. An
+  entry that is missing or cannot be opened goes in the close report, never a halt.
 - `system/projects/<name>/doctrine/` — the project's own doctrine, if any is there.
 - the rest of `<Product path>/docs/` — **list the directory** and read what the bullets above have
   not already named. Skip binary assets.
@@ -242,9 +271,11 @@ halt between Step 2 and Step 3 included — ever leaves an empty companion behin
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
 its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject/body, the
-directional). The builder stages, derives `Role:`, and lays the whole trailer block; this step never
-hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
-*shape*. What follows is only the values product-fdr feeds it.
+directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays
+the whole trailer block; this step never hand-writes a `git commit`, spells a trailer, `cd`s into the
+repo, or resolves the directional *shape*. What follows is only the values product-fdr feeds it.
 
 **A run that changes nothing builds no commit — and touches no disk.** If this run folded no answer,
 changed no FDR content, and has nothing to stage, make no file change at all: don't copy to the
@@ -258,6 +289,9 @@ owns why. `<D>` below is the resolved docs directory, `<Product path>/docs` expr
 instance-relative path when `<repo>` is `.`).
 
 - `--add <D>/fdr.md` — always, on any run that builds a commit.
+- `--add <D>/fdr_decisions.md` — only if this run wrote or changed the decisions document, in the
+  same `--add` as `fdr.md`, so the commit that adds a trace to one of its entries also carries the
+  entry. A run whose every rule traces to another document writes none and stages none.
 - The companion, exactly one of: `--add <D>/fdr_open_issues.md` (something is unresolved) ·
   `--rm <D>/fdr_open_issues.md` (nothing unresolved *and* one existed at intake — its removal is the
   done signal) · **neither** (nothing unresolved and none existed). The owner answers *inside* the
@@ -271,9 +305,9 @@ instance-relative path when `<repo>` is `.`).
 **Actor:** `--actor principal-pm --skill product-fdr` when running as the `principal-pm` agent (the
 usual path — the subagent, or a `--bg` run launched `--agent principal-pm`); from an interactive
 `principal-pm:` session with no agent named, `--role "Principal PM" --skill product-fdr` instead.
-Both derive `Role: Principal PM`; why `--skill` is explicit is the recipe's to say. Subject/body, the
-directional, and the surface / co-author trailers are the recipe's variables — fill them per the
-recipe, not from an example copied here.
+Both derive `Role: Principal PM`, and either one goes with `--reasoning-effort`, as above; why `--skill`
+is explicit is the recipe's to say. Subject/body, the directional, and the surface / co-author trailers
+are the recipe's variables — fill them per the recipe, not from an example copied here.
 
 **And `--prompt product-fdr/rich`**, naming the body this skill is the carrier for. A thin skill over a fat prompt is recorded by both lines and neither implies the other (`<CORE>/doctrine/governance/commit_format.md` § *`Prompt-Version:` trailer*); it takes the bare name, never a path.
 
@@ -293,6 +327,8 @@ Report:
   `<Product path>/docs/trail/fdr/cycle-<N>.md`, the copy Step 2 made. The loop (its step 4) owns why
   that copy is the surviving record of the owner's answers; the report names it so the owner can
   verify their answers survived without opening the commit;
+- each `Source material:` entry the run could not resolve or open, as the card writes it — left out
+  when every entry resolves;
 - the **loop status**, exactly one of:
   - **DONE** — no open-issues file remains. Nothing is unresolved; the FDR is complete.
   - **CLOSING** — the owner's answers resolve everything, but the companion is dirty, so this run

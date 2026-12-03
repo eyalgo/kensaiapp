@@ -1,5 +1,5 @@
 ---
-version: "1.0.1"
+version: "1.2.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -13,8 +13,11 @@ version: "1.0.1"
      (`<CORE>/doctrine/governance/versioning.md` § Templates — the stamper's code is the proof).
 
      WHAT THIS FILE OWNS: the parts of one record, their order, and the shape of each. Nothing else.
-     What earns a record at all (the three-gate significance test), how a decision is found in the SDD,
-     what a faithful recording is, and what a run does with a decision it judges wrong are
+     What earns a record at all (the three-gate significance test), where a decision is found (in the
+     SDD where the product has one, and, where it has none, found by the Principal Architect in the
+     other inputs and then decided by it or put to the owner, as the prompt's § *With no SDD, you
+     ask the owner only their own choices* sorts it), what a faithful recording is, and what a run
+     does with a decision it judges wrong are
      `<CORE>/../skills/principal-architect/.claude/skills/product-architecture/prompts/rich.md`'s — the authoring body this shape is
      stamped under, declared on both sides (`<CORE>/doctrine/setup/authoring_layers.md` § The carriers).
      The posture gate, the file loop and the commit are the `product-architecture` skill's.
@@ -32,8 +35,11 @@ version: "1.0.1"
      ALTERNATIVES RULED OUT IS MANDATORY, not optional. The minimal practitioner forms make it optional
      because they optimise for a solo author's write-cost; these records are written by one seat and
      read by five cold sessions, and the alternatives are the half a cold reader cannot reconstruct.
-     The SDD's own weighing has already been done, so recording it here is transcription rather than
-     fresh work — the write-cost argument does not reach this house.
+     Where the product has an SDD, the SDD's own weighing has already been done, so recording it here
+     is transcription rather than fresh work — the write-cost argument does not reach this house.
+     Where it has none, the weighing is the Principal Architect's own, written in the record whether
+     it decided the choice or put it to the owner: fresh work, and owed all the same to the cold
+     sessions that read it.
 
      THE STATUS VOCABULARY HAS NO `Rejected`. A proposal the owner declined is a companion item their
      answer resolved, and the trail already keeps it; a standing file for a decision never made would
@@ -92,9 +98,11 @@ change, and what undoing it would now cost.>
 
 ## Traces to
 
-<The SDD section, SRS requirement, owner answer, or trail cycle that surfaced or authorized this
-decision — a path or locator a cold reader can open, not a description. A record whose decision is
-visible in the design but argued nowhere is **reconstructed**, and says so here.>
+<What surfaced or authorized this decision: the SDD section where the product has an SDD, the SRS
+requirement where it has an SRS, an FDR rule, a PRD or `Source material:` statement, an ADR record, a
+doctrine default, an entry of the decisions document (`architecture_decisions.md D-<n>`), an owner
+answer, or a trail cycle — a path or locator a cold reader can open, not a description. A record
+whose decision is visible in the design but argued nowhere is **reconstructed**, and says so here.>
 
 ## Binds
 

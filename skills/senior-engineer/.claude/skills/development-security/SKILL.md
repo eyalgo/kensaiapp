@@ -1,19 +1,20 @@
 ---
 name: development-security
 description: >-
-  Security review of a change's branch, after code integrity. It runs the NFDR's dependency audit and,
-  on every run, the command-line scanners osv-scanner, Semgrep CE and gitleaks. It answers every
-  advisory the audit or osv-scanner reports, even in dependencies the change never touched. It takes
-  an allowed fix (a bump to the fixed release, a renamed identifier, a major bump only with the suite
-  green), and for an advisory the product does not reach it writes an exception in the product's
-  exception record, creating the first one when there is none and using a stated default window when
-  the NFDR names none, with a row in the instance upkeep register. It reads the change's code with a
-  lens adapted from Anthropic's security review and the OWASP lists, with what Semgrep and gitleaks
-  found as candidates, fixes a hole when no record is edited, the suite stays green and nothing is
-  redesigned, and reports the rest for the PM to decide on. Forbidden moves on what the product
-  reaches are gathered and asked once, at the end. It always writes a committed security report whose
-  first line says clean, fixed, reported or stopped, and which says what each scanner found. Halts
-  outside a senior-engineer session or the senior-engineer subagent.
+  Security review of a change's branch, after code integrity. It runs the NFDR's dependency audit
+  and, on every run, the command-line scanners osv-scanner, Semgrep CE and gitleaks. It answers
+  every advisory the audit or osv-scanner reports, even in dependencies the change never touched. It
+  takes an allowed fix (a bump to the fixed release, a renamed identifier, a major bump), and for an
+  advisory the product does not reach it writes an exception in the product's exception record,
+  creating the first one when there is none and using a stated default window when the NFDR names
+  none, with a row in the instance upkeep register. It reads the change's code with a lens adapted
+  from Anthropic's security review and the OWASP lists, with what Semgrep and gitleaks found as
+  candidates, fixes a hole when no record is edited and nothing is redesigned, and reports the rest
+  for the PM to decide on. Forbidden moves on what the product reaches are gathered and asked once,
+  at the end. It always writes a committed security report whose first line says clean, fixed,
+  reported or stopped, and which says what each scanner found. It makes no suite run, and the
+  close's whole-suite run, after it, proves every fix it keeps. Halts outside a senior-engineer
+  session or the senior-engineer subagent.
 when_to_use: >-
   Run on a change's branch once its code-integrity step has passed, or when asked for a security review
   of a change unit. Trigger phrases are "security review of the change", "run the security step",
@@ -23,7 +24,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.4.0"
+  version: "2.0.0"
   created: "2026-10-23"
   category: execution
   tags: security, dependencies, advisories, review, senior-engineer, pipeline
@@ -47,8 +48,8 @@ the rest**:
   and never in place of it. Semgrep's and `gitleaks`' findings are candidates for the code review, and
   the report says what each scanner found, including when it found nothing.
 - **The code.** A hole in the change's code — or one already on `main` that its trace passes through —
-  is fixed when the fix edits no ADR and no product record, keeps the suite green, and needs no
-  redesign; otherwise it is reported for the PM.
+  is fixed when the fix edits no ADR and no product record and needs no redesign; otherwise it is
+  reported for the PM.
 - **Forbidden moves** — a fix that would edit a record, or that a record blocks, on a reached advisory
   or a hole — are gathered while everything else is done, and the run stops once at the end with all
   of them as questions for the owner.
@@ -59,7 +60,7 @@ not read, anything the review could not do — and decides what to do with it. T
 decide it, and nothing it leaves holds the seal.
 
 **This file is the orchestrator.** It owns the posture gate, resolving the change's worktrees, the
-order of the steps, the suite call, the report's file and verdict line, and the commits. It makes no
+order of the steps, the report's file and verdict line, and the commits. It makes no
 security judgment.
 
 **The method is `prompts/rich.md`** — the one body this file points at. Read it in full before Step 2
@@ -75,6 +76,12 @@ is repeated here.
 security."
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" senior-engineer`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Senior Engineer only.** Run in a `senior-engineer` session or as the `senior-engineer` subagent.
 Invoked from anywhere else, halt at once, say the posture is wrong, and name the way in — open a
@@ -133,7 +140,7 @@ osv-scanner scan source --format json --lockfile "<file>" \
 
    Keep its list beside the audit's. Any other exit, or output that `normalise` refuses, is a scanner that did not run: note why for the report and go on.
 4. Answer every advisory in the two lists in the shared file's order — *not reached* is decided before *forbidden*. One advisory id against one package takes one answer, even when both lists hold it. Find the advisories already excepted with `find-lapsed`. Make the fixes in the `code_worktree`. Write each exception through the tool, in this order: `lapse-date` for its lapse date; `write-record entry`, or `write-record renewal`, at the record the NFDR's *Advisory exception record* line names, or `checks/deps/advisory_exceptions.toml`, which `write-record entry` creates when the product has none; then `write-upkeep` for its row in `system/upkeep.md` in the `pipeline_worktree`, which the tool creates when the instance has none. Check that the audit reads that record. A refusal from the tool is never made up for by hand: the shared file says what the report does with it. Once every advisory is answered, remove `<scratch>` (`rm -rf "<scratch>"`, in a command of its own).
-5. **A major bump** is kept only on a green suite (§ *The suite*).
+5. **A major bump** is kept, and the close's whole-suite run is its proof (§ *What proves a fix*).
 6. Re-run the audit after the fixes, and keep that output too: the report states what the audit says once the repairs are in.
 7. Commit (§ *Commit*, the `dependencies` row).
 
@@ -157,7 +164,7 @@ Run `gitleaks` once for each path: the product path, and each touched file outsi
 
 Read the change's diff in the `code_worktree` — `git -C "<code_worktree>" diff main...HEAD` and every
 file it touches — and apply the prompt's three phases and its sceptical pass. Fix each hole within the
-edge, each kept only on a green suite (§ *The suite*), and report the rest. Commit the fixes (§ *Commit*,
+edge and keep the fix (§ *What proves a fix*). Report the rest. Commit the fixes (§ *Commit*,
 the `holes` row).
 
 ### 4. Write the report, commit, and stop if a question is owed
@@ -174,23 +181,9 @@ report is never committed with a verdict line the tool refuses. Then commit it w
 (§ *Commit*, the `report` row). Where the report lists a question for the owner, the run ends
 `Security: stopped`.
 
-### The suite
+### What proves a fix
 
-A major bump and a hole fix are each kept only on a green suite run after it. Run the suite through the
-gate tool, never by hand: read `<CORE>/prompts/gate_suite.md`, build its evidence file, and issue
-
-```sh invocation
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance change worktree>" --project "<project>" --key "<key>" \
-  --gate code-integrity --inputs "<inputs file>" \
-  > "<output file>" 2> "<error file>"
-```
-
-The tool has no gate of this step's own; `code-integrity` is the step this one follows, and a gate
-other than `seal` changes nothing about how the suite runs. The chain runs this skill as its `security`
-step and added no `security` gate to the tool. Copy each `Environment:` line it printed
-into the report as a bullet, never as a bare line. A red or refused run means the change it was proving
-is undone and reported for the PM.
+This skill makes no run of the card's `Test command:`. A major bump and a hole fix are each kept, and their proof is the close's whole-suite run, which the chain makes at the branch's tip after this step and before the audit and the seal (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph). A fix that turns the suite red stops the walk there, `close-suite-red`, with the fix still on the branch for the owner. To check a fix before you commit it, you may run the tests that reach it by their ids.
 
 ## The report
 
@@ -245,7 +238,7 @@ reported for the PM. Otherwise: none — and the threat lists that were applied,
 differently from "never looked".>
 
 ## Not checked
-<everything the review could not cover and why: an audit that was skipped or could not run, a scanner that did not run, a file it could not read, a suite that would not run. Otherwise: none.>
+<everything the review could not cover and why: an audit that was skipped or could not run, a scanner that did not run, a file it could not read. Otherwise: none.>
 ```
 
 **The verdict line is bare**, the first line after the title, and takes one of four values,
@@ -279,8 +272,10 @@ says so. The report's *Why the run stopped* section states the reason for either
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
 its variables: `<repo>` per commit (below), the files each commit carries, subject and body,
-**`--actor senior-engineer`** (name it, never derive it), `--skill development-security`, and the
-directional resolved as that file says. Never hand-write `git commit` or a trailer.
+**`--actor senior-engineer`** (name it, never derive it), `--skill development-security`,
+`--reasoning-effort`, and the directional resolved as that file says. Pass `--reasoning-effort`
+exactly as the run's bootstrap names the level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never hand-write `git commit` or a trailer.
 
 | Commit | Lands in | Carries |
 |---|---|---|
@@ -296,8 +291,8 @@ commit on the change's branch, never on `main`; the seal carries them there.
 
 - **Fix every advisory the rules allow**, on the change's branch, including one in a dependency the
   change never touched.
-- **Fix a hole only within the edge** — no ADR or product record edited, the suite green, no
-  redesign — and report the rest for the PM.
+- **Fix a hole only within the edge** — no ADR or product record edited, no redesign — and report
+  the rest for the PM.
 - **Except an unreached advisory** with no allowed fix, even when its only fix is forbidden, creating
   the product's first exception record when it has none, under the NFDR's window or the stated
   default, with an upkeep row; where the audit does not read the record, report it for the PM.

@@ -1,5 +1,5 @@
 ---
-version: "2.6.5"
+version: "2.6.6"
 ---
 
 # Setting up an instance
@@ -69,9 +69,7 @@ document a Draft with its questions still open.
 
 **No 宿場 Shukuba file is opened.** The
 instance's `system/shukuba/` is the cross-project router (`kensaiapp_structure.md` § App-level), and
-a setup step is one skill run at instance altitude, not several projects pushing on one thing — which
-is the difference from a *project's* setup seed, whose stations do each open one
-(`setting_up_a_project.md` § Then the journey).
+a setup step is one skill run at instance altitude, not several projects pushing on one thing. A *project's* setup seed opens no Shukuba either. The definition chain ticks that seed's lines from what is on disk (`setting_up_a_project.md` § Then the journey).
 
 Like a project's, the seed is a **recommendation**: the owner may edit, reorder or delete it, so its
 absence in an existing instance is not a gap. The stamper finds it by **slug** across the seedbed's

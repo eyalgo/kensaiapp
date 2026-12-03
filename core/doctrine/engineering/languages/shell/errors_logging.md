@@ -1,5 +1,5 @@
 ---
-version: "1.0.4"
+version: "1.1.1"
 ---
 
 # Shell — errors and logging
@@ -49,10 +49,10 @@ caller's primary launch. The one exception is the missing-required-flag case abo
 bug, not a runtime condition." That is the split to copy — **a caller's bug returns non-zero; an absent
 piece of the environment does not.**
 
-**A git hook adds no error surface of its own.** `core/githooks/commit-msg` and
-`core/githooks/pre-commit` each `exec` a Python checker and let its status stand, saying so in the
-header: "Performs no checking itself: execs the pure checker with git's message-file argument and exits
-with the checker's exit code."
+**A git hook adds no error surface of its own.** No shim performs a check, and each says so in its
+header. `core/githooks/commit-msg` `exec`s one Python checker and lets its status stand: it "exits
+with the checker's exit code". `core/githooks/pre-commit` and `core/githooks/pre-merge-commit` each
+run each of their checkers and exit 1 if any refused.
 
 ## A guard reports; it does not merely fail
 

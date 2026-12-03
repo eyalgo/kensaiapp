@@ -1,6 +1,6 @@
 # Python skeleton tree
 
-What `core/launchers/product-skeleton/launcher.sh` copies wholesale into a new Python product
+What `core/tools/kensai/entrypoints/product-skeleton/launcher.sh` copies wholesale into a new Python product
 before any product-specific code exists. It is the frame every Python product needs and never
 varies — no modules, no entities, no routes, no product name. This file checks every choice below
 against the doctrine that fixed it, so a reader can verify the tree rather than trust it.
@@ -13,7 +13,7 @@ marker specifically: *"Templates a script stamps | none — must not carry one"*
 carries a `version:` or a Python `__version__`.
 
 **The placeholder this tree carries.** `pyproject.toml`'s `[project] name` carries the literal
-token `__PROJECT__`, which `core/launchers/product-skeleton/launcher.sh` replaces with the project
+token `__PROJECT__`, which `core/tools/kensai/entrypoints/product-skeleton/launcher.sh` replaces with the project
 card's `Package slug:` when it copies this tree — in file contents and in path names alike. It
 substitutes nothing else, and that this tree invents no second token is held by
 `core/tools/test_skeleton_trees.py` rather than by the launcher: the trees are ours, so the check
@@ -42,11 +42,11 @@ copy ships:
 | Concern | Destination | What it fixed for this tree |
 |---|---|---|
 | Toolchain | `toolchain.md` | interpreter, version floor, dependency-adding procedure |
-| Layout | `layout.md` → routes a **managed product** to `arch_defaults.md` § Package Structure and to `testing_python.md` for its test tree | the flat-file shape (§ What is deliberately not here, below) |
+| Layout | `layout.md` → routes a **managed product** to `arch_defaults.md` § Package Structure and to `testing.md` for its test tree | the flat-file shape (§ What is deliberately not here, below) |
 | Quality gates | `quality_gates.md` | Ruff + mypy, and where their config lives |
 | Conventions | `conventions.md` | line length, quote style, `from __future__ import annotations`, DI/composition pattern |
 | Errors and logging | `errors_logging.md` | the `main(argv) -> int` entry-point shape, exit/message conventions |
-| Testing | `testing_python.md` (outside the packet folder — the router says so explicitly) | `tests/` root, `tests/e2e/`, `tests/architecture/`, the pytest run commands |
+| Testing | `testing.md` | `tests/` root, `tests/e2e/`, `tests/architecture/`, the pytest run commands |
 
 Two files outside the packet were also load-bearing, both named by `layout.md` itself:
 `core/doctrine/engineering/arch_defaults.md` § Package Structure and § Composition Root (the
@@ -60,23 +60,23 @@ Python spelling of the single-named-base rule).
 its own directory conventions (`core/tools/<module>.py`, tests beside their subject, etc.) describe
 "a set of standalone executables," not a product (`layout.md:19`, *"This instance's own Python is
 not a product"*) — the same § Two trees split (`:13-17`) that routes a product's package shape
-above. Every layout decision in this tree traces to `arch_defaults.md` and `testing_python.md`
+above. Every layout decision in this tree traces to `arch_defaults.md` and `languages/python/testing.md`
 instead.
 
 ## What is in the tree, and its citation
 
 | File | What it is | Fixed by |
 |---|---|---|
-| `pyproject.toml` | requires-python floor, Ruff config, mypy config, pytest `testpaths` | see rows below |
+| `pyproject.toml` | requires-python floor, the `dev` dependency group, Ruff config, mypy config, pytest `testpaths` | see rows below |
 | `.gitignore` | Python-standard ignores for the tools this frame names | GitHub's own `github/gitignore/Python.gitignore`, retrieved 2026-09-02 |
 | `main.py` | the composition root | `arch_defaults.md` § Composition Root + `errors_logging.md`'s `main()` shape |
 | `errors.py` | the single named base error, `AppError(Exception)` | `arch_defaults.md` § Exception shape + `arch_defaults_python.md` § Exception hierarchy |
 | `tests/conftest.py` | puts the project root on `sys.path` | `toolchain.md` § Build system (see below) |
-| `tests/`, `tests/e2e/`, `tests/architecture/` | the fixed test-tree locations | `testing_python.md` |
+| `tests/`, `tests/e2e/`, `tests/architecture/` | the fixed test-tree locations | `languages/python/testing.md` |
 
 ### `pyproject.toml`
 
-- `requires-python = ">=3.13"` — `toolchain.md:17`, *"The supported floor is Python 3.13"*. Syntax
+- `requires-python = ">=3.13"` — `toolchain.md` § Interpreter, *"The supported floor is Python 3.13"*. Syntax
   (`requires-python`, quoted comparator string) verified against
   `https://packaging.python.org/en/latest/guides/writing-pyproject-toml/`, retrieved 2026-09-02:
   that page's own minimal example reads `requires-python = ">= 3.8"`.
@@ -103,13 +103,21 @@ instead.
   (`[tool.mypy]`, not `[mypy]`) verified against
   `https://mypy.readthedocs.io/en/stable/config_file.html`, retrieved 2026-09-02 — the same URL
   `quality_gates.md:78` cites.
-- `[tool.pytest.ini_options]` `testpaths = ["tests"]` — reflects `testing_python.md`'s fixed
-  `pytest tests/` invocation for layers 1–4. Syntax verified against
+- `[tool.pytest.ini_options]` `testpaths = ["tests"]` — reflects `languages/python/testing.md`'s `tests/` root, under which it files the folder of each of layers 1–6 (§ *Layers 1–5*, `:17-21`, and § *Layer 6 — Architecture*, `:42`). Syntax verified against
   `https://docs.pytest.org/en/stable/reference/customize.html`, retrieved 2026-09-02 (`[tool.pytest.ini_options]`
   table name, `testpaths` as a list).
-- **No `[project.dependencies]`, no `[project.optional-dependencies]`, no lockfile.** See Open
-  questions — `toolchain.md` § Adding one (`:60-75`, product-facing) fixes the shape a dependency
-  takes but explicitly leaves the manager unfixed, so nothing here can name one.
+- **`[dependency-groups]` `dev` = mypy, pytest, Ruff — floors, not pins; no `[project.dependencies]`,
+  no lockfile.** The frame configures three tools, so it declares them, in a development group the
+  product's runtime never installs. Before it did, `uv run pytest` built the product's `.venv` and
+  then ran the host's pytest on another Python (`bef789cac`). Floors, because a frame is copied into
+  products that outlive any exact version. uv resolves the group: `uv run <tool>` runs each tool from
+  the product's own environment, and `uvx <tool>` reaches past it. No lockfile ships, because a lock
+  is generated for one product at one time: the first `uv run` or `uv lock` in the product writes
+  `uv.lock` (measured 2026-12-01 on a scratch copy of this frame), and the product commits it. The
+  floors depart from `toolchain.md` § Adding one, which pins a dependency to an exact version; that
+  rule is for a dependency a product adds through its own ADR, and the product's lockfile pins the
+  dev tools' resolved versions all the same. The product's runtime still declares nothing: a first
+  runtime dependency is that product's decision, in its own `docs/adr/`.
 - **No `[build-system]`.** No destination in the Python router, and no clause of `arch_defaults.md`,
   names a build backend for a product — genuine silence, not an instance fact being misread as one.
   See Open questions.
@@ -153,9 +161,9 @@ exceptions] do — a typed exception inheriting directly from bare `Exception`."
 ### `tests/conftest.py`
 
 **This file is this run's own supplied answer, not a packet spelling — flagged as such.**
-`toolchain.md` § Build system (`:33-44`) reads *"Nothing here is installed … Because nothing is
-installed, a test cannot import its subject by package name. It gets there through a
-directory-scoped `conftest.py`"* — but that whole section is measured over this **instance's own**
+`toolchain.md` § Build system reads *"Because the repository's own code is not installed, a test
+cannot import its subject by package name. It gets there through a directory-scoped
+`conftest.py`"* — but that whole section is measured over this **instance's own**
 scripts (`git ls-files` counts, and `core/tools/conftest.py` / `.claude/conftest.py` named by path),
 not a rule stated for a product; it does not bind this tree. Neither `arch_defaults.md` nor any
 other Python-router destination says whether a product ships an installable package or runs flat
@@ -167,9 +175,7 @@ a proper package and drops it.
 
 ### `tests/`, `tests/e2e/`, `tests/architecture/`
 
-`testing_python.md`'s layer table fixes three locations unconditionally (layers 1–3 flat under
-`tests/`, `testing_python.md:17-19`; layer 5 at `tests/e2e/`, `:21` and `:29`; layer 6 at
-`tests/architecture/`, `:40`). `tests/ui/` (layer 4) is **not** created: `testing_python.md:30`
+`languages/python/testing.md` files each of layers 1–5 in a folder of its own under `tests/` (§ *Layers 1–5*, `:17-21`) and layer 6 in `tests/architecture/` (§ *Layer 6 — Architecture*, `:42`). This tree creates three of those folders: `tests/unit/` for layer 1 (`:17`), `tests/e2e/` for layer 5 (`:21` and `:29`), and `tests/architecture/` for layer 6 (`:42`). `tests/ui/` (layer 4) is **not** created: `languages/python/testing.md:30`
 states it is opt-in, *"Most Python products in this system are CLIs and omit the layer entirely
 with rationale in `docs/nfdr.md`"* — creating it here would invent a UI for a product that may not
 have one, which the job's own guardrail forbids. `tests/e2e/` and `tests/architecture/` hold only a
@@ -178,8 +184,9 @@ is nothing to test.
 
 ## What is deliberately not here
 
-- **No formatter/linter/type-checker installed, no lockfile, no `[build-system]`, no
-  `[project.dependencies]`.** See Open questions.
+- **No lockfile, no `[build-system]`, no `[project.dependencies]`.** The tools the frame configures
+  are declared in its `dev` group, above; their lock is the product's to generate. See Open
+  questions.
 - **No modules, no entities, no routes, no package directory.** `arch_defaults.md:30-32` § Package
   Structure: *"Multi-module products: when the system has 2+ layers with their own internal files,
   each module is a package directory … Flat files suit single-file additions or a small touch
@@ -194,23 +201,16 @@ is nothing to test.
 
 ## Open questions — surfaced, not settled
 
-1. **The dependency manager and lock policy are unfixed, so nothing here declares a dependency.**
-   `toolchain.md:60-75` § Adding one describes the shape a first dependency takes — `pyproject.toml`
-   plus a generated lockfile plus an exact pin — as three things landing together in a product's own
-   ADR, and closes with *"The manager is unfixed for the same reason — the first product to need one
-   names it in the same ADR."* Since pytest, Ruff and mypy are all installed packages
-   (`quality_gates.md:45`, *"No formatter, no linter and no type checker runs over Python
-   here"*), and no manager is fixed to lock any of them, this tree ships their **config** (where the
-   packet does fix it) but not their **declaration** as a dependency. This is a genuine fork I did
-   not resolve: `toolchain.md`'s own "Adding one" procedure reads as gating the *existence* of
-   `pyproject.toml` on a product's first dependency-adding ADR, while `quality_gates.md:71` calls
-   `pyproject.toml` "the file the product adds anyway" when naming it as Ruff's config destination —
-   which assumes it exists. I resolved toward inclusion (this file exists, carrying only the
-   floor + gate config) because `quality_gates.md`'s own words name it as a destination outright;
-   the alternative — omitting `pyproject.toml` entirely until a product's first ADR — is equally
-   defensible from `toolchain.md` alone, and the owner may prefer it.
+1. **Half answered: the frame declares its own tools; a product's manager stays the product's.**
+   This question said that, with no manager fixed, the frame could configure pytest, Ruff and mypy
+   but not declare them, and that whether `pyproject.toml` should exist before a product's first ADR
+   was a fork. `bef789cac` settled the frame's side: `pyproject.toml` exists and declares the three
+   tools in a `dev` dependency group, its comment naming `uv run <tool>` as what resolves them,
+   because configuring tools it did not install ran the host's pytest instead of the product's. What
+   stays open is the rest: `toolchain.md` § Adding one still has a product name its manager in the
+   record that adds its first dependency, and this frame decides nothing about that.
 2. **No build backend is named**, so `[build-system]` is absent and `version` in `[project]` cannot
-   be computed or validated — it is a placeholder token rather than a real value. Neither
+   be computed or validated — it stands as the fixed starting value `0.0.0`, which nothing computes. Neither
    `toolchain.md` nor any other destination in the Python router names a build backend (setuptools,
    hatchling, flit, …); this is a packet silence, not an omission on this tree's part.
 3. **`AppError`'s name is a placeholder, not the pattern's real spelling — and not the `__PROJECT__`
@@ -224,7 +224,7 @@ is nothing to test.
 4. **`tests/conftest.py`'s `sys.path` shim is this run's own supplied mechanism, not a packet
    spelling.** No destination fixes whether a product built from this frame installs itself as a
    package or runs flat; `toolchain.md` § Build system, which describes that exact shim, is measured
-   over this instance's own scripts and does not bind a product (`toolchain.md:35-44` names
+   over this instance's own scripts and does not bind a product (`toolchain.md` § Build system names
    `core/tools/conftest.py` and `.claude/conftest.py` by path). I supplied the same mechanical shape
    because the frame is unimportable without it and no build backend is named to make it unnecessary
    (Open question 2) — flagged here rather than presented as doctrine.

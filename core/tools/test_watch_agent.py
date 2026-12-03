@@ -38,28 +38,66 @@ A handful of `--reporter prd` tests remain here as integration — proof the wat
 to a reporter and composes body + state note + footnote end to end. The exhaustive PRD
 outcome cases live in test_reporters.py.
 
-`list_agents` is monkeypatched to return a scripted sequence of agent lists — no
-`claude` process, no sleeping. `--poll-seconds 0` keeps the loops instant.
+Every watch runs through `watch_agent.watch`, handed a checked mock of `watch_agent.Machine`
+(`create_autospec`, `spec_set`) — nothing in the module is patched. Each of its methods runs the
+real thing unless a fixture or a test scripts it, except two that never reach the machine here:
+`list_agents` returns a scripted sequence of agent lists, so no `claude` process runs, and
+`stop_agent` is recorded, so no real run is stopped. `--poll-seconds 0` keeps the loops instant,
+and the transcripts a refusal is read from sit under the test's own `tmp_path`.
 """
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import create_autospec
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import reporters  # noqa: E402
 import watch_agent  # noqa: E402
 
 CWD = "/repo"
 NAME = "invoke the product-prd skill for the example-product project."
 
-# Captured before the autouse `stops` fixture replaces it, so the tests that exercise the
-# real stop_agent can still reach it.
-REAL_STOP_AGENT = watch_agent.stop_agent
+# The collaborators the running test's watch is handed — set by the autouse `machine` fixture
+# for each test, so `run_watcher` and the tests that script one method reach the same double.
+_WATCH = SimpleNamespace(machine=None, reporter_for=None)
+
+MACHINE_METHODS = ("list_agents", "stop_agent", "git_head", "notify", "run_hook", "exists",
+                   "refusal_of", "now", "sleep", "stamp")
+
+
+def the_machine():
+    """The checked `Machine` double the running test's watch is handed."""
+    return _WATCH.machine
+
+
+@pytest.fixture(autouse=True)
+def machine(tmp_path):
+    """A checked `Machine` whose every method is the real one over `tmp_path`'s transcripts,
+    until a fixture or a test scripts it. `list_agents` starts scripted to an empty list: a
+    test suite that reaches for the machine's actual background agents is not a test suite."""
+    real = watch_agent.Machine(run=subprocess.run, projects_dir=str(tmp_path))
+    double = create_autospec(watch_agent.Machine, spec_set=True, instance=True)
+    for name in MACHINE_METHODS:
+        getattr(double, name).side_effect = getattr(real, name)
+    double.list_agents.side_effect = lambda: []
+    _WATCH.machine = double
+    _WATCH.reporter_for = reporters.get_reporter
+    yield double
+    _WATCH.machine = _WATCH.reporter_for = None
+
+
+def watch_main(argv):
+    """`watch_agent.main` as a test runs it: the same arguments, handed the test's collaborators."""
+    return watch_agent.watch(watch_agent.parse_args(argv), machine=_WATCH.machine,
+                             report_files=reporters.Files(), reporter_for=_WATCH.reporter_for)
 
 
 def agent(agent_id, state, name=NAME, cwd=CWD, kind="background", started=1,
@@ -117,15 +155,15 @@ def transcript(projects_dir, session_id, *records, project="-repo"):
 
 
 @pytest.fixture
-def sent(monkeypatch):
+def sent(machine):
     """Capture notifier messages instead of shelling out."""
     messages = []
-    monkeypatch.setattr(watch_agent, "notify", lambda notifier, msg: messages.append(msg))
+    machine.notify.side_effect = lambda notifier, msg: messages.append(msg)
     return messages
 
 
 @pytest.fixture(autouse=True)
-def stops(monkeypatch):
+def stops(machine):
     """Record which agents were stopped, instead of shelling out to `claude stop`.
 
     Autouse deliberately: every terminal-state test reaches the stop, so without this one
@@ -138,12 +176,12 @@ def stops(monkeypatch):
         calls.append(agent_id)
         return True
 
-    monkeypatch.setattr(watch_agent, "stop_agent", _fake)
+    machine.stop_agent.side_effect = _fake
     return calls
 
 
 @pytest.fixture
-def hooks(monkeypatch):
+def hooks(machine):
     """Record --on-complete hook invocations, instead of shelling out.
 
     Not autouse: only a test that passes --on-complete exercises the hook at all, so a
@@ -151,16 +189,16 @@ def hooks(monkeypatch):
     """
     calls = []
 
-    def _fake(hook, *args, **kwargs):
-        calls.append((hook, args, kwargs))
+    def _fake(hook, outcome):
+        calls.append((hook, (outcome,), {}))
         return True
 
-    monkeypatch.setattr(watch_agent, "run_on_complete_hook", _fake)
+    machine.run_hook.side_effect = _fake
     return calls
 
 
 @pytest.fixture
-def scripted(monkeypatch):
+def scripted(machine):
     """Return `script(*lists)` — each call to list_agents() returns the next list.
 
     The final list repeats once exhausted, so a loop that keeps polling sees a stable
@@ -173,13 +211,13 @@ def scripted(monkeypatch):
         def _fake():
             return calls.pop(0) if len(calls) > 1 else calls[0]
 
-        monkeypatch.setattr(watch_agent, "list_agents", _fake)
+        machine.list_agents.side_effect = _fake
 
     return _script
 
 
 def run_watcher(*extra):
-    return watch_agent.main(
+    return watch_main(
         ["--name", NAME, "--label", "example-product", "--cwd", CWD,
          "--notify", "/nonexistent", "--poll-seconds", "0", *extra]
     )
@@ -358,7 +396,7 @@ def test_a_run_that_committed_nothing_says_so(scripted, sent, tmp_path, monkeypa
     """A session that never started leaves the previous run's files on disk. Reading
     them without this check would announce work this run did not do. The prd reporter
     owns the caveat; this proves it rides through the watcher onto the message."""
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     scripted([agent("a1", "stopped")])
 
     run_watcher("--reporter", "prd", "--product-path",
@@ -369,7 +407,7 @@ def test_a_run_that_committed_nothing_says_so(scripted, sent, tmp_path, monkeypa
 
 def test_a_run_that_committed_is_not_flagged(scripted, sent, tmp_path, monkeypatch):
     heads = iter(["before-sha", "after-sha"])
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: next(heads))
+    the_machine().git_head.side_effect = lambda _p: next(heads)
     scripted([agent("a1", "blocked")])
 
     run_watcher("--reporter", "prd", "--product-path",
@@ -447,7 +485,7 @@ def test_apply_packet_reporter_reads_the_head_repo(scripted, sent, monkeypatch):
     """End-to-end for a non-prd reporter: --head-repo feeds git_head, and a moved HEAD
     becomes 'committed'. Proves head tracking is generic, not prd-only."""
     heads = iter(["before", "after"])
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: next(heads))
+    the_machine().git_head.side_effect = lambda _p: next(heads)
     scripted([agent("a1", "blocked")])
 
     run_watcher("--reporter", "apply-packet", "--head-repo", "/repo")
@@ -462,7 +500,7 @@ def test_apply_packet_reporter_reads_the_head_repo(scripted, sent, monkeypatch):
 
 
 def test_a_successful_send_is_logged(tmp_path, capsys):
-    ok = watch_agent.notify(notifier_script(tmp_path, exit_code=0), "hello")
+    ok = watch_agent.notify(notifier_script(tmp_path, exit_code=0), "hello", run=subprocess.run)
 
     assert ok is True
     assert "notify: sent." in capsys.readouterr().err
@@ -473,7 +511,7 @@ def test_a_rejected_send_is_logged(tmp_path, capsys):
     1.1.0 ignored the exit code, so this was indistinguishable from success."""
     notifier = notifier_script(tmp_path, exit_code=1, stderr_text="send rejected: bad token")
 
-    ok = watch_agent.notify(notifier, "hello")
+    ok = watch_agent.notify(notifier, "hello", run=subprocess.run)
 
     err = capsys.readouterr().err
     assert ok is False
@@ -482,7 +520,7 @@ def test_a_rejected_send_is_logged(tmp_path, capsys):
 
 
 def test_a_notifier_that_will_not_run_is_logged(tmp_path, capsys):
-    ok = watch_agent.notify(str(tmp_path / "nope" / "missing.sh"), "hello")
+    ok = watch_agent.notify(str(tmp_path / "nope" / "missing.sh"), "hello", run=subprocess.run)
 
     assert ok is False
     assert "did not run" in capsys.readouterr().err
@@ -491,7 +529,7 @@ def test_a_notifier_that_will_not_run_is_logged(tmp_path, capsys):
 def test_no_notifier_is_logged_and_nothing_runs(capsys):
     """KENSAIAPP_NOTIFIER unset leaves no notifier: the message is still printed, nothing is
     sent, and the log says why rather than raising."""
-    ok = watch_agent.notify(None, "hello")
+    ok = watch_agent.notify(None, "hello", run=subprocess.run)
 
     captured = capsys.readouterr()
     assert ok is False
@@ -509,7 +547,8 @@ def test_the_default_notifier_comes_from_the_environment_with_no_fallback(monkey
 def test_the_message_is_printed_even_when_the_send_fails(tmp_path, capsys):
     """Print before the attempt, so the log carries the text we meant to send even if
     the notifier hangs or the process dies mid-send."""
-    watch_agent.notify(notifier_script(tmp_path, exit_code=1), "the message body")
+    watch_agent.notify(notifier_script(tmp_path, exit_code=1), "the message body",
+                       run=subprocess.run)
 
     assert "the message body" in capsys.readouterr().out
 
@@ -573,12 +612,12 @@ def test_a_run_that_never_appeared_is_not_stopped(scripted, sent, stops):
     assert stops == []
 
 
-def test_the_notification_goes_out_before_the_stop(scripted, monkeypatch):
+def test_the_notification_goes_out_before_the_stop(scripted, machine):
     """The message is the whole point of this process; a `claude stop` that hangs must
     not be able to swallow it."""
     order = []
-    monkeypatch.setattr(watch_agent, "notify", lambda _n, _m: order.append("notify"))
-    monkeypatch.setattr(watch_agent, "stop_agent", lambda _a: order.append("stop"))
+    machine.notify.side_effect = lambda _n, _m: order.append("notify")
+    machine.stop_agent.side_effect = lambda _a: order.append("stop")
     scripted([agent("a1", "blocked")])
 
     run_watcher()
@@ -586,35 +625,37 @@ def test_the_notification_goes_out_before_the_stop(scripted, monkeypatch):
     assert order == ["notify", "stop"]
 
 
-def test_a_failed_stop_is_logged_and_does_not_raise(monkeypatch, capsys):
-    class _Rejected:
-        returncode = 1
-        stderr = "no such session"
+def _runner(**behaviour):
+    """A checked `subprocess.run` double: `returncode`/`stderr` make the process it reports,
+    `raises` makes the start itself fail."""
+    run = create_autospec(subprocess.run)
+    if "raises" in behaviour:
+        run.side_effect = behaviour["raises"]
+    else:
+        run.return_value = subprocess.CompletedProcess(
+            ["claude"], behaviour.get("returncode", 0), "", behaviour.get("stderr", ""))
+    return run
 
-    monkeypatch.setattr(watch_agent.subprocess, "run", lambda *a, **k: _Rejected())
 
-    assert REAL_STOP_AGENT("a1") is False
+def test_a_failed_stop_is_logged_and_does_not_raise(capsys):
+    run = _runner(returncode=1, stderr="no such session")
+
+    assert watch_agent.stop_agent("a1", run=run) is False
     assert "exited 1" in capsys.readouterr().err
+    assert run.call_args.args[0] == ["claude", "stop", "a1"]
 
 
-def test_a_stop_that_cannot_run_is_logged_and_does_not_raise(monkeypatch, capsys):
-    def boom(*_a, **_k):
-        raise OSError("claude not on PATH")
+def test_a_stop_that_cannot_run_is_logged_and_does_not_raise(capsys):
+    run = _runner(raises=OSError("claude not on PATH"))
 
-    monkeypatch.setattr(watch_agent.subprocess, "run", boom)
-
-    assert REAL_STOP_AGENT("a1") is False
+    assert watch_agent.stop_agent("a1", run=run) is False
     assert "could not run" in capsys.readouterr().err
 
 
-def test_a_successful_stop_is_logged(monkeypatch, capsys):
-    class _Ok:
-        returncode = 0
-        stderr = ""
+def test_a_successful_stop_is_logged(capsys):
+    run = _runner(returncode=0)
 
-    monkeypatch.setattr(watch_agent.subprocess, "run", lambda *a, **k: _Ok())
-
-    assert REAL_STOP_AGENT("a1") is True
+    assert watch_agent.stop_agent("a1", run=run) is True
     assert "stopped a1" in capsys.readouterr().err
 
 
@@ -632,7 +673,7 @@ def test_agent_that_never_appears_notifies(scripted, sent):
 
 
 def test_unreadable_claude_cli_notifies(monkeypatch, sent):
-    monkeypatch.setattr(watch_agent, "list_agents", lambda: None)
+    the_machine().list_agents.side_effect = lambda: None
 
     rc = run_watcher("--appear-seconds", "0.01")
 
@@ -726,7 +767,7 @@ def test_an_explicit_agent_id_matches_whatever_the_name_is(scripted, sent):
     """A launcher that captured the id at launch needs no name at all."""
     scripted([agent("a1", "blocked", name=AI_TITLE)])
 
-    rc = watch_agent.main(
+    rc = watch_main(
         ["--agent-id", "a1", "--label", "example-product", "--cwd", CWD,
          "--notify", "/nonexistent", "--poll-seconds", "0"]
     )
@@ -968,7 +1009,7 @@ def test_a_multiline_launch_name_matches_its_whitespace_collapsed_stored_name(sc
     assert multiline != stored          # the exact-compare the old matcher did would miss
     scripted([agent("a1", "blocked", name=stored)])
 
-    rc = watch_agent.main(
+    rc = watch_main(
         ["--name", multiline, "--label", "ratify", "--cwd", CWD,
          "--notify", "/nonexistent", "--poll-seconds", "0"]
     )
@@ -1001,7 +1042,7 @@ def test_list_ids_prints_background_ids_under_the_cwd(scripted, capsys):
         ]
     )
 
-    rc = watch_agent.main(["--list-ids", "--cwd", CWD])
+    rc = watch_main(["--list-ids", "--cwd", CWD])
 
     assert rc == 0
     assert capsys.readouterr().out.strip() == "a1,a2"
@@ -1009,9 +1050,9 @@ def test_list_ids_prints_background_ids_under_the_cwd(scripted, capsys):
 
 def test_list_ids_survives_an_unreadable_cli(monkeypatch, capsys):
     """A failed snapshot must not stop a launch — it only costs disambiguation."""
-    monkeypatch.setattr(watch_agent, "list_agents", lambda: None)
+    the_machine().list_agents.side_effect = lambda: None
 
-    rc = watch_agent.main(["--list-ids", "--cwd", CWD])
+    rc = watch_main(["--list-ids", "--cwd", CWD])
 
     assert rc == 0
     assert capsys.readouterr().out.strip() == ""
@@ -1019,7 +1060,7 @@ def test_list_ids_survives_an_unreadable_cli(monkeypatch, capsys):
 
 def test_name_and_label_are_required_when_actually_watching():
     with pytest.raises(SystemExit):
-        watch_agent.main(["--cwd", CWD])
+        watch_main(["--cwd", CWD])
 
 
 # --- --multi-turn / --done-when-exists: declaring a run and the fact that ends it --
@@ -1289,7 +1330,7 @@ def test_each_path_gives_the_hook_its_own_outcome_and_still_notifies(
 def test_the_hook_is_told_produced_nothing_when_the_outcome_says_so(
     scripted, sent, hooks, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     scripted([agent("a1", "stopped")])
 
     run_watcher("--on-complete", "/some/hook.sh", "--reporter", "prd",
@@ -1303,7 +1344,7 @@ def test_the_hook_is_still_told_completed_when_the_run_committed(
     scripted, sent, hooks, tmp_path, monkeypatch
 ):
     heads = iter(["before-sha", "after-sha"])
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: next(heads))
+    the_machine().git_head.side_effect = lambda _p: next(heads)
     scripted([agent("a1", "blocked")])
 
     run_watcher("--on-complete", "/some/hook.sh", "--reporter", "prd",
@@ -1322,7 +1363,7 @@ def test_a_raising_reporter_never_reports_produced_nothing(
         raise ValueError("reporter blew up")
 
     monkeypatch.setitem(watch_agent.reporters.REGISTRY, "boom", boom)
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     scripted([agent("a1", "blocked")])
 
     run_watcher("--on-complete", "/some/hook.sh", "--reporter", "boom",
@@ -1337,7 +1378,7 @@ def test_the_notify_text_and_stop_call_are_unaffected_by_the_new_hook_value(
 ):
     """This task changes what the hook is told, nothing the owner sees or that the agent
     experiences."""
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     scripted([agent("a1", "blocked")])
 
     run_watcher("--on-complete", "/some/hook.sh", "--reporter", "prd",
@@ -1355,7 +1396,7 @@ def test_the_notify_text_and_stop_call_are_unchanged_when_the_run_did_write(
     rests on the other. The owner gets the reporter's own message and the agent gets the
     same stop it always got — only the hook's argument is this task's business."""
     heads = iter(["before-sha", "after-sha"])
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: next(heads))
+    the_machine().git_head.side_effect = lambda _p: next(heads)
     scripted([agent("a1", "blocked")])
 
     run_watcher("--on-complete", "/some/hook.sh", "--reporter", "prd", "--product-path",
@@ -1370,7 +1411,7 @@ def test_the_notify_text_and_stop_call_are_unchanged_when_the_run_did_write(
 def test_a_blind_completion_can_also_report_produced_nothing(
     scripted, sent, hooks, tmp_path, monkeypatch
 ):
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     scripted([
         agent("a1", "done", name=AI_TITLE, started=1),
         agent("a2", "done", name="some other title", started=99),
@@ -1388,12 +1429,10 @@ def test_the_six_outcomes_are_genuinely_distinct_values():
     assert len(values) == 6
 
 
-def test_the_notifier_fires_before_the_hook(scripted, monkeypatch):
+def test_the_notifier_fires_before_the_hook(scripted, machine):
     order = []
-    monkeypatch.setattr(watch_agent, "notify", lambda _n, _m: order.append("notify"))
-    monkeypatch.setattr(
-        watch_agent, "run_on_complete_hook", lambda _h, _o: order.append("hook")
-    )
+    machine.notify.side_effect = lambda _n, _m: order.append("notify")
+    machine.run_hook.side_effect = lambda _h, _o: order.append("hook")
     scripted([agent("a1", "blocked")])
 
     run_watcher("--on-complete", "/some/hook.sh")
@@ -1426,7 +1465,8 @@ def test_a_real_hook_script_receives_the_outcome_as_its_one_argument(
 
 def test_a_missing_hook_is_logged_and_does_not_raise(tmp_path, capsys):
     ok = watch_agent.run_on_complete_hook(
-        str(tmp_path / "nope" / "missing.sh"), watch_agent.HookOutcome.COMPLETED
+        str(tmp_path / "nope" / "missing.sh"), watch_agent.HookOutcome.COMPLETED,
+        run=subprocess.run,
     )
 
     assert ok is False
@@ -1437,7 +1477,8 @@ def test_a_non_executable_hook_is_logged_and_does_not_raise(tmp_path, capsys):
     hook = tmp_path / "not_executable.sh"
     hook.write_text("#!/usr/bin/env bash\nexit 0\n")  # deliberately no chmod +x
 
-    ok = watch_agent.run_on_complete_hook(str(hook), watch_agent.HookOutcome.COMPLETED)
+    ok = watch_agent.run_on_complete_hook(str(hook), watch_agent.HookOutcome.COMPLETED,
+                                          run=subprocess.run)
 
     assert ok is False
     assert "did not run" in capsys.readouterr().err
@@ -1446,7 +1487,8 @@ def test_a_non_executable_hook_is_logged_and_does_not_raise(tmp_path, capsys):
 def test_a_hook_that_exits_non_zero_is_logged_and_does_not_raise(tmp_path, capsys):
     hook = hook_script(tmp_path, exit_code=1, stderr_text="hook blew up")
 
-    ok = watch_agent.run_on_complete_hook(hook, watch_agent.HookOutcome.COMPLETED)
+    ok = watch_agent.run_on_complete_hook(hook, watch_agent.HookOutcome.COMPLETED,
+                                          run=subprocess.run)
 
     assert ok is False
     err = capsys.readouterr().err
@@ -1457,19 +1499,18 @@ def test_a_hook_that_exits_non_zero_is_logged_and_does_not_raise(tmp_path, capsy
 def test_a_successful_hook_is_logged(tmp_path, capsys):
     hook = hook_script(tmp_path, exit_code=0)
 
-    ok = watch_agent.run_on_complete_hook(hook, watch_agent.HookOutcome.COMPLETED)
+    ok = watch_agent.run_on_complete_hook(hook, watch_agent.HookOutcome.COMPLETED,
+                                          run=subprocess.run)
 
     assert ok is True
     assert "on_complete: ran." in capsys.readouterr().err
 
 
-def test_a_hook_that_hangs_is_bounded_by_a_timeout_and_does_not_raise(monkeypatch, capsys):
-    def _hangs(*_a, **_k):
-        raise subprocess.TimeoutExpired(cmd=["hook"], timeout=60)
+def test_a_hook_that_hangs_is_bounded_by_a_timeout_and_does_not_raise(capsys):
+    run = _runner(raises=subprocess.TimeoutExpired(cmd=["hook"], timeout=60))
 
-    monkeypatch.setattr(watch_agent.subprocess, "run", _hangs)
-
-    ok = watch_agent.run_on_complete_hook("/some/hook.sh", watch_agent.HookOutcome.COMPLETED)
+    ok = watch_agent.run_on_complete_hook("/some/hook.sh", watch_agent.HookOutcome.COMPLETED,
+                                          run=run)
 
     assert ok is False
     assert "did not run" in capsys.readouterr().err
@@ -1486,24 +1527,20 @@ def test_a_broken_hook_leaves_the_notification_sent_and_the_exit_code_unchanged(
     assert len(sent) == 1
 
 
-def test_the_hook_is_bounded_by_a_timeout(monkeypatch):
+def test_the_hook_is_bounded_by_a_timeout():
     """"Bounded by a timeout" is a claim about the CALL, and only a test that reads the
     call can hold it. Mocking `subprocess.run` into raising `TimeoutExpired` proves the
     catch and nothing else: delete the bound and a hook that hangs holds the watcher open
     forever while that test stays green.
     """
-    seen = {}
+    run = _runner(returncode=0)
 
-    def _capture(cmd, **kwargs):
-        seen.update(kwargs)
-        return subprocess.CompletedProcess(cmd, 0, "", "")
+    watch_agent.run_on_complete_hook("/some/hook.sh", watch_agent.HookOutcome.COMPLETED,
+                                     run=run)
 
-    monkeypatch.setattr(watch_agent.subprocess, "run", _capture)
-
-    watch_agent.run_on_complete_hook("/some/hook.sh", watch_agent.HookOutcome.COMPLETED)
-
-    assert seen.get("timeout"), "the hook is spawned with no timeout — a hang is unbounded"
-    assert seen["timeout"] > 0
+    timeout = run.call_args.kwargs.get("timeout")
+    assert timeout, "the hook is spawned with no timeout — a hang is unbounded"
+    assert timeout > 0
 
 
 def _hook_that_is_not_executable(tmp_path):
@@ -1548,19 +1585,14 @@ def test_a_bad_hook_leaves_a_FAILING_run_exiting_one(scripted, sent, tmp_path):
 
 
 def test_a_hanging_hook_leaves_the_notification_sent_and_the_exit_code_unchanged(
-    scripted, sent, monkeypatch
+    scripted, sent, machine
 ):
     """The fourth kind, at the watcher's level rather than the function's. The hang is
-    injected only for the hook's own spawn — everything else this run shells out to is
-    left alone, so what is under test is the ending and not the mock."""
-    real_run = subprocess.run
-
-    def _hangs_only_for_the_hook(cmd, **kwargs):
-        if cmd and cmd[0] == "/some/hook.sh":
-            raise subprocess.TimeoutExpired(cmd=cmd, timeout=kwargs.get("timeout", 60))
-        return real_run(cmd, **kwargs)
-
-    monkeypatch.setattr(watch_agent.subprocess, "run", _hangs_only_for_the_hook)
+    injected only for the hook's own spawn — everything else this run reaches is left as it
+    was, so what is under test is the ending and not the mock."""
+    hangs = _runner(raises=subprocess.TimeoutExpired(cmd=["/some/hook.sh"], timeout=60))
+    machine.run_hook.side_effect = (
+        lambda hook, outcome: watch_agent.run_on_complete_hook(hook, outcome, run=hangs))
     scripted([agent("a1", "blocked")])
 
     rc = run_watcher("--on-complete", "/some/hook.sh")
@@ -1591,11 +1623,13 @@ def test_the_module_docstring_describes_the_hook_and_its_outcome_contract():
 
 def test_marker_absent_at_start_then_created_is_seen(tmp_path):
     marker = tmp_path / "done"
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is False
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is False
 
     marker.write_text("done")
 
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is True
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is True
 
 
 def test_marker_present_at_start_is_never_seen_however_many_times_asked(tmp_path):
@@ -1603,7 +1637,8 @@ def test_marker_present_at_start_is_never_seen_however_many_times_asked(tmp_path
     marker.write_text("done")
 
     for _ in range(3):
-        assert watch_agent.completion_marker_seen(str(marker), present_before=True) is False
+        assert watch_agent.completion_marker_seen(str(marker), present_before=True,
+                                                  exists=os.path.exists) is False
 
 
 def test_marker_absent_at_start_appearing_then_disappearing_then_reappearing_is_seen_each_time(
@@ -1614,48 +1649,56 @@ def test_marker_absent_at_start_appearing_then_disappearing_then_reappearing_is_
     first appearance alone would be. `present_before` is the single fixed reading `main`
     takes once, before the watch; it is not re-derived from a previous call's answer."""
     marker = tmp_path / "done"
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is False
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is False
 
     marker.write_text("done")
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is True
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is True
 
     marker.unlink()
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is False
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is False
 
     marker.write_text("done again")
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is True
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is True
 
 
 def test_no_path_is_never_seen_whatever_is_on_disk(tmp_path):
     marker = tmp_path / "done"
     marker.write_text("done")
 
-    assert watch_agent.completion_marker_seen(None, present_before=False) is False
-    assert watch_agent.completion_marker_seen("", present_before=False) is False
+    assert watch_agent.completion_marker_seen(None, present_before=False,
+                                              exists=os.path.exists) is False
+    assert watch_agent.completion_marker_seen("", present_before=False,
+                                              exists=os.path.exists) is False
 
 
 def test_a_directory_marker_is_seen_on_the_same_terms_as_a_file(tmp_path):
     marker = tmp_path / "done"
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is False
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is False
 
     marker.mkdir()
 
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is True
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is True
 
 
 def test_a_path_whose_parent_does_not_exist_is_not_seen(tmp_path):
     marker = tmp_path / "nope" / "done"
 
-    assert watch_agent.completion_marker_seen(str(marker), present_before=False) is False
+    assert watch_agent.completion_marker_seen(str(marker), present_before=False,
+                                              exists=os.path.exists) is False
 
 
-def test_an_unreadable_existence_check_costs_the_seen_read_not_a_raise(monkeypatch):
-    def boom(_path):
-        raise OSError("permission denied")
+def test_an_unreadable_existence_check_costs_the_seen_read_not_a_raise():
+    exists = create_autospec(os.path.exists, side_effect=OSError("permission denied"))
 
-    monkeypatch.setattr(watch_agent.os.path, "exists", boom)
-
-    assert watch_agent.completion_marker_seen("/some/path", present_before=False) is False
+    assert watch_agent.completion_marker_seen("/some/path", present_before=False,
+                                              exists=exists) is False
+    exists.assert_called_once_with("/some/path")
 
 
 # --- the refusal record: the one death the state cannot express ---------------
@@ -1733,8 +1776,7 @@ def test_a_refused_run_is_named_before_the_state_note(scripted, sent, tmp_path, 
     """The failure this came from: the owner read "finished its turn and is idle" for a run
     that was refused. The refusal is the better witness, so it lands ABOVE the state — a
     correction underneath a flattering line is the shape that failed."""
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
-    monkeypatch.setattr(watch_agent, "PROJECTS_DIR", str(tmp_path))
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     transcript(tmp_path, REAL_SESSION_ID, REFUSAL_RECORD)
     scripted([agent("a1", "blocked", session_id=REAL_SESSION_ID)])
 
@@ -1749,7 +1791,6 @@ def test_a_refused_run_is_named_before_the_state_note(scripted, sent, tmp_path, 
 
 def test_a_run_with_no_refusal_record_reads_exactly_as_before(scripted, sent, tmp_path,
                                                               monkeypatch):
-    monkeypatch.setattr(watch_agent, "PROJECTS_DIR", str(tmp_path))
     scripted([agent("a1", "blocked", session_id=REAL_SESSION_ID)])
 
     run_watcher("--reporter", "prd", "--product-path", product(tmp_path, status="Settled"))
@@ -1917,7 +1958,6 @@ def test_a_refusal_is_still_named_above_an_idle_note(scripted, sent, tmp_path, m
     """The refusal read hangs off the terminal branch, so it must reach the new condition
     too — a run refused mid-turn and left idle is exactly the death the state cannot
     express, and the correction still lands ABOVE the note it corrects."""
-    monkeypatch.setattr(watch_agent, "PROJECTS_DIR", str(tmp_path))
     transcript(tmp_path, REAL_SESSION_ID, REFUSAL_RECORD)
     idle = agent("a1", "working", status="idle", session_id=REAL_SESSION_ID)
     scripted(
@@ -1992,7 +2032,7 @@ def test_multi_turn_ends_on_its_marker_appearing_mid_watch(monkeypatch, sent, st
             marker.write_text("done")
         return [idle]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     rc = run_watcher("--multi-turn", "--done-when-exists", str(marker))
 
@@ -2032,7 +2072,7 @@ def test_done_when_exists_without_multi_turn_also_ends_the_watch(
             marker.write_text("done")
         return [agent("a1", "running")]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     # A bounded timeout so a run of this test against the pre-fix loop (which has no other
     # terminal signal for a plain "running" state with no status) fails fast rather than
@@ -2072,7 +2112,7 @@ def test_marker_appearing_while_list_agents_is_unreadable_still_ends_the_watch(
         marker.write_text("done")
         return None                           # every poll after: unreadable CLI
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     # Bounded for the same reason as the test above: the pre-fix loop never reads the
     # marker at all, so nothing but the six-hour default would end this watch.
@@ -2089,8 +2129,7 @@ def test_a_marker_ending_still_runs_the_reporter_and_the_refusal_record(
     """The marker is a new way to reach the terminal branch, not a shortcut around it: the
     reporter still composes the body and the refusal record still lands above the state
     note, exactly as a state-triggered ending does."""
-    monkeypatch.setattr(watch_agent, "PROJECTS_DIR", str(tmp_path))
-    monkeypatch.setattr(watch_agent, "git_head", lambda _p: "same-sha")
+    the_machine().git_head.side_effect = lambda _p: "same-sha"
     transcript(tmp_path, REAL_SESSION_ID, REFUSAL_RECORD)
     marker = tmp_path / "done"
     calls = {"n": 0}
@@ -2101,7 +2140,7 @@ def test_a_marker_ending_still_runs_the_reporter_and_the_refusal_record(
             marker.write_text("done")
         return [agent("a1", "working", status="idle", session_id=REAL_SESSION_ID)]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     rc = run_watcher(
         "--multi-turn", "--done-when-exists", str(marker),
@@ -2151,9 +2190,9 @@ def test_multi_turn_agent_vanishing_is_still_reported(scripted, sent, stops):
 
 
 def test_multi_turn_with_an_unreadable_cli_before_appearance_is_unchanged(monkeypatch, sent):
-    monkeypatch.setattr(watch_agent, "list_agents", lambda: None)
+    the_machine().list_agents.side_effect = lambda: None
 
-    rc = watch_agent.main(
+    rc = watch_main(
         ["--name", NAME, "--label", "example-product", "--cwd", CWD, "--notify", "/nonexistent",
          "--poll-seconds", "0", "--appear-seconds", "0.01",
          "--multi-turn", "--done-when-exists", "/nonexistent-marker"]
@@ -2229,7 +2268,7 @@ def test_multi_turn_watch_ending_on_its_marker_names_the_path_in_one_message(
             marker.write_text("done")
         return [idle]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     rc = run_watcher("--multi-turn", "--done-when-exists", str(marker))
 
@@ -2241,7 +2280,6 @@ def test_multi_turn_watch_ending_on_its_marker_names_the_path_in_one_message(
 def test_a_refusal_is_still_named_above_a_marker_note(monkeypatch, sent, tmp_path):
     """The refusal read hangs off the terminal branch, so it reaches the marker ending too —
     the correction still lands ABOVE the note it corrects."""
-    monkeypatch.setattr(watch_agent, "PROJECTS_DIR", str(tmp_path))
     transcript(tmp_path, REAL_SESSION_ID, REFUSAL_RECORD)
     marker = tmp_path / "done"
     calls = {"n": 0}
@@ -2253,7 +2291,7 @@ def test_a_refusal_is_still_named_above_a_marker_note(monkeypatch, sent, tmp_pat
             marker.write_text("done")
         return [idle]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     run_watcher("--multi-turn", "--done-when-exists", str(marker))
 
@@ -2318,7 +2356,7 @@ def test_a_marker_ending_still_emits_the_reporters_footnote(monkeypatch, sent, s
     def _reporter(_ctx):
         return watch_agent.reporters.Outcome("body line", footnote="the trailing caveat")
 
-    monkeypatch.setattr(watch_agent.reporters, "get_reporter", lambda _n: _reporter)
+    _WATCH.reporter_for = lambda _n: _reporter
 
     def _list_agents():
         calls["n"] += 1
@@ -2326,7 +2364,7 @@ def test_a_marker_ending_still_emits_the_reporters_footnote(monkeypatch, sent, s
             marker.write_text("done")
         return [agent("a1", "working", status="idle")]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     rc = run_watcher("--multi-turn", "--done-when-exists", str(marker))
 
@@ -2407,7 +2445,7 @@ def test_multi_turn_still_ends_on_the_marker_while_blocked(monkeypatch, sent, st
             marker.write_text("done")
         return [agent("a1", "blocked", status="busy")]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     rc = run_watcher(
         "--multi-turn", "--done-when-exists", str(marker), "--timeout-seconds", "5"
@@ -2500,7 +2538,7 @@ def test_a_multi_turn_run_that_created_its_marker_is_completed_whatever_its_stat
             return [agent("a1", "stopped")]
         return [agent("a1", "working")]
 
-    monkeypatch.setattr(watch_agent, "list_agents", _list_agents)
+    the_machine().list_agents.side_effect = _list_agents
 
     run_watcher("--multi-turn", "--done-when-exists", str(marker),
                 "--on-complete", "/some/hook.sh")

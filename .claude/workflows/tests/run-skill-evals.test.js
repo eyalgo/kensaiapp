@@ -1,10 +1,8 @@
 // Scoped test for run-skill-evals.js — the structural/nuanced grading layer, the model pins, and the
 // executor declaration.
 //
-// A workflow script is not an importable module (top-level `await`, injected globals) and the runtime is
-// sandboxed with no filesystem access, so this reads the workflow's OWN source and pins the branches
-// that actually run — the same technique as eval-fix.test.js, and for the same reason: a
-// standalone copy of the predicates would be a copy the workflow never executes.
+// The executable checks compile the real workflow bytes with recording runner inputs. Retained
+// source guards pin earlier regressions; neither kind of check proves live agent verdicts.
 //
 // The failure modes these guard:
 //   - a collapsed tier split — the structural/nuanced layer is the point of the instrument: cheap
@@ -21,9 +19,13 @@
 //     other skill's evals.json, none of which declares one.
 //   - an unloadable workflow — a `meta` that isn't a pure literal, which the validator rejects before
 //     any agent runs.
+//   - a reply nobody can review — the answer of a reply-only run sent to transcript.md, which the eval
+//     viewer treats as run metadata and hides, so a round showed no output in any of its runs; or a
+//     grader that accepts the transcript in the answer's place and passes a run the viewer cannot show.
 //
 // Run: node --test .claude/workflows/tests/run-skill-evals.test.js
 
+import { createWorkflowRuntime } from './fakes/workflow-runtime.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -388,26 +390,6 @@ test('the harvest agent uses a phase name other than \'Grade\', and that phase i
   assert.match(src, /title: 'Harvest'/, 'the Harvest phase must be declared in meta.phases')
 })
 
-test('both grading prompts point the grader at run_delta.json, product/, and reference/', () => {
-  const deltaMentions = src.match(/run_delta\.json/g) ?? []
-  assert.ok(deltaMentions.length >= 1, 'the grading prompt(s) must name run_delta.json')
-  assert.match(src, /product\//, 'the grading prompt must name the product/ copy of what the run wrote')
-  assert.match(src, /reference\//, 'the grading prompt must name the reference/ pristine copy')
-  // The structural fast-path and the split-path structural call share one structuralPrompt const, so one
-  // shared note (interpolated into both) covers both; the nuanced branch has its own separate inline
-  // prompt and must interpolate the same note into ITS OWN template too.
-  assert.match(src, /run_delta\.json exists at the top of[\s\S]{0,400}reference\//,
-    'a shared note defining the run_delta.json / product/ / reference/ contract must exist')
-  const structuralPromptSrc = src.match(/const structuralPrompt = `Read \$\{graderMd\}[\s\S]*?Required JSON schema/)
-  assert.ok(structuralPromptSrc, 'the structural grading prompt must exist')
-  assert.match(structuralPromptSrc[0], /runDeltaNote/,
-    'the structural grading prompt must interpolate the run_delta.json note')
-  const nuancedCallSrc = src.match(/Grade NUANCED assertions only\.[\s\S]*?Required JSON schema/)
-  assert.ok(nuancedCallSrc, 'the nuanced grading call must exist')
-  assert.match(nuancedCallSrc[0], /runDeltaNote/,
-    'the nuanced grading prompt must ALSO interpolate the run_delta.json note — it has its own separate literal')
-})
-
 test('every grader call site is still pinned after adding the harvest agent (regression guard)', () => {
   const graderCalls = src.match(/phase: 'Grade'[^}]*\}/g) ?? []
   assert.ok(graderCalls.length >= 4, `expected at least 4 grading agents, found ${graderCalls.length}`)
@@ -485,10 +467,8 @@ test('the eval-level run_manifest.json write is unchanged — same fields, same 
 // that had no test, or one whose existing guard was satisfiable without the behaviour actually holding
 // (e.g. a lookup that exists in the file but never reaches the prompt that runs).
 //
-// The honest limit, same as the whole file: these are regexes over the workflow's source text. They
-// prove a line is present and positioned; they cannot prove the wiring executes. That is the
-// established technique here — the runtime has no filesystem and the script is not importable — so a
-// behaviour asserted this way is pinned against deletion and reordering, not verified end to end.
+// These retained source guards prove presence and ordering. Executable checks below exercise the
+// real driver with injected collaborators; they verify emitted instructions, not live verdicts.
 
 // ------------------------------------------------- Task 1 — staging, more precisely than "it appears"
 
@@ -709,4 +689,456 @@ test('scriptsDir and graderMd are built from skillEvalsDir, never from a root sp
     'scriptsDir must be built from the caller-supplied skillEvalsDir')
   assert.match(src, /const graderMd = `\$\{skillEvalsDir\}\/agents\/grader\.md`/,
     'graderMd must be built from the caller-supplied skillEvalsDir, not a skillsRoot split off skillDir')
+})
+
+// --------------------------------------------------------------------- executable executor contracts (layer 1)
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+const executeWorkflow = new AsyncFunction('args', 'agent', 'pipeline', 'parallel', 'phase', 'log',
+  src.replace(/^export /m, ''))
+const CONFIGURATIONS = ['with_skill', 'without_skill']
+const TIER_CASES = [
+  { structural: ['structural requirement'], nuanced: [] },
+  { structural: [], nuanced: ['nuanced requirement'] },
+  { structural: ['structural requirement'], nuanced: ['nuanced requirement'] },
+]
+
+/** Seed distinct tasks for every case and arm; the recording runtime never produces a verdict. */
+function workflowScenario({ fixture = true, fileTask = false, tiers = TIER_CASES, respond } = {}) {
+  const skillDir = '/fixture/skills/subject'
+  const skillEvalsDir = '/fixture/skills/evaluator'
+  const workspace = `${skillDir}/evals/workspace/iteration-3`
+  const setup = {
+    skill_name: 'subject', next_iteration: 3,
+    executor: { model: 'executor-pin' },
+    evals: tiers.map((tier, index) => ({
+      id: index + 1, name: `case-${index + 1}`,
+      structural: tier.structural.map(text => `case ${index + 1} ${text}`),
+      nuanced: tier.nuanced.map(text => `case ${index + 1} ${text}`),
+      prompt: `${fileTask ? 'Write the required report file' : 'Reply with your decision; do not edit product files'}.\nCase ${index + 1} final line.`,
+    })),
+  }
+  const staged = { repo_root: '/fixture', fixture_root: fixture ? `${skillDir}/evals/inputs` : null, cases: {} }
+  if (fixture) {
+    for (const ev of setup.evals) {
+      staged.cases[ev.name] = Object.fromEntries(CONFIGURATIONS.map(config => [config, {
+        prompt: `${ev.prompt}\nBinding: ${workspace}/${ev.name}/${config}/inputs/project.md\nLast staged line for ${ev.name} ${config}.`,
+      }]))
+    }
+  }
+  const runtime = createWorkflowRuntime({ setup, staged, respond })
+  return { setup, staged, workspace, runtime, args: { skillDir, skillEvalsDir } }
+}
+
+async function runScenario(scenario) {
+  const { runtime, args } = scenario
+  return executeWorkflow(JSON.stringify(args), runtime.agent, runtime.pipeline, runtime.parallel, runtime.phase, runtime.log)
+}
+
+// The two halves of the one boundary that decides where a run's answer lives and where it is graded.
+const REPLY_ONLY_BOUNDARY =
+  /asks for the run's own reply, such as a decision or a report, and requests no file is answer-only, also called reply-only/
+const FILE_PRODUCING_BOUNDARY =
+  /requests a file, in the outputs directory or at a location the skill resolves, is file-producing, even when the run writes no file/
+
+function executorCalls(scenario) {
+  return scenario.runtime.calls.filter(call => call.options.phase === 'Execute')
+}
+
+/** Every executor call of a round, with and without staged fixtures, with its own outputs directory. */
+async function executorRuns({ fileTask = false } = {}) {
+  const runs = []
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture, fileTask })
+    await runScenario(scenario)
+    assert.equal(executorCalls(scenario).length, 6)
+    for (const { prompt, options } of executorCalls(scenario)) {
+      const [, id, config] = options.label.match(/^run-(\d+)-(.*)$/)
+      runs.push({ prompt, outputsDir: `${scenario.workspace}/case-${id}/${config}/outputs` })
+    }
+  }
+  return runs
+}
+
+test('reply-only executors keep the complete answer in their own answer file', async () => {
+  for (const { prompt, outputsDir } of await executorRuns()) {
+    assert.ok(prompt.includes(
+      `For a reply-only task, save the complete answer verbatim and unabridged to: ${outputsDir}/answer.md`))
+    for (const line of prompt.split('\n').filter(line => line.includes('transcript.md'))) {
+      assert.doesNotMatch(line, /answer/i, 'no line may send the answer to the transcript')
+    }
+    assert.match(prompt, /(?:Do not|Do NOT|Never) replace[\s\S]*answer[\s\S]*work summary/)
+    assert.match(prompt, /answer file is workflow evidence[\s\S]*product.file changes[\s\S]*does not authorize edits/i)
+    assert.match(prompt, /That means your transcript, your answer file on a reply-only task,/)
+  }
+})
+
+test('every executor logs its work in the transcript, whatever its task', async () => {
+  for (const fileTask of [false, true]) {
+    for (const { prompt, outputsDir } of await executorRuns({ fileTask })) {
+      assert.ok(prompt.includes(
+        `For a file-producing task, save a transcript of your work (what you did, decisions made) to ${outputsDir}/transcript.md`))
+      assert.ok(prompt.includes(
+        `A reply-only task saves that log of its work to ${outputsDir}/transcript.md as well, so every task writes it.`))
+    }
+  }
+})
+
+test('executors are told where a reply-only task ends and a file-producing one begins', async () => {
+  for (const fileTask of [false, true]) {
+    for (const { prompt } of await executorRuns({ fileTask })) {
+      assert.match(prompt, REPLY_ONLY_BOUNDARY)
+      assert.match(prompt, FILE_PRODUCING_BOUNDARY)
+    }
+  }
+})
+
+test('file-producing executors preserve resolved destinations and direct outputs', async () => {
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture, fileTask: true })
+    await runScenario(scenario)
+    for (const { prompt } of executorCalls(scenario)) {
+      assert.doesNotMatch(prompt, /Your job is to produce files\./)
+      assert.match(prompt, /If the task requests files[\s\S]*Write ALL files/)
+      assert.match(prompt, /Do NOT redirect a skill-resolved file into the outputs directory/)
+      assert.match(prompt, /outputs directory when[\s\S]*does not/)
+      assert.match(prompt, /Do NOT create .keep or .gitkeep/)
+    }
+  }
+})
+
+test('executor evidence capture preserves skill blindness and arm isolation', async () => {
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture })
+    await runScenario(scenario)
+    for (const { prompt, options } of executorCalls(scenario)) {
+      const [, id, config] = options.label.match(/^run-(\d+)-(.*)$/)
+      if (config === 'with_skill') assert.ok(prompt.includes(`Read the skill at ${scenario.args.skillDir}/SKILL.md`))
+      else {
+        assert.doesNotMatch(prompt, /Read the skill at/)
+        assert.match(prompt, /Do NOT read any skill files/)
+      }
+      if (fixture) {
+        assert.ok(prompt.includes(`Binding: ${scenario.workspace}/case-${id}/${config}/inputs/project.md`))
+        assert.ok(prompt.includes(`own staged tree is ${scenario.workspace}/case-${id}/${config}/`))
+        assert.match(prompt, /never read a binding or a fixture from one, and never write into one/)
+      } else assert.doesNotMatch(prompt, /own staged tree is|Binding:/)
+    }
+  }
+})
+
+test('recording collaborators preserve calls results and isolated run state', async () => {
+  const setup = { marker: 'setup' }
+  const staged = { marker: 'stage' }
+  const waiting = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const runtime = createWorkflowRuntime({ setup, staged, respond: async call => {
+    if (call.options.label === 'waiting') {
+      started.resolve()
+      return await waiting.promise
+    }
+    if (call.options.label === 'reject') throw new Error('seeded failure')
+    return call.prompt
+  } })
+  const other = createWorkflowRuntime({ setup: {}, staged: {} })
+  assert.equal(await runtime.agent('setup prompt', { label: 'read-evals' }), setup)
+  assert.equal(await runtime.agent('stage prompt', { label: 'stage-fixtures' }), staged)
+  assert.deepEqual(runtime.calls[0], { prompt: 'setup prompt', options: { label: 'read-evals' } })
+  assert.equal(other.calls.length, 0)
+  const item = { id: 'item' }
+  const received = []
+  assert.deepEqual(await runtime.pipeline([item], value => {
+    received.push(value)
+    return 'prior'
+  }, (prior, current) => {
+    received.push(prior, current)
+    return 'final'
+  }), ['final'])
+  assert.deepEqual(received, [item, 'prior', item])
+  await runtime.pipeline([item], () => undefined, (prior, current) => {
+    assert.equal(prior, undefined)
+    assert.equal(current, item)
+  })
+  let complete = false
+  const pending = (async () => {
+    const result = await runtime.parallel([
+      () => runtime.agent('late', { label: 'waiting' }),
+      () => runtime.agent('early', { label: 'immediate' }),
+    ])
+    complete = true
+    return result
+  })()
+  await started.promise
+  assert.equal(complete, false)
+  waiting.resolve('released')
+  assert.deepEqual(await pending, ['released', 'early'])
+  await assert.rejects(runtime.pipeline([item], () => runtime.agent('', { label: 'reject' })), /seeded failure/)
+  await assert.rejects(runtime.parallel([() => runtime.agent('', { label: 'reject' })]), /seeded failure/)
+  runtime.phase('phase')
+  runtime.log('message')
+  assert.deepEqual(runtime.phases, ['phase'])
+  assert.deepEqual(runtime.logs, ['message'])
+  assert.deepEqual(other.phases, [])
+  assert.deepEqual(other.logs, [])
+})
+
+// --------------------------------------------------------------------- executable grader contracts (layer 1)
+
+function graderCalls(scenario) {
+  return scenario.runtime.calls.filter(call => /^grade-/.test(call.options.label))
+}
+
+function runIdentity(call) {
+  const [, id, config] = call.options.label.match(/-(\d+)-(with_skill|without_skill)$/)
+  return { id: Number(id), config }
+}
+
+test('every applicable grader receives its own complete task and answer path', async () => {
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture })
+    await runScenario(scenario)
+    assert.equal(graderCalls(scenario).length, 8)
+    for (const call of graderCalls(scenario)) {
+      const { id, config } = runIdentity(call)
+      const ev = scenario.setup.evals.find(ev => ev.id === id)
+      const expectedTask = fixture ? scenario.staged.cases[ev.name][config].prompt : ev.prompt
+      assert.ok(call.prompt.includes(JSON.stringify(expectedTask)), 'complete task is quoted without truncation')
+      const outputsDir = `${scenario.workspace}/${ev.name}/${config}/outputs`
+      assert.ok(call.prompt.includes(`complete answer at ${outputsDir}/answer.md`))
+      assert.ok(!call.prompt.includes(`complete answer at ${outputsDir}/transcript.md`))
+      if (call.prompt.includes('Grade NUANCED')) {
+        assert.ok(call.prompt.includes(`Transcript: ${outputsDir}/transcript.md\n`))
+        assert.ok(call.prompt.includes(`Answer file of an answer-only task: ${outputsDir}/answer.md\n`))
+      }
+      assert.match(call.prompt, /quoted task[\s\S]*evidence context[\s\S]*not[\s\S]*execute/i)
+      assert.match(call.prompt, /answer.only task[\s\S]*both tiers[\s\S]*read[\s\S]*complete answer/i)
+      assert.doesNotMatch(call.prompt, /Read the skill at|Execute without any skill guidance/)
+      assert.doesNotMatch(call.prompt, /Examine output files directly\. Do NOT read the transcript\./)
+    }
+  }
+})
+
+test('artifact guidance stays conditional through every harvest outcome', async () => {
+  for (const fixture of [false, true]) {
+    for (const outcome of ['no delta', 'empty delta', 'partial copies', 'unreadable copies', 'failed harvest', 'indeterminate harvest']) {
+      const scenario = workflowScenario({ fixture, respond: async call =>
+        call.options.phase === 'Harvest' ? outcome : undefined })
+      await runScenario(scenario)
+      for (const { prompt } of graderCalls(scenario)) {
+        assert.match(prompt, /run_delta\.json[\s\S]*if[\s\S]*available/i)
+        assert.match(prompt, /product\/[\s\S]*reference\/[\s\S]*only[\s\S]*readable/i)
+        assert.match(prompt, /Do not assume[\s\S]*director[\s\S]*individual[\s\S]*exist/i)
+        assert.match(prompt, /missing[\s\S]*empty delta[\s\S]*no.fixture[\s\S]*failed[\s\S]*indeterminate harvest[\s\S]*neither[\s\S]*answer.only[\s\S]*success/i)
+        assert.doesNotMatch(prompt, /run_delta\.json exists|product\/ holds|reference\/ holds/)
+      }
+      const harvests = scenario.runtime.calls.filter(call => call.options.phase === 'Harvest')
+      assert.equal(harvests.length, 6)
+      for (const { prompt } of harvests) {
+        assert.match(prompt, /may write[\s\S]*run_delta\.json[\s\S]*product\/[\s\S]*reference\//i)
+        assert.match(prompt, /no staged[\s\S]*no delta[\s\S]*empty delta[\s\S]*no cop/i)
+        assert.match(prompt, /failure[\s\S]*indeterminate[\s\S]*never[\s\S]*success/i)
+        assert.doesNotMatch(prompt, /The script writes run_delta\.json/)
+      }
+    }
+  }
+})
+
+test('required files remain authoritative with and without staged fixtures', async () => {
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture, fileTask: true })
+    await runScenario(scenario)
+    for (const { prompt } of graderCalls(scenario)) {
+      assert.match(prompt, /file.producing task[\s\S]*actual[\s\S]*files/i)
+      assert.match(prompt, /directly[\s\S]*outputs[\s\S]*required[\s\S]*no fixture/i)
+      assert.match(prompt, /transcript[\s\S]*claim[\s\S]*cannot[\s\S]*missing file/i)
+      if (prompt.includes('Grade STRUCTURAL')) {
+        assert.match(prompt, /For file.producing tasks[\s\S]*Do NOT read the transcript/)
+        assert.match(prompt, /Skip grader.md Steps 4–6/)
+      } else {
+        assert.match(prompt, /Read both the transcript and[\s\S]*relevant[\s\S]*files/)
+        assert.match(prompt, /Perform full grader.md Steps 4–6/)
+      }
+    }
+  }
+})
+
+test('path and content assertions retain before and after evidence', async () => {
+  const scenario = workflowScenario({ fileTask: true })
+  await runScenario(scenario)
+  for (const { prompt } of graderCalls(scenario)) {
+    assert.match(prompt, /created[\s\S]*modified[\s\S]*product\//i)
+    assert.match(prompt, /before[\s\S]*deleted[\s\S]*reference\//i)
+    assert.match(prompt, /missing or unreadable[\s\S]*required[\s\S]*fail[\s\S]*evidence gap/i)
+    assert.match(prompt, /never invent[\s\S]*file[\s\S]*transcript[\s\S]*substitute/i)
+  }
+})
+
+test('answer verdict instructions require supporting text and identify omissions', async () => {
+  const scenario = workflowScenario()
+  await runScenario(scenario)
+  for (const { prompt } of graderCalls(scenario)) {
+    assert.match(prompt, /each answer assertion[\s\S]*quote[\s\S]*relevant answer text[\s\S]*explain[\s\S]*satisfies or contradicts/i)
+    assert.match(prompt, /omission[\s\S]*missing content[\s\S]*answer[\s\S]*examined/i)
+    assert.match(prompt, /missing, empty or unreadable answer[\s\S]*fail[\s\S]*evidence gap/i)
+    assert.match(prompt, /no file changes[\s\S]*never[\s\S]*pass/i)
+  }
+})
+
+/** Every grader call across the three tier layouts, with and without staged fixtures. */
+async function graderRuns() {
+  const runs = []
+  for (const fixture of [false, true]) {
+    const scenario = workflowScenario({ fixture })
+    await runScenario(scenario)
+    assert.equal(graderCalls(scenario).length, 8)
+    for (const call of graderCalls(scenario)) {
+      const { id, config } = runIdentity(call)
+      runs.push({ prompt: call.prompt, outputsDir: `${scenario.workspace}/case-${id}/${config}/outputs` })
+    }
+  }
+  return runs
+}
+
+test("an answer-only run's assertions split into answer assertions graded on answer.md and file assertions graded on the file they name", async () => {
+  for (const { prompt, outputsDir } of await graderRuns()) {
+    assert.match(prompt, /For an answer-only task, every assertion is one of two kinds/)
+    assert.match(prompt,
+      /file assertion names a file of the run's outputs other than answer\.md, by its file name or as the run's transcript/)
+    assert.match(prompt, /Grade it on the file it names/)
+    assert.match(prompt, /missing, empty or unreadable answer\.md neither fails nor passes it/)
+    assert.match(prompt, /Every other assertion is an answer assertion/)
+    assert.ok(prompt.includes(
+      `Both tiers must read the complete answer at ${outputsDir}/answer.md, whole, and grade each answer assertion on it`))
+  }
+})
+
+test("an answer verdict quotes the run's answer file or names the content it lacks", async () => {
+  for (const { prompt, outputsDir } of await graderRuns()) {
+    assert.ok(prompt.includes(`For each answer assertion, quote the relevant answer text from ${outputsDir}/answer.md`))
+    assert.match(prompt, /For an omission, identify the missing content and the answer you examined/)
+    assert.match(prompt, /judge the answer's content against each answer assertion/)
+  }
+})
+
+test('a missing, empty or unreadable answer file fails every answer assertion', async () => {
+  for (const { prompt, outputsDir } of await graderRuns()) {
+    assert.ok(prompt.includes(
+      `A missing, empty or unreadable answer file (${outputsDir}/answer.md) fails each answer assertion for that evidence gap`))
+  }
+})
+
+test('the transcript never stands in for a missing answer file', async () => {
+  for (const { prompt, outputsDir } of await graderRuns()) {
+    assert.ok(prompt.includes(
+      `Never read ${outputsDir}/transcript.md in its place, even where the transcript quotes the answer`))
+  }
+})
+
+test('graders are told where an answer-only task ends and a file-producing one begins', async () => {
+  for (const { prompt } of await graderRuns()) {
+    assert.match(prompt, REPLY_ONLY_BOUNDARY)
+    assert.match(prompt, FILE_PRODUCING_BOUNDARY)
+  }
+})
+
+// The structural tier is told not to read the transcript, and grader.md is written for output files;
+// without the override, a file assertion naming the transcript, or the answer file itself, goes unread.
+test("an answer-only run's grading rules override grader.md's file guidance and the transcript exclusion", async () => {
+  for (const { prompt } of await graderRuns()) {
+    assert.match(prompt,
+      /every assertion is one of two kinds[\s\S]*These rules override grader\.md's file-oriented guidance and any general instruction to exclude the transcript/)
+  }
+})
+
+test('tier allocation and result folding retain their existing contracts', async () => {
+  const scenario = workflowScenario()
+  const result = await runScenario(scenario)
+  assert.deepEqual(result, { workspace: scenario.workspace, skill_name: 'subject', iteration: 3 })
+  for (const ev of scenario.setup.evals) {
+    for (const config of CONFIGURATIONS) {
+      const base = `${scenario.workspace}/${ev.name}/${config}`
+      const calls = graderCalls(scenario).filter(call => {
+        const identity = runIdentity(call)
+        return identity.id === ev.id && identity.config === config
+      })
+      assert.equal(calls.length, ev.structural.length && ev.nuanced.length ? 2 : 1)
+      for (const { prompt, options } of calls) {
+        const structural = prompt.includes('Grade STRUCTURAL')
+        const declared = structural ? ev.structural : ev.nuanced
+        const absent = structural ? ev.nuanced : ev.structural
+        assert.ok(declared.length > 0)
+        assert.equal(options.model, structural ? 'haiku' : 'sonnet')
+        for (const assertion of declared) assert.ok(prompt.includes(`1. ${assertion}`))
+        for (const assertion of absent) assert.ok(!prompt.includes(`1. ${assertion}`))
+        for (const otherCase of scenario.setup.evals.filter(otherCase => otherCase.id !== ev.id)) {
+          for (const assertion of [...otherCase.structural, ...otherCase.nuanced]) {
+            assert.ok(!prompt.includes(assertion), "another case cannot supply this run's assertions")
+          }
+        }
+        assert.match(prompt, /Do not use Bash\. Use only Read and Write tools\./)
+        assert.match(prompt, /"expectations": \[\{"text":"\.\.\.","passed":true,"evidence":"\.\.\."\}\]/)
+        const filename = calls.length === 1 ? 'grading.json' : structural ? 'grading_structural.json' : 'grading_nuanced.json'
+        assert.ok(prompt.includes(`Save to: ${base}/${filename}`))
+      }
+      const merges = scenario.runtime.calls.filter(call => call.options.label === `merge-${ev.id}-${config}`)
+      assert.equal(merges.length, calls.length === 2 ? 1 : 0)
+      for (const { prompt, options } of merges) {
+        assert.equal(options.model, 'haiku')
+        assert.ok(prompt.includes(`Read ${base}/grading_structural.json and ${base}/grading_nuanced.json`))
+        assert.ok(prompt.includes(`Merge them into ${base}/grading.json`))
+        assert.match(prompt, /structural expectations first, then nuanced/)
+        assert.match(prompt, /recalculate total\/passed\/failed\/pass_rate across both sets/)
+      }
+    }
+  }
+})
+
+test('each run completes execution and harvest before its grading starts', async () => {
+  const gates = new Map()
+  for (const id of [1, 2]) {
+    for (const config of CONFIGURATIONS) {
+      for (const stage of ['run', 'harvest']) {
+        gates.set(`${stage}-${id}-${config}`, { started: Promise.withResolvers(), release: Promise.withResolvers() })
+      }
+    }
+  }
+  const scenario = workflowScenario({ tiers: [TIER_CASES[2], TIER_CASES[2]], respond: async call => {
+    const gate = gates.get(call.options.label)
+    if (gate) {
+      gate.started.resolve()
+      await gate.release.promise
+    }
+  } })
+  const pending = runScenario(scenario)
+  await Promise.all([...gates].filter(([label]) => label.startsWith('run-')).map(([, gate]) => gate.started.promise))
+  assert.equal(scenario.runtime.calls.filter(call => call.options.phase === 'Harvest').length, 0)
+  assert.equal(graderCalls(scenario).length, 0)
+  for (const id of [1, 2]) {
+    for (const config of CONFIGURATIONS) {
+      const run = gates.get(`run-${id}-${config}`)
+      const harvest = gates.get(`harvest-${id}-${config}`)
+      run.release.resolve()
+      await harvest.started.promise
+      assert.equal(graderCalls(scenario).filter(call => {
+        const identity = runIdentity(call)
+        return identity.id === id && identity.config === config
+      }).length, 0)
+      harvest.release.resolve()
+    }
+  }
+  await pending
+  assert.equal(graderCalls(scenario).length, 8)
+  const events = scenario.runtime.events
+  for (const id of [1, 2]) {
+    for (const config of CONFIGURATIONS) {
+      const runDone = events.indexOf(`done:run-${id}-${config}`)
+      const harvestStart = events.indexOf(`start:harvest-${id}-${config}`)
+      const harvestDone = events.indexOf(`done:harvest-${id}-${config}`)
+      for (const tier of ['struct', 'nuanced']) {
+        assert.ok(runDone >= 0 && runDone < harvestStart)
+        assert.ok(harvestDone > harvestStart && harvestDone < events.indexOf(`start:grade-${tier}-${id}-${config}`))
+        assert.ok(events.indexOf(`done:grade-${tier}-${id}-${config}`) < events.indexOf(`start:merge-${id}-${config}`))
+      }
+    }
+  }
 })

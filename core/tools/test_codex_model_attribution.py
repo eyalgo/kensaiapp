@@ -18,6 +18,7 @@ from pathlib import Path
 import agent_run
 import agent_turn
 import commit_builder
+import test_commit_builder
 
 _COAUTHOR_PATTERN = re.compile(r'--co-authored-by "([^"]+)"')
 
@@ -58,11 +59,10 @@ def _commit_body(path: Path, ref: str = "HEAD") -> str:
     ).stdout
 
 
-def test_tier_selected_fresh_run_carries_its_model_into_a_real_commit(tmp_path, monkeypatch):
+def test_tier_selected_fresh_run_carries_its_model_into_a_real_commit(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: repo)
 
     command = agent_run.CodexAdapter().command(
         agent_run.RunRequest(prompt="do the work", core_root=repo, model_tier="sonnet")
@@ -72,7 +72,7 @@ def test_tier_selected_fresh_run_carries_its_model_into_a_real_commit(tmp_path, 
     assert co_authored_by == "gpt-5.6-terra <noreply@openai.com>"
 
     (repo / "work.txt").write_text("work\n")
-    exit_code = commit_builder.main([
+    exit_code = test_commit_builder._main_in_instance(repo, [
         "--repo", str(repo),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -157,11 +157,10 @@ def test_resumed_run_carries_only_its_current_model_into_a_real_merge(tmp_path):
     ]
 
 
-def test_explicit_model_carries_verbatim_into_a_real_commit(tmp_path, monkeypatch):
+def test_explicit_model_carries_verbatim_into_a_real_commit(tmp_path):
     repo = tmp_path / "repo"
     repo.mkdir()
     _init_repo(repo)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: repo)
 
     command = agent_run.CodexAdapter().command(
         agent_run.RunRequest(
@@ -173,7 +172,7 @@ def test_explicit_model_carries_verbatim_into_a_real_commit(tmp_path, monkeypatc
     assert co_authored_by == "gpt-explicit-fixture <noreply@openai.com>"
 
     (repo / "work.txt").write_text("work\n")
-    exit_code = commit_builder.main([
+    exit_code = test_commit_builder._main_in_instance(repo, [
         "--repo", str(repo),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -195,8 +194,6 @@ def test_cross_boundary_fixtures_preserve_unaffected_builder_contracts():
     # and the staged-set-guard refusal stay proven by their own Task 4
     # fixtures in test_commit_builder.py — this proves the cross-boundary
     # path did not have to bypass, duplicate, or weaken them to exist.
-    import test_commit_builder
-
     for name in (
         "test_claude_and_model_less_builder_paths_remain_unchanged",
         "test_codex_model_attribution_does_not_bypass_the_staged_set_guard",

@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.append(str(Path(__file__).resolve().parents[2] / "core" / "tools"))
 
-from pytest_guardrails import (  # noqa: E402,F401
+from testing.pytest_guardrails import (  # noqa: E402,F401
     _no_ambient_colour,
     _no_ambient_git_config,
     _no_ambient_ollama,

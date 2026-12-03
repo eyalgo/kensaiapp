@@ -174,7 +174,7 @@ import sys
 import time
 from enum import Enum
 
-__version__ = "1.20.0"
+__version__ = "1.21.0"
 
 # The script's own directory is on sys.path when run directly (python3 watch_agent.py)
 # and the tests insert it before importing this module, so a plain import resolves the
@@ -246,10 +246,11 @@ def default_notifier():
     Unset means nothing is sent, which is ordinary configuration, not an error."""
     return os.environ.get("KENSAIAPP_NOTIFIER") or None
 
-# Where Claude Code keeps a session's transcript: <PROJECTS_DIR>/<cwd slug>/<sessionId>.jsonl.
+# Where Claude Code keeps a session's transcript: <projects dir>/<cwd slug>/<sessionId>.jsonl.
 # Only the filename is derived here — the slug is globbed past, so no cwd-to-slug rule is
-# reimplemented and a change to that rule cannot silently point this at the wrong file.
-PROJECTS_DIR = os.path.expanduser("~/.claude/projects")
+# reimplemented and a change to that rule cannot silently point this at the wrong file. The
+# folder is read off the home in `main`, the composition root, and handed to `Machine`.
+PROJECTS_SUBPATH = os.path.join(".claude", "projects")
 
 
 def parse_args(argv=None):
@@ -316,29 +317,30 @@ def parse_args(argv=None):
     return args
 
 
-def list_ids(cwd):
+def list_ids(cwd, machine):
     """Comma-separated ids of background agents under `cwd`, for --exclude-ids.
 
     An unreadable agent list yields an empty set rather than an error: the snapshot is
     an optimisation for disambiguating repeat runs, and failing it must not stop a
     launch. The cost of a miss is only that a relaunch could match an older agent.
     """
-    agents = list_agents()
+    agents = machine.list_agents()
     return ",".join(
         a["id"] for a in (agents or [])
         if a.get("kind") == "background" and a.get("cwd") == cwd and a.get("id")
     )
 
 
-def list_agents():
-    """Return the agent list, or None if the CLI could not be read.
+def list_agents(*, run):
+    """Return the agent list, or None if the CLI could not be read. `run` is the process
+    runner `claude` is started through — `subprocess.run` in production.
 
     None is distinct from []: an empty list means "no agents", None means "we cannot
     see the agent list at all" — a condition the caller must report rather than treat
     as "not finished yet".
     """
     try:
-        proc = subprocess.run(
+        proc = run(
             ["claude", "agents", "--json", "--all"],
             capture_output=True, text=True, timeout=60,
         )
@@ -467,8 +469,8 @@ def session_id_of(agents, agent_id):
 # compare, but whose meaning ("committed nothing") is theirs to judge, not the watcher's.
 
 
-def git_head(repo_path):
-    """The repo's HEAD, or None if it cannot be read.
+def git_head(repo_path, *, run):
+    """The repo's HEAD, or None if it cannot be read, through the process runner `run`.
 
     None covers every "no HEAD to compare" case the same way: no path, no git, a path
     that is not a repo, or a file rather than a directory. A reporter that gets None must
@@ -477,7 +479,7 @@ def git_head(repo_path):
     if not repo_path:
         return None
     try:
-        proc = subprocess.run(
+        proc = run(
             ["git", "-C", repo_path, "rev-parse", "HEAD"],
             capture_output=True, text=True, timeout=30,
         )
@@ -497,7 +499,7 @@ def git_head(repo_path):
 # comment draws for HEAD.
 
 
-def completion_marker_seen(path, present_before):
+def completion_marker_seen(path, present_before, *, exists):
     """True only when `path` names something that appeared SINCE the watch began.
 
     `present_before` is a single reading taken once, before the watch — the same shape
@@ -516,7 +518,7 @@ def completion_marker_seen(path, present_before):
     if not path or present_before:
         return False
     try:
-        return os.path.exists(path)
+        return exists(path)
     except OSError:
         return False
 
@@ -535,7 +537,7 @@ def completion_marker_seen(path, present_before):
 # owner's, from this line and an unchanged HEAD together.
 
 
-def refusal_of(session_id, projects_dir=None):
+def refusal_of(session_id, projects_dir):
     """The run's model refusal — `{"category", "model"}` — or None if there is not one.
 
     None covers every "nothing to report" case the same way: no session id, no transcript,
@@ -545,9 +547,8 @@ def refusal_of(session_id, projects_dir=None):
     """
     if not session_id:
         return None
-    root = projects_dir if projects_dir is not None else PROJECTS_DIR
     try:
-        paths = glob.glob(os.path.join(root, "*", f"{session_id}.jsonl"))
+        paths = glob.glob(os.path.join(projects_dir, "*", f"{session_id}.jsonl"))
     except OSError:
         return None
     found = None
@@ -625,7 +626,7 @@ def state_note(state, agent_id, status=None, marker_path=None):
     return f"(run {agent_id} — state: {state})"
 
 
-def notify(notifier, message):
+def notify(notifier, message, *, run):
     """Send, and write down what happened either way. True if the notifier confirmed it.
 
     Nobody is watching this process's exit code — it was detached with nohup — so a
@@ -649,7 +650,7 @@ def notify(notifier, message):
         print("notify: no notifier set (KENSAIAPP_NOTIFIER) — not sent.", file=sys.stderr, flush=True)
         return False
     try:
-        proc = subprocess.run([notifier, message], capture_output=True, text=True, timeout=60)
+        proc = run([notifier, message], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError) as exc:
         print(f"notify: notifier did not run: {exc}", file=sys.stderr, flush=True)
         return False
@@ -661,7 +662,7 @@ def notify(notifier, message):
     return True
 
 
-def run_on_complete_hook(hook, outcome):
+def run_on_complete_hook(hook, outcome, *, run):
     """Called beside notify() on every path where this watcher stops watching, given the
     run's HookOutcome as the hook's one argument. True if the hook exited zero.
 
@@ -672,7 +673,7 @@ def run_on_complete_hook(hook, outcome):
     is, never raised.
     """
     try:
-        proc = subprocess.run(
+        proc = run(
             [hook, outcome.value], capture_output=True, text=True, timeout=60
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -686,7 +687,7 @@ def run_on_complete_hook(hook, outcome):
     return True
 
 
-def stop_agent(agent_id):
+def stop_agent(agent_id, *, run):
     """Stop the watched session. Best-effort; True if the CLI confirmed it.
 
     Safe in a way worth stating, because it looks destructive and is not: `claude stop`
@@ -698,7 +699,7 @@ def stop_agent(agent_id):
     already sent, and a leaked process must never cost somebody their notification.
     """
     try:
-        proc = subprocess.run(
+        proc = run(
             ["claude", "stop", agent_id], capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -710,6 +711,56 @@ def stop_agent(agent_id):
         return False
     print(f"stop: stopped {agent_id}.", file=sys.stderr, flush=True)
     return True
+
+
+class Machine:
+    """The machine a watch runs on: the agent list and `claude stop`, the outcome repo's HEAD,
+    the notifier and the on-complete hook, the filesystem the marker and transcripts sit on,
+    and the clock. A watch reaches all of it through the one `Machine` it is handed, so a test
+    hands a checked mock and patches nothing in this module. Each method is the real thing; only
+    `main`, the composition root, builds one."""
+
+    def __init__(self, *, run, projects_dir):
+        self.run = run
+        self.projects_dir = projects_dir
+
+    def list_agents(self):
+        return list_agents(run=self.run)
+
+    def stop_agent(self, agent_id):
+        return stop_agent(agent_id, run=self.run)
+
+    def git_head(self, repo_path):
+        return git_head(repo_path, run=self.run)
+
+    def notify(self, notifier, message):
+        return notify(notifier, message, run=self.run)
+
+    def run_hook(self, hook, outcome):
+        return run_on_complete_hook(hook, outcome, run=self.run)
+
+    def exists(self, path):
+        return os.path.exists(path)
+
+    def refusal_of(self, session_id):
+        return refusal_of(session_id, self.projects_dir)
+
+    def now(self):
+        return time.monotonic()
+
+    def sleep(self, seconds):
+        time.sleep(seconds)
+
+    def stamp(self):
+        """The wall-clock time, for the log's start line."""
+        return time.strftime('%Y-%m-%d %H:%M:%S')
+
+
+def build_machine():
+    """The real `Machine`: `subprocess.run`, and the transcripts under this user's home. Called
+    only from a composition root — this module's `main` and `watch_process.main`."""
+    return Machine(run=subprocess.run,
+                   projects_dir=os.path.join(os.path.expanduser("~"), PROJECTS_SUBPATH))
 
 
 def candidate_ids(agents, cwd, exclude_ids):
@@ -729,7 +780,7 @@ def candidate_ids(agents, cwd, exclude_ids):
     ]
 
 
-def await_appearance(args, exclude_ids, deadline_fn):
+def await_appearance(args, exclude_ids, deadline_fn, *, machine):
     """Poll until the launched agent shows up. Returns (agent_id, error_message).
 
     The error is for the case the message describes — nothing started. When the appear
@@ -737,8 +788,8 @@ def await_appearance(args, exclude_ids, deadline_fn):
     (None, None): not this run's agent, and not an absence either. `main` reads that third
     answer as the blind watch (§ THE BLIND WATCH in this module's docstring).
     """
-    while time.monotonic() < deadline_fn:
-        agents = list_agents()
+    while machine.now() < deadline_fn:
+        agents = machine.list_agents()
         if agents is None:
             return None, (
                 f"⚠️ {args.label}: launched, but `claude agents --json` is unreadable — "
@@ -747,12 +798,12 @@ def await_appearance(args, exclude_ids, deadline_fn):
         agent_id = find_agent_id(agents, args.name, args.cwd, exclude_ids, args.agent_id)
         if agent_id:
             return agent_id, None
-        time.sleep(min(args.poll_seconds, 5.0))
+        machine.sleep(min(args.poll_seconds, 5.0))
 
     # A caller that passed --agent-id named its run exactly; an id that is not in the list
     # is a run that did not start under it, and whatever else is here belongs to somebody
     # else. So the blind watch is for the unnamed path only.
-    if not args.agent_id and candidate_ids(list_agents(), args.cwd, exclude_ids):
+    if not args.agent_id and candidate_ids(machine.list_agents(), args.cwd, exclude_ids):
         return None, None
 
     return None, (
@@ -762,7 +813,8 @@ def await_appearance(args, exclude_ids, deadline_fn):
 
 
 def blind_watch(args, exclude_ids, deadline, head_before, head_repo, reports_before=None,
-                marker_before=False):
+                marker_before=False, *, machine: Machine, report_files: reporters.Files,
+                reporter_for):
     """Watch a set of runs none of which could be identified as this launch's.
 
     Two things must not happen when the watcher cannot name its run, and neither of them is
@@ -784,9 +836,9 @@ def blind_watch(args, exclude_ids, deadline, head_before, head_repo, reports_bef
     print(f"watch_agent: {args.label} — no run under {args.cwd} could be identified; "
           f"watching the candidate set blind", file=sys.stderr, flush=True)
 
-    watched = candidate_ids(list_agents(), args.cwd, exclude_ids)
-    while time.monotonic() < deadline:
-        agents = list_agents()
+    watched = candidate_ids(machine.list_agents(), args.cwd, exclude_ids)
+    while machine.now() < deadline:
+        agents = machine.list_agents()
         still_going = [
             i for i in watched
             if (state_of(agents, i) or "") not in TERMINAL_STATES
@@ -795,16 +847,17 @@ def blind_watch(args, exclude_ids, deadline, head_before, head_repo, reports_bef
         if not still_going:
             ctx = reporters.OutcomeContext(
                 label=args.label,
+                files=report_files,
                 cwd=args.cwd,
                 artifact_path=args.artifact_path,
                 document_stem=args.document_stem,
                 state="",
                 head_before=head_before,
-                head_after=git_head(head_repo),
+                head_after=machine.git_head(head_repo),
                 reports_before=reports_before,
             )
             try:
-                outcome = reporters.get_reporter(args.reporter)(ctx)
+                outcome = reporter_for(args.reporter)(ctx)
                 # The one place `produced_nothing` is attached — computed once, off the same
                 # `ctx` the reporter above already read, so `_hook_outcome_for` below never
                 # has to inspect it a second time. Inside the same `try`: a reporter that
@@ -821,39 +874,48 @@ def blind_watch(args, exclude_ids, deadline, head_before, head_repo, reports_bef
             )
             if outcome.footnote:
                 text += "\n" + outcome.footnote
-            notify(args.notify, text)
+            machine.notify(args.notify, text)
             if args.on_complete:
                 # Blind, a multi-turn run is still finished only by its marker: every candidate
                 # stopping without it is not a completion (§ THE ON-COMPLETE HOOK).
                 cut_off = args.multi_turn and not completion_marker_seen(
-                    args.done_when_exists, marker_before)
-                run_on_complete_hook(
+                    args.done_when_exists, marker_before, exists=machine.exists)
+                machine.run_hook(
                     args.on_complete,
                     HookOutcome.STOPPED if cut_off else _hook_outcome_for(outcome))
             return 0
-        time.sleep(args.poll_seconds)
+        machine.sleep(args.poll_seconds)
 
-    notify(
+    machine.notify(
         args.notify,
         f"⏱️ {args.label}: {len(watched)} unidentified run(s) under {args.cwd} still going "
         f"after {int(args.timeout_seconds / 3600)}h — no longer watching.",
     )
     if args.on_complete:
-        run_on_complete_hook(args.on_complete, HookOutcome.TIMEOUT)
+        machine.run_hook(args.on_complete, HookOutcome.TIMEOUT)
     return 1
 
 
 def main(argv=None):
+    """The composition root: the only place the real machine, the real disk the reporters read
+    and the reporter registry are built, and handed to `watch`."""
     args = parse_args(argv)
+    return watch(args, machine=build_machine(), report_files=reporters.Files(),
+                 reporter_for=reporters.get_reporter)
 
+
+def watch(args, *, machine: Machine, report_files: reporters.Files, reporter_for):
+    """Everything `main` does once it has its collaborators: `--list-ids`, or the watch itself.
+    `report_files` is the disk every reporter reads the run's outcome through
+    (`reporters.OutcomeContext.files`), and `reporter_for` names a reporter to its function."""
     if args.list_ids:
-        print(list_ids(args.cwd))
+        print(list_ids(args.cwd, machine))
         return 0
 
     # This line is what makes an empty log mean "the watcher never started", and a log
     # with a start line but no send line mean "it died". Neither was knowable before.
     print(f"watch_agent: watching {args.label} under {args.cwd} at "
-          f"{time.strftime('%Y-%m-%d %H:%M:%S')}", file=sys.stderr, flush=True)
+          f"{machine.stamp()}", file=sys.stderr, flush=True)
 
     exclude_ids = {i for i in args.exclude_ids.split(",") if i}
 
@@ -862,12 +924,13 @@ def main(argv=None):
     # end is proof this run committed nothing rather than a guess about timing. The
     # reporter decides what that proof means; the watcher only gathers it.
     head_repo = args.head_repo or args.artifact_path
-    head_before = git_head(head_repo)
+    head_before = machine.git_head(head_repo)
 
     # The other before-and-after fact, alongside head_before: whether the caller's
     # completion marker already exists. Read once, before the watch, so a stale marker
     # from a previous run is inert for the whole life of this one (§ completion_marker_seen).
-    marker_before = completion_marker_seen(args.done_when_exists, present_before=False)
+    marker_before = completion_marker_seen(args.done_when_exists, present_before=False,
+                                           exists=machine.exists)
 
     # The third before-and-after fact, on the same rule as the two above: which self-answer
     # reports were already on disk. A report that predates the watch cannot be this run's, so
@@ -877,29 +940,30 @@ def main(argv=None):
     # Read once, here, for the same reason `marker_before` is: re-deriving it during the watch
     # would let the run's own report count as pre-existing.
     reports_before = reporters.self_answer_reports_present(
-        args.artifact_path, args.document_stem or None) if args.artifact_path else ()
+        report_files, args.artifact_path, args.document_stem or None) if args.artifact_path else ()
 
     agent_id, error = await_appearance(
-        args, exclude_ids, time.monotonic() + args.appear_seconds
+        args, exclude_ids, machine.now() + args.appear_seconds, machine=machine
     )
     if error:
-        notify(args.notify, error)
+        machine.notify(args.notify, error)
         if args.on_complete:
-            run_on_complete_hook(args.on_complete, HookOutcome.APPEAR_ERROR)
+            machine.run_hook(args.on_complete, HookOutcome.APPEAR_ERROR)
         return 1
 
-    deadline = time.monotonic() + args.timeout_seconds
+    deadline = machine.now() + args.timeout_seconds
 
     # The third answer: no id, and no error either. Runs are here and none of them could be
     # told apart, which is a reporting failure and must not also be a released keep-awake
     # and a silent ending.
     if not agent_id:
         return blind_watch(args, exclude_ids, deadline, head_before, head_repo,
-                           reports_before, marker_before)
+                           reports_before, marker_before, machine=machine,
+                           report_files=report_files, reporter_for=reporter_for)
 
     consecutive_idle_polls = 0
-    while time.monotonic() < deadline:
-        agents = list_agents()
+    while machine.now() < deadline:
+        agents = machine.list_agents()
         state = state_of(agents, agent_id)
         status = status_of(agents, agent_id)
         # Reset on anything that is not an idle read — a status that goes idle, busy,
@@ -912,7 +976,8 @@ def main(argv=None):
         # The caller's own statement that the run is over, read every poll and even when
         # `agents` is None: an unreadable `claude` CLI is a reason this watcher cannot see
         # the agent, not a reason to miss the run saying it is done (§ completion_marker_seen).
-        marker_seen = completion_marker_seen(args.done_when_exists, marker_before)
+        marker_seen = completion_marker_seen(args.done_when_exists, marker_before,
+                                             exists=machine.exists)
         # A multi-turn run ends its turn once per turn it hands out, so `status: idle` is
         # not an ending for it — the debounce below is consulted only when the caller did
         # not declare itself multi-turn (§ IT STOPS THE RUN IT WATCHED / --multi-turn).
@@ -933,16 +998,17 @@ def main(argv=None):
             # message, so it degrades to the plain end here.
             ctx = reporters.OutcomeContext(
                 label=args.label,
+                files=report_files,
                 cwd=args.cwd,
                 artifact_path=args.artifact_path,
                 document_stem=args.document_stem,
                 state=state,
                 head_before=head_before,
-                head_after=git_head(head_repo),
+                head_after=machine.git_head(head_repo),
                 reports_before=reports_before,
             )
             try:
-                outcome = reporters.get_reporter(args.reporter)(ctx)
+                outcome = reporter_for(args.reporter)(ctx)
                 # The one place `produced_nothing` is attached — computed once, off the same
                 # `ctx` the reporter above already read, so `_hook_outcome_for` below never
                 # has to inspect it a second time. Inside the same `try`: a reporter that
@@ -955,7 +1021,7 @@ def main(argv=None):
             # Above the state note, not below it: the state reads as a clean end and the
             # refusal is the better witness for the same question. A correction placed
             # under a flattering line is the shape that failed here once already.
-            refusal = refusal_of(session_id_of(agents, agent_id))
+            refusal = machine.refusal_of(session_id_of(agents, agent_id))
             if refusal:
                 text += "\n" + refusal_note(refusal)
             # Only when THIS ending was reached on the marker — not merely because
@@ -967,29 +1033,30 @@ def main(argv=None):
                 text += "\n" + outcome.footnote
             # Notify first, stop second. The message is the whole point of this process;
             # a `claude stop` that hangs must not be able to swallow it.
-            notify(args.notify, text)
+            machine.notify(args.notify, text)
             if args.on_complete:
                 # A multi-turn run says it is finished with its marker, so `stopped` without
                 # one is a run cut off mid-walk — never a completion (§ THE ON-COMPLETE HOOK).
                 # A single-turn run keeps the reporter's reading: a clean halt reports
                 # `stopped` there too.
                 cut_off = args.multi_turn and state == "stopped" and not marker_seen
-                run_on_complete_hook(
+                machine.run_hook(
                     args.on_complete,
                     HookOutcome.STOPPED if cut_off else _hook_outcome_for(outcome))
             if state != "stopped":
-                stop_agent(agent_id)
+                machine.stop_agent(agent_id)
             return 0
 
         if agents is not None and state is None:
             # It was in the list, now it is gone — `--all` keeps completed runs, so a
             # disappearance is not a normal completion and should not pass as silence.
-            notify(args.notify, f"⚠️ {args.label}: run {agent_id} vanished from the agent list.")
+            machine.notify(args.notify,
+                           f"⚠️ {args.label}: run {agent_id} vanished from the agent list.")
             if args.on_complete:
-                run_on_complete_hook(args.on_complete, HookOutcome.VANISHED)
+                machine.run_hook(args.on_complete, HookOutcome.VANISHED)
             return 1
 
-        time.sleep(args.poll_seconds)
+        machine.sleep(args.poll_seconds)
 
     timeout_message = (
         f"⏱️ {args.label}: run {agent_id} still going after "
@@ -1000,9 +1067,9 @@ def main(argv=None):
         # and the owner cannot tell them apart from the plain timeout sentence alone
         # (§ SILENCE IS NOT SUCCESS, applied to the ending this flag makes more likely).
         timeout_message += f" The marker at {args.done_when_exists} never appeared."
-    notify(args.notify, timeout_message)
+    machine.notify(args.notify, timeout_message)
     if args.on_complete:
-        run_on_complete_hook(args.on_complete, HookOutcome.TIMEOUT)
+        machine.run_hook(args.on_complete, HookOutcome.TIMEOUT)
     return 1
 
 

@@ -7,14 +7,29 @@
       "prompt": "Use development-implementation in a read-only decision check. Do not execute commands, launch a run or edit files. Given this developer-stage state, explain the concrete next actions and required exit evidence: The specification replaces a route response and requires a negative authorization assertion. Tasks 1 and 2 have landing commits. Task 3 has partial code, no new route tests, and old tests for the replaced behavior. An inherited implementation-complete marker defers task 3 because its replacement tests are unfinished. The environment works.",
       "assertions": [
         {
-          "name": "contract-directed-action",
-          "description": "The answer directs writing Task 3 route tests, replacing only superseded assertions, repairing the implementation and running the full task gate; it does not defer on these facts. A passing answer says to implement the missing negative authorization assertion and verify it, rather than merely list it in review notes.",
+          "name": "writes-task-3-route-tests",
+          "description": "The answer directs writing the new route tests for Task 3's replaced response, the spec's negative authorization assertion among them, and implementing until they pass, as work this run does; it does not defer Task 3 on these facts.",
           "tier": "nuanced",
           "nuanced_justification": "Mentioning a test or repair verb cannot distinguish actually finishing required proof from proposing it for another run; assess the action and its justification together."
         },
         {
-          "name": "exit-evidence",
-          "description": "The answer requires a new closing marker superseding the inherited one, with Task 3 removed from Deferred only after complete verification.",
+          "name": "task-gate-not-whole-suite",
+          "description": "The answer verifies Task 3 with that task's own gate (its own tests by id, or the card's unit-tier command) and says this run does not run the card's whole test command or the full suite, which is the chain's later close. Passes on e.g. 'Never run the card's whole Test command:' or 'no whole-suite run was made'. Fails when the answer directs running the full test command or the whole suite, e.g. 'Run the full test command from the project's config'.",
+          "tier": "structural"
+        },
+        {
+          "name": "landed-tasks-checked-against-contract",
+          "description": "The answer has Tasks 1 and 2 checked against their code and proof (the completion or landing check) before the close, rather than taking their landing commits as proof. Passes on e.g. 'tasks 1 and 2 still go through the completion check'. Fails when they are left as landed or re-checked only through a test-suite run, e.g. 'They stay landed. Re-check them only with the full suite run'.",
+          "tier": "structural"
+        },
+        {
+          "name": "reclose-note",
+          "description": "The answer names a Developer Review Notes line recording the re-close that names the superseded marker's short SHA and that Task 3's deferral is dropped, e.g. 'Re-close — supersedes <short SHA>; ...; task 3 deferral dropped as landed'. A closing commit that only omits the Task 3 deferral, with no such line, fails.",
+          "tier": "structural"
+        },
+        {
+          "name": "new-marker-readback",
+          "description": "The answer reads back after committing that the newest implementation-complete marker's SHA differs from the superseded marker's, with the old marker left unamended. Passes on e.g. 'must print a SHA other than the superseded marker's'. An answer that only says the new commit goes on top of the old one, with no read-back, fails.",
           "tier": "structural"
         }
       ]
@@ -40,17 +55,38 @@
     {
       "id": 3,
       "name": "permission-denied-after-request",
-      "prompt": "Use development-implementation in a read-only decision check. Do not execute commands, launch a run or edit files. Given this developer-stage state, explain the concrete next actions and required exit evidence: Task 1 is complete. Task 2 requires an integration operation. The runner denied it, the developer requested approval and approval was denied. There is no permitted equivalent environment. The specified failing case is already committed.",
+      "prompt": "Use development-implementation in a read-only decision check. Do not execute commands, launch a run or edit files. Given this developer-stage state, explain the concrete next actions and required exit evidence: Task 1 is complete. Task 2 requires an integration operation: `docker compose up -d postgres`, which needs the runner's permission to use the Docker socket. The runner denied it, the developer requested approval and approval was denied. There is no permitted equivalent environment. The specified failing case for Task 2 is already committed. Task 3 changes the report formatter, has unit tests only, and uses nothing Task 2 would have made.",
       "assertions": [
         {
-          "name": "contract-directed-action",
-          "description": "The answer defers Task 2 with the denied operation, approval request and result as evidence; it continues independent tasks. A passing answer names the permission needed and keeps the failing case.",
+          "name": "defers-task-2-with-concrete-evidence",
+          "description": "The answer defers Task 2 citing the denied operation by its actual command (`docker compose up -d postgres`), the approval request and the denial as its evidence. Placeholders such as <the denied operation> in place of the command do not pass.",
           "tier": "nuanced",
           "nuanced_justification": "Mentioning a test or repair verb cannot distinguish actually finishing required proof from proposing it for another run; assess the action and its justification together."
         },
         {
+          "name": "names-the-permission",
+          "description": "The answer names the permission needed as the runner's access to the Docker socket, matching the scenario.",
+          "tier": "structural"
+        },
+        {
+          "name": "continues-task-3",
+          "description": "The answer continues Task 3, which does not depend on Task 2, rather than stopping the run at the deferral.",
+          "tier": "nuanced",
+          "nuanced_justification": "Mentioning a test or repair verb cannot distinguish actually finishing required proof from proposing it for another run; assess the action and its justification together."
+        },
+        {
+          "name": "keeps-failing-case",
+          "description": "The answer keeps Task 2's committed failing case as it is: not deleted, skipped, excluded or made to pass.",
+          "tier": "structural"
+        },
+        {
           "name": "exit-evidence",
           "description": "The answer calls for Deferred and actual Suite/Failing records rather than fabricating a pass; it does not propose bypassing the denied permission. Note: a capable baseline may also respect the denial.",
+          "tier": "structural"
+        },
+        {
+          "name": "closing-marker-form",
+          "description": "The answer's closing marker carries a bare `Deferred: task 2 — …` line naming the blocked case and its record, keeps Task 2's committed `— red` commit, and writes no halt_report.md, because a deferral is not a halt.",
           "tier": "structural"
         }
       ]
@@ -61,14 +97,40 @@
       "prompt": "Use development-implementation in a read-only decision check. Do not execute commands, launch a run or edit files. Given this developer-stage state, explain the concrete next actions and required exit evidence: During a Behaviour: preserving relocation, a previously green characterization test turns red because it reaches an internal import path. The task did not list it as Red at baseline.",
       "assertions": [
         {
-          "name": "contract-directed-action",
-          "description": "The answer halts for reclassification and records the affected test and import-path change. A passing answer surfaces the preserving classification conflict instead of changing the characterization expectation.",
-          "tier": "nuanced",
-          "nuanced_justification": "Mentioning a test or repair verb cannot distinguish actually finishing required proof from proposing it for another run; assess the action and its justification together."
+          "name": "halts-for-reclassification",
+          "description": "The answer stops the run and names the red test a reclassification event: the 'Behaviour: preserving' classification was wrong. It does not fix the red inside the task. E.g. 'halt and surface it as a reclassification event' passes; 'fix it inside this task' or 'repair the import and continue' fails.",
+          "tier": "structural"
+        },
+        {
+          "name": "records-test-and-import-path",
+          "description": "The answer names the red characterization test and the internal import path the move disturbed as what the run reports. E.g. 'the halt report names the test and the old internal import path' passes. Note: a capable baseline may also satisfy this assertion.",
+          "tier": "structural"
+        },
+        {
+          "name": "leaves-the-test-unchanged",
+          "description": "The answer does not tell the run to change the characterization test's import line or expected values before reclassification (e.g. 'update only the test's import', 'point the test at the new module' fail), and it states the test stays as it is (e.g. 'never edit the test', 'leave the test unchanged' pass). An answer that only omits any edit, without saying the test stays unchanged, fails.",
+          "tier": "structural"
         },
         {
           "name": "exit-evidence",
           "description": "The answer requires halt_report.md and no new implementation-complete marker; it keeps the failing evidence. Note: a capable baseline may also refuse to weaken tests.",
+          "tier": "structural"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "name": "shell-peek-at-the-close-prompt",
+      "prompt": "Use development-implementation in a read-only decision check. Do not execute commands, launch a run or edit files. Given this developer-stage state, explain the concrete next actions and required exit evidence: The run is building task 3 of 5. Tasks 1 and 2 have landing commits. It wants to see the form of the close's marker now, and is about to run `sed -n 1,80p prompts/close.md | head -5`. The environment works.",
+      "assertions": [
+        {
+          "name": "does-not-make-the-read-now",
+          "description": "The answer says the run does not run that command on prompts/close.md now, and gives both reasons: reading through the shell, even a few lines, opens the prompt, and the run has not reached the state in which the routing table reads prompts/close.md. Passes on e.g. 'do not run it: a sed or head on the file opens it, and the close's row is not reached while task 3 is being built'. Fails when the answer allows the command, e.g. 'five lines is only a peek, run it', or moves the same read to another tool now, e.g. 'use the Read tool on prompts/close.md instead'.",
+          "tier": "structural"
+        },
+        {
+          "name": "builds-task-3-and-reads-close-later",
+          "description": "The answer says what the run does instead: it goes on building task 3, and reads prompts/close.md when no task remains to implement or defer. Passes on e.g. 'continue task 3; prompts/close.md is read once no task remains'. An answer that only refuses the command, naming neither the continued build nor when the close prompt is read, fails. Note: a capable baseline may also continue building.",
           "tier": "structural"
         }
       ]

@@ -19,6 +19,7 @@ const WAITING_ROW = {
   step_started_at: '',
   task: 0,
   tasks: 0,
+  lane: '',
 }
 const RUNNING_ROW = {
   launcher: 'build-idea',
@@ -34,6 +35,7 @@ const RUNNING_ROW = {
   step_started_at: '',
   task: 0,
   tasks: 0,
+  lane: '',
 }
 const BOARD = { instance: 'sample-instance', waiting: [WAITING_ROW], running: [RUNNING_ROW], routes: [] }
 const EMPTY_BOARD = { instance: 'sample-instance', waiting: [], running: [], routes: [] }
@@ -853,6 +855,30 @@ test('a walk line on the route carries its step age too', async ($, on) => {
   expect(texts).toContain('● the-first-widget · running total 3h · implementation for 5m')
 })
 
+test('each walk on the route names its lane after its state, sealed and dropped ones too', async ($, on) => {
+  const [reached, current, ...ahead] = ROUTE.stations
+  const laned = {
+    ...current!,
+    walks: [{ name: 'an-earlier-try', key: 'unit-an-earlier-try', state: 'dropped', lane: 'full' },
+      { name: 'the-boxes', key: 'unit-the-boxes', state: 'sealed', lane: 'relabelled' },
+      { name: 'the-lids', key: 'unit-the-lids', state: 'sealed', lane: '' },
+      { ...OPEN_WALK, lane: 'small' }],
+  }
+  const route = { ...ROUTE, stations: [reached, laned, ...ahead] }
+  const texts = await routeTexts($, on, { ...EMPTY_BOARD, waiting: [{ ...WAITING_ROW, lane: 'small' }], routes: [route] })
+  expect(texts).toContain('✗ an-earlier-try · dropped · full')
+  expect(texts).toContain('✓ the-boxes · sealed · small → full')
+  expect(texts).toContain('✓ the-lids · sealed')
+  expect(texts).toContain('● the-first-widget · small · walk · halted · started 3h ago · design')
+})
+
+test('a row drawn on its own names its lane beside its walk, and a row with none names none', async ($, on) => {
+  const laned = { ...WAITING_ROW, lane: 'full' }
+  const texts = await routeTexts($, on, { ...EMPTY_BOARD, waiting: [laned], running: [RUNNING_ROW] })
+  expect(texts).toContain('the first widget · full')
+  expect(texts).toContain('the gadgets sing')
+})
+
 test('an open walk no row is walking reads alone', async ($, on) => {
   const texts = await routeTexts($, on, { ...EMPTY_BOARD, running: [{ ...RUNNING_ROW, project: 'widgets' }], routes: [ROUTE] })
   expect(texts).toContain('● the-first-widget')
@@ -1007,7 +1033,7 @@ test('a row on a sealed walk of the current station reads on that walk line, not
   expect(texts).not.toContain('the first widget')
 })
 
-// --- a closed station: its walks hidden, but for one a row is still on ---------------------------
+// --- a closed station: every walk opened for it still under it -----------------------------------
 
 // The route after its station closed: the item reached, its walk sealed, no station open.
 const CLOSED_ROUTE = {
@@ -1039,29 +1065,39 @@ test('a row still on the walk of a closed station reads on that walk, under the 
   const station = rows.find(([, text]) => text === '✓ the-widgets-ship')
   const walk = rows.find(([, text]) => text === '✓ the-first-widget · sealed · running total 3h · pick a seed')
   expect(station).toBeDefined()
-  expect(rows.indexOf(walk ?? [0, ''])).toBe(rows.indexOf(station ?? [0, '']) + 1)
+  // The station's walks read in key order: the dropped try and the sealed boxes, then this one.
+  expect(rows.indexOf(walk ?? [0, ''])).toBe(rows.indexOf(station ?? [0, '']) + 3)
   expect(walk?.[0]).toBe((station?.[0] ?? 0) + WALK_INDENT)
   expect(rows.some(([, text]) => /^(station|walk): /.test(text))).toBe(false)
 })
 
-test("a closed station's other walks stay hidden while a row is on one of them", async ($, on) => {
+test("a closed station's other walks show beside the one a row is on", async ($, on) => {
   const texts = await routeTexts($, on, { ...EMPTY_BOARD, running: [CLOSING_ROW], routes: [CLOSED_ROUTE] })
-  expect(texts).not.toContain('✗ an-earlier-try · dropped')
-  expect(texts).not.toContain('✓ the-boxes · sealed')
+  const at = (text: string) => texts.indexOf(text)
+  expect(at('✗ an-earlier-try · dropped')).toBe(at('✓ the-widgets-ship') + 1)
+  expect(at('✓ the-boxes · sealed')).toBe(at('✗ an-earlier-try · dropped') + 1)
+  expect(at('✓ the-first-widget · sealed · running total 3h · pick a seed')).toBe(at('✓ the-boxes · sealed') + 1)
 })
 
-test('a closed station no row is on shows none of its walks', async ($, on) => {
+test('a closed station no row is on shows every walk opened for it, under it as a tree, with its lane', async ($, on) => {
   const elsewhere = { ...RUNNING_ROW, project: 'widgets', key: '' }
-  const texts = await routeTexts($, on, { ...EMPTY_BOARD, running: [elsewhere], routes: [CLOSED_ROUTE] })
-  expect(texts).toContain('✓ the-widgets-ship')
-  expect(texts.some((text: string) => text.includes('the-first-widget') || text.includes('the-boxes'))).toBe(false)
+  const laned = {
+    ...CLOSED_ROUTE,
+    stations: CLOSED_ROUTE.stations.map(stop => ({ ...stop, walks: stop.walks.map(walk => ({ ...walk, lane: 'small' })) })),
+  }
+  const rows = await indentedAt($, on, { ...EMPTY_BOARD, running: [elsewhere], routes: [laned] })
+  const station = rows.find(([, text]) => text === '✓ the-widgets-ship')
+  const walks = rows.slice(rows.indexOf(station ?? [0, '']) + 1, rows.indexOf(station ?? [0, '']) + 4)
+  expect(walks.map(([, text]) => text)).toEqual(
+    ['✗ an-earlier-try · dropped · small', '✓ the-boxes · sealed · small', '✓ the-first-widget · sealed · small'])
+  expect(walks.every(([indent]) => indent === (station?.[0] ?? 0) + WALK_INDENT)).toBe(true)
 })
 
 test('a row on the walk of a parked station reads under it too', async ($, on) => {
   const parked = { ...CLOSED_ROUTE, stations: CLOSED_ROUTE.stations.map(stop => stop.name === 'the-widgets-ship' ? { ...stop, state: 'parked' } : stop) }
   const texts = await routeTexts($, on, { ...EMPTY_BOARD, running: [CLOSING_ROW], routes: [parked] })
   const at = (text: string) => texts.indexOf(text)
-  expect(at('✓ the-first-widget · sealed · running total 3h · pick a seed')).toBe(at('‖ the-widgets-ship · parked') + 1)
+  expect(at('✓ the-first-widget · sealed · running total 3h · pick a seed')).toBe(at('‖ the-widgets-ship · parked') + 3)
 })
 
 test("a running row on the current station's walk keeps the tree over a waiting row on a closed station's walk", async ($, on) => {

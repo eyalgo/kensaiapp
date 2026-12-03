@@ -22,6 +22,7 @@ import os
 import re
 import shlex
 import subprocess
+import sys
 import threading
 import time
 import tomllib
@@ -36,10 +37,13 @@ import chain_development
 import completion_shim
 from instance_test_support import scratch_instance
 import product_checkout
+import reporters
 import providers
+import setup_seed
 import walk_stop
 import watch_agent
 from run_intelligence import PROVIDERS
+from setup_seed_test_support import FakeSeedFiles, FakeSeedRepository
 from test_chain_development import FakeCheckout, FakeProcessTable
 from test_completion_shim import HOLD_CAP, wait_for
 from test_providers import (COPY_COMMAND, DELIVERED_TEXT, EXAMPLE_FILE, ProviderText, edited_text,
@@ -47,6 +51,11 @@ from test_providers import (COPY_COMMAND, DELIVERED_TEXT, EXAMPLE_FILE, Provider
 
 
 # --- the fakes: one per port the engine is given ------------------------------------------
+
+
+def _disk_reports():
+    """A report reader over a fake instance's files and the real disk `reporters.py` lists."""
+    return chain.Reports(FakeFiles(), reporters.Files())
 
 
 class FakeFiles:
@@ -103,16 +112,27 @@ class FakeFiles:
 
 
 class FakeProcesses:
-    """Records every launch. `codes` scripts the exit status each successive call returns."""
+    """Records every launch. `codes` scripts the exit status each successive call of `run`
+    returns. `attempts` scripts each successive call of `attempt` as an `(exit_code,
+    start_error)` pair — `(1, "")` for a command that exited 1, `(None, "boom")` for one that
+    could not be started — and a call past the script exits 0."""
 
-    def __init__(self, codes: list[int] | None = None):
+    def __init__(self, codes: list[int] | None = None,
+                 attempts: list[tuple[int | None, str]] | None = None):
         self.calls: list[dict] = []
         self.codes = list(codes or [])
+        self.attempts = list(attempts or [])
 
     def run(self, argv, *, cwd=None, env=None, capture=False, timeout=None) -> int:
         self.calls.append({"argv": list(argv), "cwd": cwd, "env": dict(env or {}),
                            "capture": capture})
         return self.codes.pop(0) if self.codes else 0
+
+    def attempt(self, argv, *, cwd=None, env=None):
+        self.calls.append({"argv": list(argv), "cwd": cwd, "env": dict(env or {}),
+                           "capture": False})
+        exit_code, start_error = self.attempts.pop(0) if self.attempts else (0, "")
+        return chain.LaunchAttempt(exit_code=exit_code, start_error=start_error)
 
     @property
     def launched(self) -> list[list[str]]:
@@ -355,13 +375,15 @@ def settle(lock: ThreadLock, call: Call) -> None:
 def build(files: FakeFiles, *, processes=None, reports=None, notifier=None, codes=None,
           id_source=None, environ=None, provider_port=None, process_table=None,
           checkout=None, lock=None, store=None):
+    notifier = notifier or FakeNotifier()
     return chain.Chain(
         lock=lock or ThreadLock(),
         store=store or chain.StateStore(files, STATE),
         files=files,
         processes=processes or FakeProcesses(codes=codes),
         reports=reports or FakeReports(),
-        notifier=notifier or FakeNotifier(),
+        notifier=notifier,
+        setup_seed=a_setup_seed_over_fakes(notifier),
         id_source=id_source or FakeIdSource(),
         engine_path="/pinned/chain.py",
         environ=environ or {"PATH": "/usr/bin"},
@@ -369,6 +391,14 @@ def build(files: FakeFiles, *, processes=None, reports=None, notifier=None, code
         process_table=FakeProcessTable() if process_table is None else process_table,
         checkout=checkout or FakeCheckout(),
     )
+
+
+def a_setup_seed_over_fakes(notifier) -> setup_seed.SetupSeed:
+    """The engine's setup seed port over an empty disk: no fixture here holds a seedbed, so the
+    re-check finds no seed and the walk is what it was."""
+    files = FakeSeedFiles()
+    return setup_seed.SetupSeed(files=files, repository=FakeSeedRepository(files),
+                                notifier=notifier)
 
 
 def write_provider_file(instance_root, text: str = DELIVERED_TEXT) -> None:
@@ -1022,7 +1052,7 @@ def _engines_own_members() -> list[providers.Member]:
 def test_the_delivered_file_holds_the_engines_members_and_the_launchers():
     members = _engines_own_members() + [providers.launcher(name) for name in LAUNCHER_NAMES]
 
-    assert len(members) == len(set(members)) == 31 + 9
+    assert len(members) == len(set(members)) == 36 + 9
     assert sorted(_delivered_entries()) == sorted(str(member) for member in members)
 
 
@@ -2971,7 +3001,7 @@ None this run.
 
     def test_it_reads_a_report_in_the_templates_shape(self):
         files = FakeFiles({"/p/docs/trail/srs/self_answer-1.md": self.REPORT})
-        parsed = chain.Reports(files).read("/p/docs/trail/srs/self_answer-1.md")
+        parsed = chain.Reports(files, reporters.Files()).read("/p/docs/trail/srs/self_answer-1.md")
         assert parsed.document == "docs/SRS.md"
         assert parsed.counts["confirmed"] == 1
         assert parsed.missing_headings == []
@@ -2980,17 +3010,17 @@ None this run.
                             "<CORE>/launchers/skill/launcher.sh product-srs sealbox")]
 
     def test_a_report_that_cannot_be_read_is_an_absence_not_an_exception(self):
-        assert chain.Reports(FakeFiles()).read("/nowhere.md") is None
+        assert _disk_reports().read("/nowhere.md") is None
 
     def test_present_lists_every_self_answer_report_on_disk(self, tmp_path):
         d = tmp_path / "docs" / "trail" / "fdr"
         d.mkdir(parents=True)
         report_path = d / "self_answer-1.md"
         report_path.write_text("x")
-        assert chain.Reports(FakeFiles()).present(str(tmp_path), "fdr") == (str(report_path),)
+        assert _disk_reports().present(str(tmp_path), "fdr") == (str(report_path),)
 
     def test_present_finds_nothing_when_none_is_on_disk(self, tmp_path):
-        assert chain.Reports(FakeFiles()).present(str(tmp_path), "fdr") == ()
+        assert _disk_reports().present(str(tmp_path), "fdr") == ()
 
     def test_find_excludes_a_report_already_present_before_the_watch(self, tmp_path):
         """The measured defect, at the layer it actually lives: `chain.py:300` used to call
@@ -3000,7 +3030,7 @@ None this run.
         d.mkdir(parents=True)
         stale = d / "self_answer-1.md"
         stale.write_text("x")
-        found = chain.Reports(FakeFiles()).find(str(tmp_path), "fdr", [str(stale)])
+        found = _disk_reports().find(str(tmp_path), "fdr", [str(stale)])
         assert found is None
 
     def test_find_ignores_every_stale_report_not_just_the_newest(self, tmp_path):
@@ -3014,7 +3044,7 @@ None this run.
             path = d / f"self_answer-{n}.md"
             path.write_text("x")
             stale.append(str(path))
-        assert chain.Reports(FakeFiles()).find(str(tmp_path), "fdr", stale) is None
+        assert _disk_reports().find(str(tmp_path), "fdr", stale) is None
 
     def test_find_returns_this_rounds_report_over_higher_numbered_stale_ones(self, tmp_path):
         """The same disk, one round later: the run DID write, and its report is lower-numbered
@@ -3026,14 +3056,14 @@ None this run.
         stale = [str(d / "self_answer-2.md"), str(d / "self_answer-7.md")]
         fresh = d / "self_answer-3.md"
         fresh.write_text("x")
-        assert chain.Reports(FakeFiles()).find(str(tmp_path), "fdr", stale) == str(fresh)
+        assert _disk_reports().find(str(tmp_path), "fdr", stale) == str(fresh)
 
     def test_find_returns_a_report_not_in_reports_before(self, tmp_path):
         d = tmp_path / "docs" / "trail" / "fdr"
         d.mkdir(parents=True)
         fresh_report = d / "self_answer-1.md"
         fresh_report.write_text("x")
-        found = chain.Reports(FakeFiles()).find(str(tmp_path), "fdr", [])
+        found = _disk_reports().find(str(tmp_path), "fdr", [])
         assert found == str(fresh_report)
 
     def test_find_with_no_reports_before_behaves_as_today(self, tmp_path):
@@ -3043,7 +3073,7 @@ None this run.
         d.mkdir(parents=True)
         fresh_report = d / "self_answer-1.md"
         fresh_report.write_text("x")
-        found = chain.Reports(FakeFiles()).find(str(tmp_path), "fdr")
+        found = _disk_reports().find(str(tmp_path), "fdr")
         assert found == str(fresh_report)
 
 
@@ -3658,6 +3688,58 @@ class TestAProducerThatLeavesACompanionIsNotWalkedPast:
         assert engine.store.load().ended in (chain.CycleEnd.COULD_NOT_BE_SETTLED.value,
                                               chain.CycleEnd.CAP.value,
                                               chain.CycleEnd.LEFT_FOR_THE_OWNER.value)
+
+
+class TestARoundLeftWhollyForTheOwnerIsNotCapped:
+    """The owner's call, 2026-11-18: a round that only leaves items for the owner, and owes no
+    run, is exempt from the round cap. Measured the day before on a live product: the third
+    answer round on a document left its one item for the owner, owed nothing, and the cap ended
+    the walk there, so no document after it was written."""
+
+    def _walk(self, last):
+        producer_bullet = (("docs/fdr.md",
+                            f"{CORE}/launchers/skill/launcher.sh product-fdr {PROJECT}"),)
+        files = FakeFiles({**launcher_tree(),
+                            f"{PRODUCT}/docs/fdr.md": "# FDR",
+                            f"{PRODUCT}/docs/fdr_open_issues.md": "# open"})
+        reports = FakeReports({"fdr": [
+            report(document="docs/fdr.md", counts={"confirmed": 1, "left for the owner": 1},
+                   owed=producer_bullet),
+            report(document="docs/fdr.md", counts={"confirmed": 2, "left for the owner": 1},
+                   owed=producer_bullet),
+            last]})
+        engine = build(files, reports=reports)
+        start(engine, "FDR,ADR")
+        first = engine.store.load().spine_index
+        for _ in range(8):
+            state = engine.store.load()
+            if state.ended or state.spine_index != first:
+                break
+            finish(engine, "completed")
+        return first, engine.store.load()
+
+    def test_the_owner_only_round_at_the_cap_walks_on(self):
+        first, state = self._walk(report(document="docs/fdr.md",
+                                         counts={"left for the owner": 1}))
+
+        assert state.ended is None
+        assert state.spine_index == first + 1
+        assert ["left_for_the_owner", "FDR"] == state.deferred_ends[-1][:2]
+
+    def test_a_round_at_the_cap_that_also_answered_an_item_is_capped(self):
+        """Only a round whose every item was left for the owner is exempt. One that also
+        answered an item is capped even when its report owes no run."""
+        _, state = self._walk(report(document="docs/fdr.md",
+                                     counts={"confirmed": 1, "left for the owner": 1}))
+
+        assert state.ended == chain.CycleEnd.CAP.value
+
+    def test_a_round_at_the_cap_that_still_owes_a_run_is_capped(self):
+        _, state = self._walk(report(document="docs/fdr.md", counts={"left for the owner": 1},
+                                     owed=(("docs/fdr.md", f"{CORE}/launchers/skill/launcher.sh "
+                                                        f"product-fdr {PROJECT}"),)))
+
+        assert state.ended == chain.CycleEnd.CAP.value
 
 
 class TestEveryEndNamesWhatItEndedOn:
@@ -4276,7 +4358,8 @@ class TestTheHookReturnsWhileTheAdvanceLaunches:
 
             began = time.monotonic()
             ran = watch_agent.run_on_complete_hook(str(first_shim),
-                                                   watch_agent.HookOutcome.COMPLETED)
+                                                   watch_agent.HookOutcome.COMPLETED,
+                                                   run=subprocess.run)
             elapsed = time.monotonic() - began
 
             # The SRS producer is held until `release` exists, and nothing writes it before the
@@ -4737,7 +4820,7 @@ class TestAnAnsweredRoundIsReadWhole:
             (trail / f"self_answer-{n}.md").write_text("x")
         stale = [str(trail / "self_answer-2.md"), str(trail / "self_answer-3.md")]
 
-        found = chain.Reports(FakeFiles()).find_round(str(tmp_path), "fdr", stale)
+        found = _disk_reports().find_round(str(tmp_path), "fdr", stale)
 
         assert found == (str(trail / "self_answer-10.md"), str(trail / "self_answer-11.md"))
 
@@ -5655,9 +5738,11 @@ class TestEntryPointsAreTransactions:
         files = chain.Files()
         store = PausingStore(files, str(instance / "state.json"))
         processes = FakeProcesses()
+        notifier = FakeNotifier()
         engine = chain.Chain(
             store=store, files=files, processes=processes, reports=FakeReports(),
-            notifier=FakeNotifier(), id_source=FakeIdSource(), engine_path="/pinned/chain.py",
+            notifier=notifier, setup_seed=a_setup_seed_over_fakes(notifier),
+            id_source=FakeIdSource(), engine_path="/pinned/chain.py",
             environ={"PATH": "/usr/bin"}, providers=chain.ProviderFiles(files),
             process_table=FakeProcessTable(), checkout=FakeCheckout(), lock=chain.FileLock())
         engine.start(instance_root=str(instance), product_path=str(tmp_path / "product"),
@@ -5802,3 +5887,106 @@ class TestAForegroundCardRunIsMadeOutsideTheTransaction:
             with held.let_go():
                 assert not held_by_someone()
             assert held_by_someone()
+
+
+# --- a launch's stderr is kept and still written through ------------------------------------------
+
+def test_run_keeping_errors_returns_the_status_and_stderr_and_writes_it_through(capfd):
+    code, errors = chain.Processes().run_keeping_errors(
+        ["sh", "-c", "echo out; echo first >&2; echo why it refused >&2; exit 3"])
+
+    assert (code, errors) == (3, "first\nwhy it refused\n")
+    assert capfd.readouterr().err == "first\nwhy it refused\n"
+
+
+def test_run_keeping_errors_returns_when_the_launcher_does_not_when_its_backgrounded_run_does(
+        tmp_path):
+    """A launcher backgrounds its run, which inherits the launcher's stderr and keeps it open. The
+    run here holds it until the gate exists, and the gate is made only once the call returned, so
+    a call that waited on the run would never return."""
+    gate = tmp_path / "gate"
+    run = f"while [ ! -e '{gate}' ]; do sleep 0.1; done"
+
+    code, errors = chain.Processes().run_keeping_errors(
+        ["sh", "-c", f"({run}) & echo launched >&2; exit 0"])
+    gate.touch()
+
+    assert (code, errors) == (0, "launched\n")
+
+
+def test_run_keeping_errors_still_runs_the_command_when_no_temporary_file_can_be_made(tmp_path):
+    def refuse(*args, **kwargs):
+        raise OSError("no space left")
+    ran = tmp_path / "ran"
+
+    processes = chain.Processes(temporary_file=refuse)
+
+    assert processes.run_keeping_errors(["sh", "-c", f"touch '{ran}'; exit 3"]) == (3, "")
+    assert ran.exists()
+
+
+def test_run_keeping_errors_reads_a_command_that_cannot_start_as_minus_one():
+    assert chain.Processes().run_keeping_errors(["/no/such/launcher"]) == (-1, "")
+
+
+# --- Processes.attempt: a launcher that exited, told from one that could not be started ------
+
+
+class AttemptContract:
+    """What `attempt` answers, for the real process port and for the fake the engine's tests
+    use. A plain class, not collected: each `Test...` subclass below supplies the two commands."""
+
+    def a_command_that_exits(self, status: int, tmp_path):
+        """The process port under test and a command that exits with `status`."""
+        raise NotImplementedError
+
+    def a_command_that_cannot_be_started(self, tmp_path):
+        """The process port under test and a command that cannot be started."""
+        raise NotImplementedError
+
+    def test_attempt_gives_the_exit_status_and_no_error_for_a_command_that_exits(self, tmp_path):
+        processes, argv = self.a_command_that_exits(3, tmp_path)
+
+        result = processes.attempt(argv)
+
+        assert result.exit_code == 3
+        assert result.start_error == ""
+
+    def test_attempt_gives_no_status_and_the_errors_text_for_a_command_that_cannot_be_started(
+            self, tmp_path):
+        processes, argv = self.a_command_that_cannot_be_started(tmp_path)
+
+        result = processes.attempt(argv)
+
+        assert result.exit_code is None
+        assert result.start_error != ""
+
+    def test_attempt_never_raises_for_a_start_that_fails(self, tmp_path):
+        processes, argv = self.a_command_that_cannot_be_started(tmp_path)
+
+        assert isinstance(processes.attempt(argv, cwd=str(tmp_path), env={}), chain.LaunchAttempt)
+
+
+class TestTheRealProcessesAttempt(AttemptContract):
+    def a_command_that_exits(self, status, tmp_path):
+        return chain.Processes(), [sys.executable, "-c", f"raise SystemExit({status})"]
+
+    def a_command_that_cannot_be_started(self, tmp_path):
+        return chain.Processes(), [str(tmp_path / "no-such-launcher")]
+
+
+class TestTheFakeProcessesAttempt(AttemptContract):
+    def a_command_that_exits(self, status, tmp_path):
+        return FakeProcesses(attempts=[(status, "")]), ["any-command"]
+
+    def a_command_that_cannot_be_started(self, tmp_path):
+        return FakeProcesses(attempts=[(None, "no such file")]), ["any-command"]
+
+    def test_attempt_records_the_call_in_the_fakes_calls_so_launched_holds_it(self):
+        processes = FakeProcesses()
+
+        processes.attempt(["a-launcher", "an-argument"], cwd="/here", env={"KEY": "VALUE"})
+
+        assert processes.launched == [["a-launcher", "an-argument"]]
+        assert processes.calls[0]["cwd"] == "/here"
+        assert processes.calls[0]["env"] == {"KEY": "VALUE"}

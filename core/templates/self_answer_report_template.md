@@ -1,5 +1,5 @@
 ---
-version: "1.5.0"
+version: "1.6.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -170,7 +170,10 @@ and write "None this run." beneath it when there are none.>
 ## Launchers owed
 
 <The list SKILL.md § Step 6 derives and stops at — one entry per document a round is now owed on,
-this run's own included: the producing skill for the document this run answered, and
+this run's own included: the producing skill for the document this run answered, when its
+companion holds an answer not yet folded (written by this run or filled before it), or this run
+moved an answered half out or raised an item on it, and nothing for that document when none of
+those holds, and
 `companion-self-answer` for each companion it opened elsewhere that the answer launcher can find
 (SKILL.md § Step 6 says which those are; any other keeps its producing skill). Derive each producing
 skill's launcher there (its `launcher.md`, else its own folder, else the fixed prompt-literal grep,
@@ -181,7 +184,7 @@ however many answers or fields owe it, after every document's bullet. An item wh
 `left for the owner` or `raised upstream` wrote no answer into a slot here, so it never owes the
 card. SKILL.md § Step 6 says which answers and fields count. A run whose answers owe no card field
 leaves the card's bullet out. Keep this heading and write "None this run." beneath it when the run
-committed nothing. This is the section the completion notification turns into what the owner runs
+committed nothing or owes no launcher. This is the section the completion notification turns into what the owner runs
 next, so an entry is the command, not a description of it — the filled-in invocation Step 6
 requires: the launcher path and its positional arguments, with the real values in place, and none
 of the `# USAGE` block's bracketed flags. THE BULLET ENDS AT THE COMMAND: nothing follows it, not

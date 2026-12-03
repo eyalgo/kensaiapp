@@ -1,6 +1,6 @@
 # The JavaScript skeleton tree
 
-Copied wholesale by `core/launchers/product-skeleton/launcher.sh` before any
+Copied wholesale by `core/tools/kensai/entrypoints/product-skeleton/launcher.sh` before any
 product-specific code exists. This file states what the copy gives a product, what it deliberately
 leaves out, and — for every choice — which file of
 `core/doctrine/engineering/languages/javascript/` (the JS packet) fixed it, so a reader can check
@@ -81,11 +81,12 @@ packet is silent, the tree is silent too" — this tree omits the file rather th
 | Gate | Command | Where it lives in this tree |
 |---|---|---|
 | Parse | `node --check <file>` | run per file; no scaffolding needed |
-| Suite | `node --test 'tests/*.test.js'` | `package.json` → `scripts.test` |
+| Suite | `node --test 'tests/unit/*.test.js' 'tests/integration/*.test.js' 'tests/application/*.test.js'` | `package.json` → `scripts.test` |
 
-Both are `quality_gates.md` § The two gates, verbatim for the suite command (adapted from this
-instance's own path, `.claude/workflows/tests/*.test.js`, to the product test-tree root `tests/`
-that `testing.md`'s generic Layers table names — see §5).
+The Parse command is `quality_gates.md` § The two gates. The suite command is `testing.md`'s
+layers-1–3 command for a product (§ Layers 1–5: "The **layers-1–3 command** is", and the Run command
+of the table's rows 2 and 3). The Suite row of `quality_gates.md` is this instance's own command, not
+a product's.
 
 ## 4. Conventions → `conventions.md`
 
@@ -103,17 +104,22 @@ nothing here is scaffolded as a config. `main.js` and `errors.js` follow the rul
 
 ## 5. Testing → `testing.md`
 
-**`tests/`** and **`tests/e2e/`** (each a `.gitkeep`-held empty directory) are the test tree root
-and its Layer-5 subdirectory, from `testing.md`'s **generic** Layers 1–5 table — not the
-instance-scoped override two paragraphs below it. The table itself names `tests/<module>.test.js`
-for Layers 1–3 and `tests/e2e/<flow>.test.js` for Layer 5; the sentence "In this instance those
-paths resolve to `.claude/workflows/tests/`" is explicitly the instance override, so this tree uses
-the table's own paths rather than that override.
+**`tests/unit/`**, **`tests/integration/`**, **`tests/application/`** and **`tests/e2e/`** are the
+places of layers 1, 2, 3 and 5, from `testing.md`'s Layers table, which is "for a product's
+JavaScript, and every path in it is relative to the product root" (§ Layers 1–5). `tests/unit/` holds
+the one harness test, `tests/unit/the-harness-runs.test.js`; the other three folders hold only a
+`.gitkeep`.
 
-- **Layers 1–3** run as one command: `node --test 'tests/*.test.js'` (`testing.md` Layers table),
-  captured as `package.json` → `scripts.test`.
-- **Layer 5** runs separately: `node --test 'tests/e2e/*.test.js'` (same table, "Layer 5 runs
-  separately, per `testing_doctrine.md` § Layers 1–5"), captured as `scripts["test:e2e"]`.
+- **Layer 1** is filed in `tests/unit/` (`testing.md` § Layers 1–5, table row 1:
+  `tests/unit/<module>.test.js`). The **unit command**, `node --test 'tests/unit/*.test.js'`, runs it
+  alone and no script carries it (same section: "The **unit command** is"). A test sits directly in
+  its folder (same section: "a file in a subfolder of it is not run").
+- **Layers 2 and 3** are filed in `tests/integration/` and `tests/application/` (same table, rows 2
+  and 3). **Layers 1–3** run as one command,
+  `node --test 'tests/unit/*.test.js' 'tests/integration/*.test.js' 'tests/application/*.test.js'`
+  (same section: "The **layers-1–3 command** is"), captured as `package.json` → `scripts.test`.
+- **Layer 5** is filed in `tests/e2e/` and runs separately, `node --test 'tests/e2e/*.test.js'` (same
+  table, row 5; same section: "Layer 5 runs separately"), captured as `scripts["test:e2e"]`.
 - **Layer 4 (UI)** ships nothing: "none standing — see below... a JavaScript product with a UI
   records its component-test tool in its own `docs/nfdr.md` § 9" (`testing.md` Layers table + § note)
   — a per-product decision, out of frame here.
@@ -175,8 +181,9 @@ Node's, verified live rather than from recall, per the correction that reached t
 - The `node --test` glob invocation — Node's own docs: custom glob patterns are given "as the final
   argument(s)," "enclosed in double quotes to prevent shell expansion" (this tree uses single
   quotes, which a POSIX shell treats identically for this purpose)
-  (`https://nodejs.org/api/test.html`, retrieved 2026-09-02) — matches `quality_gates.md` and
-  `testing.md`'s own citations of the same command.
+  (`https://nodejs.org/api/test.html`, retrieved 2026-09-02) — the quoting matches the quoting
+  `testing.md` gives its commands (§ Layers 1–5: "Each glob is quoted so the shell hands it to Node
+  unexpanded").
 
 No formatter, linter or type-checker config exists to verify against a vendor, because none is
 installed (§3 above) — there is no syntax question to check for a file this tree does not ship.
@@ -204,7 +211,7 @@ kind, including a `version:` one.
 ## The placeholder this tree carries
 
 One token, `__PROJECT__`, wherever the product's own name belongs.
-`core/launchers/product-skeleton/launcher.sh` replaces it with the project card's `Package slug:`
+`core/tools/kensai/entrypoints/product-skeleton/launcher.sh` replaces it with the project card's `Package slug:`
 when it copies this tree — in file contents and in path names alike. It substitutes nothing else,
 and that this tree invents no second token is held by `core/tools/test_skeleton_trees.py` rather
 than by the launcher: the trees are ours, so the check belongs where they are authored rather than

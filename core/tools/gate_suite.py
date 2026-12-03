@@ -3,41 +3,52 @@
 which environment that was.
 
 WHY THIS EXISTS
-    The developer's suite run, the code-integrity run and the seal's suite run each ran the project
-    card's `Test command:` on the owner's Mac, and no closing record said where a suite ran, so a
-    green verdict from a Mac was indistinguishable from one produced where the product's CI runs.
-    `core/doctrine/engineering/languages/README.md` § Gate environment defaults says which
+    The developer's suite run, the code-integrity run and the seal's suite run each once ran the
+    project card's `Test command:` on the owner's Mac, and no closing record said where a suite ran,
+    so a green verdict from a Mac was indistinguishable from one produced where the product's CI
+    runs. `core/doctrine/engineering/languages/README.md` § Gate environment defaults says which
     environment a product's gates belong in — the macOS guest, a Podman container, or the owner's
     Mac — and this tool is the one place that answer is applied (resolution) and the one place the
-    command is issued there (execution). It does not decide what a CI file means: the run that
-    reads the repository supplies source-backed facts (`<CORE>/prompts/gate_suite.md`), and this
-    tool re-opens each quoted source in the product's own checkout before it believes the fact.
+    command is issued there (execution). It does not decide what a CI file means: the run that reads
+    the repository supplies source-backed facts (`<CORE>/prompts/gate_suite.md`), and this tool
+    re-opens each quoted source in the product's own checkout before it believes the fact. Its one
+    caller in a walk is the close, which the chain runs after the security step: it calls
+    `run_gate_on_card` with the card text it read on `main`. `run` is the same run made by hand, on
+    the card in the worktree it is given.
 
 TWO SEAMS IN ONE MODULE
     Resolution (`parse_request`, `resolve_environment`) is pure — a request built from findings
-    goes
-    in, an environment or a refusal comes out, and no process starts. Execution (`run_gate`) takes
-    its filesystem, its readiness probes and its process runner as collaborators; the only place a
+    goes in, an environment or a refusal comes out, and no process starts. Execution
+    (`run_gate_on_card`, which `run_gate` calls once it has read the worktree's card) takes its
+    filesystem, its readiness probes and its process runner as collaborators; the only place a
     real one is built is `build_host`, called from `main`.
+
+    The card's second command, `Unit-tier command:`, is read here and nowhere else
+    (`read_card_unit_tier`); `unit-tier` prints what a card names, for the plan and the developer.
+    `run` never issues it. On a card that names one, a `run` that issued the card's test command
+    ends standard error with `Whole-suite run: close — <command>`, so a change's records show that
+    the close ran the whole suite.
 
     A third entry, `check_gate`, answers what `run` would decide for the same evidence without the
     owner's ask, and starts nothing: it is given the path contract, the tracked-file list and the
     product's decision record as data, reads files through a collaborator that can only read, and
     has no process runner, lock or writer to receive.
 
-    The product's environment decision is the one fact that is not read from the change's branch.
-    It is read from the product's `docs/nfdr.md` § 8 as committed on its local `main`, at every
-    ask, in two steps that never mix: acquisition (`read_decision_record`, with a read-only Git
-    collaborator and the `record` command) returns a snapshot of the file, or says `main` holds
-    none; resolution (`read_current_decision`, `parse_request`) interprets that snapshot, lets its
-    entry replace the frozen override and validates the entry's quote against the same snapshot.
-    Acquisition has no environment policy, and nothing about a snapshot is kept between asks.
+    Two things need not come from the change's branch: the card lines of a close, which come from
+    the card text its caller read on `main`, and the product's environment decision, which never
+    does. The decision is read from the product's `docs/nfdr.md` § 8 as committed on its local
+    `main`, at every ask, in two steps that never mix: acquisition (`read_decision_record`, with a
+    read-only Git collaborator and the `record` command) returns a snapshot of the file, or says
+    `main` holds none; resolution (`read_current_decision`, `parse_request`) interprets that
+    snapshot, lets its entry replace the frozen override and validates the entry's quote against
+    the same snapshot. Acquisition has no environment policy, and nothing about a snapshot is kept
+    between asks.
 
     A refusal is a value with no execution target, never a fallback to another environment, and the
     owner's Mac is returned in exactly three cases: the product has no CI, the product's own
     decision files choose it, or the owner asked. The ask is `--owners-mac`, or
-    `OWNERS_MAC_VARIABLE` set to exactly `1` in the environment the host was given — a managed
-    walk's launch context — so a run that misses the recipe's ask still lands where the owner asked.
+    `OWNERS_MAC_VARIABLE` set to exactly `1` in the environment the host was given, so a call that
+    misses the recipe's ask still lands where the owner asked.
 
     In the macOS guest the share is how the run proves the guest reaches its checkout, never what
     it builds from: the suite runs in a copy streamed from the host onto the guest's own disk
@@ -49,7 +60,6 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
-import hashlib
 import io
 import json
 import os
@@ -71,7 +81,7 @@ from typing import TextIO
 
 import empty_home
 
-__version__ = "2.0.1"
+__version__ = "3.2.0"
 
 PACKET_ROOT = Path("doctrine") / "engineering" / "languages"
 REGISTRY_FILE = PACKET_ROOT / "README.md"
@@ -857,9 +867,7 @@ MAIN_CHECKOUT_STATE = ("HEAD", "ORIG_HEAD", "MERGE_HEAD", "CHERRY_PICK_HEAD", "R
                        "refs/rewritten", "config.worktree", "info/sparse-checkout")
 REFUSAL_STATUS = 1
 ERROR_STATUS = 2
-KIND_RELATIVE = "relative"
 NO_SUITE_CARD = "no suite"
-NO_SUITE_SEAL = "no suite ran"
 
 CLOSING_LINE = "The test command was not run, on the owner's Mac or anywhere else."
 OVERRIDE_WAY = ("To run it, record an override in the product's decision files, or have the owner "
@@ -875,8 +883,8 @@ CONFLICT_WAY = ("To run it, change the environment entries in § 8 of the produc
 
 _CARD_LINE = re.compile(r"^\s*\**Test command:\**\s*(.*)$")
 _CARD_DEPENDENCIES = re.compile(r"^\s*\**Dependencies command:\**\s*(.*)$")
+_CARD_UNIT_TIER = re.compile(r"^\s*\**Unit-tier command:\**\s*(.*)$")
 _CARD_COMMENT = re.compile(r"\s*<!--.*?(?:-->|$)")
-_SKILL_NAME = re.compile(r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+")
 
 
 class GateError(Exception):
@@ -1130,9 +1138,7 @@ def _record_override(decision: RecordDecision, record: DecisionRecord,
 
 
 class Gate(str, Enum):
-    DEVELOPER = "developer"
-    CODE_INTEGRITY = "code-integrity"
-    SEAL = "seal"
+    CLOSE = "close"
 
 
 @dataclass(frozen=True)
@@ -1152,14 +1158,13 @@ class Host:
     `guest_lock.hold()` is the blocking, exclusive context one guest run lives in, taken once for a
     one-guest run and once for each macOS cell of a matrix;
     `record_reader` reads the product's committed decision (`read_decision_record`) — a host with
-    none resolves from the sourced inputs alone; `run_records` keeps what a completed `run` printed
-    (`FileRunRecords`) — a host with none records nothing, which is what keeps every existing
-    `Host` construction and every direct `run_gate` call as it was; `workspaces.checkout(source)`
-    is the context one container cell of a matrix runs in — a private copy of the checkout at
-    `source`, its path given on entry and the copy removed on exit (`CheckoutCopies`) — a host with
-    none cannot run a matrix. A macOS cell takes no workspace: its copy is streamed onto the
-    guest's own disk. `environ` is the environment `run` reads the launch context's ask from
-    (`OWNERS_MAC_VARIABLE`) — a host given none has no ask there, whatever the process holds."""
+    none resolves from the sourced inputs alone; `workspaces.checkout(source)` is the context one
+    container cell of a matrix runs in — a private copy of the checkout at `source`, its path given
+    on entry and the copy removed on exit (`CheckoutCopies`) — a host with none cannot run a
+    matrix. A macOS cell takes no workspace: its copy is streamed onto the guest's own disk.
+    `environ` is the environment `run` reads the owner's ask from (`OWNERS_MAC_VARIABLE`) — a host
+    given none has no ask there, whatever the process holds. `pools.pool(workers)` is the context a
+    matrix's container suites are issued in (`ThreadPools`)."""
 
     files: object
     contract: Callable[[str, str, str], dict]
@@ -1169,8 +1174,8 @@ class Host:
     guest_lock: object
     # The host's guest, read from its login job (`GuestJob`), never from a plan.
     guest_job: object
+    pools: object
     record_reader: object | None = None
-    run_records: object | None = None
     workspaces: object | None = None
     environ: Mapping[str, str] = field(default_factory=dict)
     homes: object | None = None
@@ -1178,26 +1183,53 @@ class Host:
     home: str = ""
 
 
+class ThreadPools:
+    """`pool(workers)` is a context giving a pool of at most `workers` threads:
+    `submit(call, /, *args, **kwargs)` returns a handle whose `result()` returns the call's value
+    or raises its exception, and leaving the context waits for every submitted call."""
+
+    def pool(self, workers: int) -> contextlib.AbstractContextManager:
+        return ThreadPoolExecutor(max_workers=workers)
+
+
 class EmptyHomes:
     """`made()` is the context a suite on the owner's Mac runs in: an empty folder that stands for
     the home, given on entry and removed on exit — `<CORE>/doctrine/engineering/testing_doctrine.md`
     § *A test reads nothing of the machine it runs on*. `real` is the home the owner's toolchains
-    resolve against. A host with no `homes` runs the suite in the environment it was given."""
+    resolve against. A host with no `homes` runs the suite in the environment it was given.
+    `real_git()` is the context giving the folder that puts the real `git` first on PATH on macOS,
+    or `None` where none is needed (`empty_home.real_git_folder`); the folder is removed on exit."""
 
-    def __init__(self, real: Path) -> None:
+    def __init__(self, real: Path, environ: Mapping[str, str]) -> None:
         self.real = real
+        self.environ = environ
 
     def made(self):
         return tempfile.TemporaryDirectory(prefix="kensaiapp-empty-home-")
 
+    @contextlib.contextmanager
+    def real_git(self):
+        with tempfile.TemporaryDirectory(prefix="kensaiapp-real-git-") as folder:
+            yield empty_home.real_git_folder(Path(folder), self.environ)
 
-# The owner's ask carried by a managed walk's launch context: set to exactly `1` for the steps
-# that run a card's suite (`chain_development.py`). Any other value, and an unset one, is no ask.
+
+# The owner's ask carried by the environment `run` is given: set to exactly `1`. Any other value,
+# and an unset one, is no ask. No launch sets it: the chain's close is handed the walk's ask
+# directly.
 OWNERS_MAC_VARIABLE = "KENSAIAPP_GATE_OWNERS_MAC"
 
 
 def launch_context_asks(environ: Mapping[str, str]) -> bool:
     return environ.get(OWNERS_MAC_VARIABLE) == "1"
+
+
+class WholeSuiteStep(str, Enum):
+    """The one step that runs a change's whole suite; a call names it as `--step`."""
+
+    CLOSE = "close"
+
+
+WHOLE_SUITE_STEPS: tuple[str, ...] = tuple(step.value for step in WholeSuiteStep)
 
 
 class NotReadyCause(str, Enum):
@@ -1223,7 +1255,7 @@ class NotReady:
 class CellResult:
     """One cell of a matrix, a container or a versioned macOS guest: where it ran (`line` is its
     declaration) and what its run returned. A macOS cell's `stdout` and `stderr` include its
-    diagnostics, kept whole for the replay."""
+    diagnostics, kept whole for the replay. `suite_issued` says its suite's shell was started."""
 
     target: Resolved
     line: str
@@ -1231,6 +1263,7 @@ class CellResult:
     stdout: str
     stderr: str
     not_ready: NotReady | None = None
+    suite_issued: bool = False
 
 
 @dataclass(frozen=True)
@@ -1286,8 +1319,22 @@ def read_card_command(card_text: str) -> str | None:
 def read_card_dependencies(card_text: str) -> str | None:
     """The card's `Dependencies command:` read the way `Test command:` is (CP-834). `None` for
     `none` in any case, an empty value, or a card with no such line."""
+    return _read_optional_command(card_text, _CARD_DEPENDENCIES)
+
+
+def read_card_unit_tier(card_text: str) -> str | None:
+    """The command the card's `Unit-tier command:` names (CP-1830), read as `Dependencies
+    command:` is. `None` also on a card whose `Test command:` is `none`, whatever the field
+    holds."""
+    command = read_card_command(card_text)
+    if command is not None and command.lower() == "none":
+        return None
+    return _read_optional_command(card_text, _CARD_UNIT_TIER)
+
+
+def _read_optional_command(card_text: str, label: re.Pattern[str]) -> str | None:
     for line in card_text.splitlines():
-        found = _CARD_DEPENDENCIES.match(line)
+        found = label.match(line)
         if not found:
             continue
         value = _CARD_COMMENT.sub("", found.group(1)).strip()
@@ -1312,13 +1359,6 @@ def product_tree(paths: dict) -> Path:
         return checkout / declared.relative_to(paths["product_repo"])
     except ValueError:
         return checkout
-
-
-def _card_names_no_command(command: str) -> bool:
-    """The seal's `No command` forms: `none`, `N/A`, a `validated by use` verdict, a skill name."""
-    text = command.strip()
-    return (text.lower() in ("none", "n/a") or text.lower().startswith("validated by use")
-            or bool(_SKILL_NAME.fullmatch(text)))
 
 
 # --- the printed line and the refusal's words -----------------------------------------------------
@@ -1846,15 +1886,19 @@ def from_copy(scratch: str) -> str:
     return _ere(scratch.rstrip("/")) + "[/]"
 
 
-def from_any_copy() -> str:
-    """A `pgrep -f` pattern for a process running from inside any copy under
-    `GUEST_SCRATCH_PREFIX`: the prefix, a name with no space or `/`, then the `/` into it."""
-    return _ere(GUEST_SCRATCH_PREFIX) + "[^ /]*[/]"
+def from_any_copy(prefix: str = GUEST_SCRATCH_PREFIX) -> str:
+    """A `pgrep -f` pattern for a process running from inside any copy under `prefix`,
+    `GUEST_SCRATCH_PREFIX` by default: the prefix, a name with no space or `/`, then the `/` into
+    it."""
+    return _ere(prefix) + "[^ /]*[/]"
 
 
-def stop_leftovers(pattern: str) -> str:
+def stop_leftovers(pattern: str, *, settle: str = "sleep 1") -> str:
     """The shell that stops every guest process `pgrep -f pattern` names, and each one's direct
     children — asked to stop, then made to — and prints `stopped <n>`, `n` counting the named ones.
+    `settle` is the shell run between the ask (TERM) and the make (KILL): one second by default,
+    the time a process that can end on TERM is given. A caller that must observe the ask landing
+    hands in a settle that waits on that event, so the order is held without a clock.
     It runs in the guest right before a copy is removed: a suite that launched an app and left it
     running would otherwise leave it running, from a folder that no longer exists, run after run. A
     child is stopped with its parent because its own command line need not name the copy.
@@ -1866,7 +1910,7 @@ def stop_leftovers(pattern: str) -> str:
     quoted = shlex.quote(pattern)
     return (f"p=$(pgrep -f {quoted}); n=$(printf '%s\\n' $p | grep -c .); "
             f"if [ \"$n\" -gt 0 ]; then k=$(for i in $p; do pgrep -P \"$i\"; done); "
-            f"kill -TERM $p $k 2>/dev/null; sleep 1; kill -KILL $p $k 2>/dev/null; fi; "
+            f"kill -TERM $p $k 2>/dev/null; {settle}; kill -KILL $p $k 2>/dev/null; fi; "
             f"echo \"stopped $n\"")
 
 
@@ -1896,14 +1940,8 @@ def _remove_guest_copy(host: Host, guest: Guest, scratch: str, err: TextIO) -> N
 
 
 def _declare(out: TextIO, line: str) -> None:
-    """One `Environment:` line, printed first. A stream that keeps declarations apart from the rest
-    of what it forwards (`_Forwarding.declare`) is handed the line as a declaration; a plain
-    stream is just written to."""
-    declare = getattr(out, "declare", None)
-    if declare is not None:
-        declare(line)
-    else:
-        out.write(line + "\n")
+    """One `Environment:` line, printed first."""
+    out.write(line + "\n")
     out.flush()
 
 
@@ -2128,7 +2166,8 @@ def _guest_cell_result(host: Host, guest: Guest, folder: str, command: str, cwd:
         done = _guest_cell(host, guest, folder, command, cwd, line, out, err, tools,
                            versions=versions, barrier=barrier, version=target.ci_version,
                            selected=selected, stages=stages, token=token)
-    return CellResult(target, line, done.status, out.getvalue(), err.getvalue(), done.not_ready)
+    return CellResult(target, line, done.status, out.getvalue(), err.getvalue(), done.not_ready,
+                      done.suite_issued)
 
 
 def _container_cell(target: Resolved, line: str, done: Completed, token: str) -> CellResult:
@@ -2136,10 +2175,11 @@ def _container_cell(target: Resolved, line: str, done: Completed, token: str) ->
     names a failed stage or the test command exited 127."""
     cause = not_ready_cause(done, token)
     if cause is None:
-        return CellResult(target, line, done.status, done.stdout, done.stderr)
+        return CellResult(target, line, done.status, done.stdout, done.stderr, suite_issued=True)
     return CellResult(target, line, REFUSAL_STATUS, done.stdout,
                       _without_stage_lines(done.stderr, token),
-                      NotReady(cause, EnvironmentKind.CONTAINER, failing_language(done, token)))
+                      NotReady(cause, EnvironmentKind.CONTAINER, failing_language(done, token)),
+                      suite_issued=True)
 
 
 def _replay(cells: Sequence[CellResult], command: str, cwd: str, lines: tuple[str, ...],
@@ -2171,9 +2211,10 @@ def _run_matrix(host: Host, matrix: ResolvedMatrix, guest: Guest | None, command
                 stages: _Stages = _NO_STAGES) -> GateResult:
     """A matrix run: every cell's line declared first, then — before any suite — the checks that
     hold for the whole gate and every container's private checkout. The containers' suites are all
-    issued at once; the macOS cells run one after another, each in a hold of the guest lock of its
-    own, the first hold carrying the gate's checks. Every cell's result is kept by its position, so
-    what is replayed is in cell order whatever order the cells finished in."""
+    issued at once, in a pool from `host.pools`; the macOS cells run one after another, each in a
+    hold of the guest lock of its own, the first hold carrying the gate's checks. Every cell's
+    result is kept by its position, so what is replayed is in cell order whatever order the cells
+    finished in."""
     lines = tuple(environment_line(target, guest) for target in matrix.targets)
     for line in lines:
         _declare(out, line)
@@ -2210,7 +2251,7 @@ def _run_matrix(host: Host, matrix: ResolvedMatrix, guest: Guest | None, command
                     NotReady(NotReadyCause.NO_INSTALL, EnvironmentKind.CONTAINER, missing))
             else:
                 issuable.append((position, target, path, host.new_token()))
-        with ThreadPoolExecutor(max_workers=max(1, len(containers))) as pool:
+        with host.pools.pool(max(1, len(containers))) as pool:
             pending: list[tuple[int, Resolved, object, str]] = []
 
             def submit() -> None:
@@ -2246,28 +2287,90 @@ def _run_matrix(host: Host, matrix: ResolvedMatrix, guest: Guest | None, command
     return _stopped(line=lines[0], command=command, cwd=cwd, lines=lines)
 
 
-def run_gate(*, gate: Gate | str, worktree: str, project: str, key: str, inputs: dict | None,
-             owners_ask: bool, host: Host, out: TextIO, err: TextIO) -> GateResult:
-    """One gate's suite run: read the card and the path contract (both required), print the
-    environment line first, then issue the card's command there — or print why nothing ran."""
-    gate = Gate(gate)
-    paths = host.contract(worktree, project, key)
+class _LineTracking:
+    """A stream that writes through to the one it wraps and knows whether it stands at the start
+    of a line, so a line written after a suite's own text is never joined to it."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+        self.at_line_start = True
+
+    def write(self, text: str) -> int:
+        if text:
+            self.at_line_start = text.endswith("\n")
+        return self._stream.write(text)
+
+    def flush(self) -> None:
+        self._stream.flush()
+
+
+def issued_the_command(result: GateResult) -> bool:
+    """Whether the card's test command ran in at least one environment. A shell that stopped at an
+    install or the dependencies command never reached it; one that exited 127 did."""
+    runs = result.cells or (result,)
+    return any(run.suite_issued and (run.not_ready is None or run.not_ready.cause
+                                     is NotReadyCause.TEST_TOOL_NOT_FOUND)
+               for run in runs)
+
+
+def whole_suite_line(step: WholeSuiteStep | str, command: str) -> str:
+    """The line that records `step`'s run of the whole suite `command`."""
+    return f"Whole-suite run: {WholeSuiteStep(step).value} {DASH} {command}"
+
+
+def run_gate(*, gate: Gate | str, step: WholeSuiteStep | str, worktree: str, project: str,
+             key: str, inputs: dict | None, owners_ask: bool, host: Host, out: TextIO,
+             err: TextIO) -> GateResult:
+    """`run_gate_on_card` on the card in `worktree`. A card that cannot be read, or that names no
+    `Test command:`, raises `GateError` before anything else is asked of the host."""
     card = host.files.read_text(Path(worktree) / PROJECT_CARD / project / "project.md")
-    command = read_card_command(card) if card is not None else None
-    if command is None:
+    if card is None or read_card_command(card) is None:
         raise GateError(f"project {project} has no readable `Test command:` on its card in "
                         f"{worktree}")
+    return run_gate_on_card(gate=gate, step=step, card=card, worktree=worktree, project=project,
+                            key=key, inputs=inputs, owners_ask=owners_ask, host=host, out=out,
+                            err=err)
+
+
+def run_gate_on_card(*, gate: Gate | str, step: WholeSuiteStep | str, card: str, worktree: str,
+                     project: str, key: str, inputs: dict | None, owners_ask: bool, host: Host,
+                     out: TextIO, err: TextIO) -> GateResult:
+    """One gate's suite run on `card`, a project card's text: print the environment line first,
+    then issue the card's command there — or print why nothing ran. Every card line the run acts
+    on comes from `card`, and no card file is read; `worktree`, `project` and `key` name the
+    change to the path contract. A card with no `Test command:` value raises `GateError`. On a
+    card that names a unit-tier command, a call that issued the command ends `err` with the
+    whole-suite line naming `step`."""
+    Gate(gate)
+    step = WholeSuiteStep(step)
+    command = read_card_command(card)
+    if command is None:
+        raise GateError(f"project {project}: the card it was handed has no readable "
+                        "`Test command:`")
+    paths = host.contract(worktree, project, key)
+    tracked = _LineTracking(err)
+    result = _run_card_command(paths=paths, card=card, command=command,
+                               project=project, inputs=inputs, owners_ask=owners_ask, host=host,
+                               out=out, err=tracked)
+    # Written here, once, after every path through the run: nothing a suite wrote can follow it.
+    # It is never declared, so a record's `Environment:` lines do not hold it.
+    if read_card_unit_tier(card) is not None and issued_the_command(result):
+        start = "" if tracked.at_line_start else "\n"
+        err.write(f"{start}{whole_suite_line(step, command)}\n")
+        err.flush()
+    return result
+
+
+def _run_card_command(*, paths: dict, card: str, command: str, project: str,
+                      inputs: dict | None, owners_ask: bool, host: Host, out: TextIO,
+                      err: TextIO) -> GateResult:
+    """Resolve the environment and issue `command` there."""
     # The card's command is written from the product's change worktree root (project_template.md,
     # `Test command:`), so it runs there: the instance worktree for an in-repo product, the
     # product's own worktree for an external one.
     cwd = paths["product_worktree"]
-    in_own_repo = paths["kind"] != KIND_RELATIVE
 
-    if gate is Gate.SEAL and (in_own_repo or _card_names_no_command(command)):
-        line = f"Environment: none {DASH} {NO_SUITE_SEAL}"
-        _declare(out, line)
-        return GateResult(line, command, cwd, 0, "", "", False)
-    if gate is not Gate.SEAL and command.strip().lower() == "none":
+    if command.strip().lower() == "none":
         line = f"Environment: none {DASH} {NO_SUITE_CARD}"
         _declare(out, line)
         return GateResult(line, command, cwd, 0, "", "", False)
@@ -2301,8 +2404,9 @@ def run_gate(*, gate: Gate | str, worktree: str, project: str, key: str, inputs:
         if resolved.kind is EnvironmentKind.OWNERS_MAC:
             if host.homes is None:
                 return _issue(host, mac_argv(command), cwd, line, command, out, err)
-            with host.homes.made() as empty:
-                home = empty_home.changes(host.environ, host.homes.real, Path(empty))
+            with host.homes.made() as empty, host.homes.real_git() as git:
+                home = empty_home.changes(host.environ, host.homes.real, Path(empty),
+                                          git_folder=git)
                 return _issue(host, mac_argv(command, home), cwd, line, command, out, err)
         if resolved.kind is EnvironmentKind.CONTAINER:
             _check_podman(host)
@@ -2328,175 +2432,6 @@ def run_gate(*, gate: Gate | str, worktree: str, project: str, key: str, inputs:
     except _NotReady as problem:
         _unreachable(err, problem, host.home)
         return _stopped(line=line, command=command, cwd=cwd)
-
-
-# ==================================================================================================
-# The last-run record: what a completed `run` printed, kept for the commit that closes the change
-# ==================================================================================================
-
-RUN_RECORDS_NAMESPACE = "kensaiapp-gate-runs"
-
-
-@dataclass(frozen=True)
-class GateRun:
-    """One completed `run`, as its caller saw it: the change key, the checkout this copy answers
-    for, the `Environment:` lines the run declared (`environment_lines`, in the order it declared
-    them), every character forwarded to each stream, and the status returned. Disposable runtime
-    evidence, never a committed artifact — distinct from `DecisionRecord`, the product's committed
-    decision.
-
-    `environment_line` is the first declaration only, kept so a record built or read the way it
-    always was keeps its meaning: a record that names no `environment_lines` has them made from
-    that one string (none when it is None). Lines named explicitly, none included, are the whole
-    answer — they are never rebuilt from the singular string or from the stored output."""
-
-    key: str
-    checkout: str
-    environment_line: str | None
-    stdout: str
-    stderr: str
-    status: int
-    environment_lines: tuple[str, ...] | None = None
-
-    def __post_init__(self) -> None:
-        if self.environment_lines is None:
-            lines = (self.environment_line,) if self.environment_line is not None else ()
-        else:
-            lines = tuple(self.environment_lines)
-        object.__setattr__(self, "environment_lines", lines)
-        if self.environment_line is None and lines:
-            object.__setattr__(self, "environment_line", lines[0])
-
-
-def canonical_checkout(path: str | Path) -> str:
-    """The checkout's identity: its absolute path with every link and `..` resolved."""
-    return str(Path(path).resolve())
-
-
-class FileRunRecords:
-    """The run-record store: one JSON file per (checkout, key) pair, under `root`, named by a
-    digest of the pair's unambiguous serialization. A record is written to a unique temporary file
-    in its destination directory and moved into place with one atomic replace, so a reader sees the
-    previous complete record or the new one and never half of either; the last replace to land is
-    the last published run. The record carries its own identity and a lookup verifies it, so a file
-    found at an address is never accepted for being there. `replace` is the atomic move, handed in
-    so a test can stand inside a publication."""
-
-    def __init__(self, root: Path, *, replace: Callable[[str, str], None] = os.replace) -> None:
-        self.root = root
-        self._replace = replace
-
-    def path_for(self, checkout: str, key: str) -> Path:
-        pair = json.dumps([canonical_checkout(checkout), key])
-        return self.root / f"{hashlib.sha256(pair.encode()).hexdigest()}.json"
-
-    def publish(self, run: GateRun, checkouts: Sequence[str]) -> None:
-        """Keep `run` for the change `run.key` under each distinct checkout identity."""
-        for checkout in dict.fromkeys(canonical_checkout(path) for path in checkouts):
-            self._publish_one(replace(run, checkout=checkout))
-
-    def _publish_one(self, run: GateRun) -> None:
-        destination = self.path_for(run.checkout, run.key)
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        staged = tempfile.NamedTemporaryFile(
-            "w", dir=destination.parent, suffix=".tmp", delete=False, encoding="utf-8")
-        try:
-            with staged:
-                json.dump({"key": run.key, "checkout": run.checkout,
-                           "environment_line": run.environment_line,
-                           "environment_lines": list(run.environment_lines),
-                           "stdout": run.stdout, "stderr": run.stderr, "status": run.status},
-                          staged)
-            self._replace(staged.name, str(destination))
-        except BaseException:
-            Path(staged.name).unlink(missing_ok=True)
-            raise
-
-    def latest(self, checkout: str, key: str) -> GateRun | None:
-        """The last completed run for this checkout and key, or None when there is none."""
-        wanted = canonical_checkout(checkout)
-        try:
-            found = json.loads(self.path_for(wanted, key).read_text(encoding="utf-8"))
-            run = GateRun(found["key"], found["checkout"], found["environment_line"],
-                          found["stdout"], found["stderr"], found["status"],
-                          _stored_lines(found))
-        except (OSError, ValueError, KeyError, TypeError):
-            return None
-        return run if (run.checkout, run.key) == (wanted, key) else None
-
-
-def _stored_lines(found: dict) -> tuple[str, ...] | None:
-    """The array a stored record names, or None for a record written before there was one. An
-    array of anything but strings is a record this tool did not write."""
-    if "environment_lines" not in found:
-        return None
-    lines = found["environment_lines"]
-    if not isinstance(lines, list) or not all(isinstance(line, str) for line in lines):
-        raise TypeError("the record's environment_lines is not a list of strings")
-    return tuple(lines)
-
-
-def default_run_records() -> FileRunRecords:
-    return FileRunRecords(Path(tempfile.gettempdir()) / RUN_RECORDS_NAMESPACE)
-
-
-class _Forwarding:
-    """A stream that writes through to the one it wraps, unchanged, and keeps what it wrote — and,
-    apart from that, the lines the gate declared through `declare`. What a suite wrote is only ever
-    forwarded, so output that looks like a declaration is never taken for one."""
-
-    def __init__(self, stream: TextIO) -> None:
-        self._stream = stream
-        self.written: list[str] = []
-        self.declared: list[str] = []
-
-    def declare(self, line: str) -> None:
-        self.declared.append(line)
-        self.write(line + "\n")
-
-    def write(self, text: str) -> int:
-        count = self._stream.write(text)
-        self.written.append(text)
-        return count
-
-    def flush(self) -> None:
-        self._stream.flush()
-
-    def __getattr__(self, name: str):
-        return getattr(self._stream, name)
-
-
-class _RunRecording:
-    """What one `run` printed and which checkouts it ran for, gathered at the CLI boundary: the
-    two streams are forwarded, and the path contract is read as the run reads it."""
-
-    def __init__(self, out: TextIO, err: TextIO) -> None:
-        self.out, self.err = _Forwarding(out), _Forwarding(err)
-        self.checkouts: tuple[str, ...] = ()
-
-    def watching(self, host: Host) -> Host:
-        def contract(worktree: str, project: str, key: str) -> dict:
-            paths = host.contract(worktree, project, key)
-            # The path tool's `code_worktree` is its `product_worktree`; a contract naming only
-            # the latter says the same thing.
-            self.checkouts = (paths["pipeline_worktree"],
-                              paths.get("code_worktree", paths["product_worktree"]))
-            return paths
-
-        return replace(host, contract=contract)
-
-    def publish(self, store, key: str, status: int) -> None:
-        if store is None or not self.checkouts:
-            return
-        run = GateRun(key=key, checkout="", environment_line=None,
-                      stdout="".join(self.out.written), stderr="".join(self.err.written),
-                      status=status, environment_lines=tuple(self.out.declared))
-        try:
-            store.publish(run, self.checkouts)
-        except OSError:
-            # Evidence is best-effort beside the gate: a record that cannot be kept changes
-            # neither what the run printed nor the status it returns.
-            pass
 
 
 # ==================================================================================================
@@ -2915,10 +2850,10 @@ def build_host() -> Host:
                 processes=_RealProcesses(),
                 new_token=lambda: uuid.uuid4().hex, core_root=core_root,
                 guest_lock=FileGuestLock(Path(GUEST_LOCK_PATH)), record_reader=GitRecordReader(),
-                run_records=default_run_records(), workspaces=CheckoutCopies(files),
-                environ=os.environ, homes=EmptyHomes(Path.home()),
+                workspaces=CheckoutCopies(files),
+                environ=os.environ, homes=EmptyHomes(Path.home(), os.environ),
                 guest_job=GuestJob(Path.home() / GUEST_JOB, str(Path.home())),
-                home=str(Path.home()))
+                home=str(Path.home()), pools=ThreadPools())
 
 
 def build_check_host() -> CheckHost:
@@ -2938,6 +2873,17 @@ def build_record_host() -> RecordHost:
     return RecordHost(files=ReadOnlyFiles(), reader=GitRecordReader())
 
 
+@dataclass(frozen=True)
+class UnitTierHost:
+    """The `unit-tier` command's one collaborator: files it can only read."""
+
+    files: ReadOnlyFiles
+
+
+def build_unit_tier_host() -> UnitTierHost:
+    return UnitTierHost(files=ReadOnlyFiles())
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gate_suite", description=__doc__.split("\n")[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -2947,6 +2893,9 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--project", required=True)
     run.add_argument("--key", required=True)
     run.add_argument("--gate", required=True, choices=[gate.value for gate in Gate])
+    run.add_argument("--step", required=True, choices=WHOLE_SUITE_STEPS,
+                     help="the step making this call, which the whole-suite line names: close, "
+                          "the one step that runs a change's whole suite")
     run.add_argument("--inputs", help="the sourced-input JSON; may be omitted for an owner's ask "
                                       "or a no-suite path")
     run.add_argument("--owners-mac", action="store_true",
@@ -2975,6 +2924,12 @@ def build_parser() -> argparse.ArgumentParser:
     record.add_argument("--key", required=True)
     record.add_argument("--paths", required=True,
                         help="the path tool's contract for the change, as a JSON file")
+    unit_tier = commands.add_parser(
+        "unit-tier", help="print the unit-tier command the project card names, or exit 1 when it "
+                          "names none")
+    unit_tier.add_argument("--worktree", required=True,
+                           help="the instance change worktree (absolute)")
+    unit_tier.add_argument("--project", required=True)
     return parser
 
 
@@ -3033,31 +2988,36 @@ def _main_record(args: argparse.Namespace, host: RecordHost, out: TextIO) -> int
     return 0
 
 
+def _main_unit_tier(args: argparse.Namespace, host: UnitTierHost, out: TextIO,
+                    err: TextIO) -> int:
+    card = host.files.read_text(Path(args.worktree) / PROJECT_CARD / args.project / "project.md")
+    if card is None:
+        raise GateError(f"project {args.project} has no readable card in {args.worktree}")
+    command = read_card_unit_tier(card)
+    if command is None:
+        err.write(f"gate_suite: project {args.project} names no unit-tier command on its card.\n")
+        return REFUSAL_STATUS
+    out.write(command + "\n")
+    return 0
+
+
 def _main_run(args: argparse.Namespace, host: Host, out: TextIO, err: TextIO) -> int:
-    """`run` through its CLI: the gate's own output and status, and the record of them kept once
-    the status is known — also for a handled error, once the checkout is."""
-    recording = _RunRecording(out, err)
+    """`run` through its CLI: the gate's own output and status."""
     asked = args.owners_mac or launch_context_asks(host.environ)
-    try:
-        # The ask needs no evidence, so evidence handed in beside it is never read: a run that
-        # missed the ask and built a malformed inputs file still lands where the owner asked.
-        raw = _read_json(host.files, args.inputs, "inputs file") \
-            if args.inputs and not asked else None
-        status = run_gate(gate=args.gate, worktree=args.worktree, project=args.project,
-                          key=args.key, inputs=raw, owners_ask=asked,
-                          host=recording.watching(host), out=recording.out,
-                          err=recording.err).status
-    except (GateError, InputError) as error:
-        recording.err.write(f"gate_suite: {error}\n")
-        status = ERROR_STATUS
-    recording.publish(host.run_records, args.key, status)
-    return status
+    # The ask needs no evidence, so evidence handed in beside it is never read: a run that missed
+    # the ask and built a malformed inputs file still lands where the owner asked.
+    raw = _read_json(host.files, args.inputs, "inputs file") \
+        if args.inputs and not asked else None
+    return run_gate(gate=args.gate, step=args.step, worktree=args.worktree, project=args.project,
+                    key=args.key, inputs=raw, owners_ask=asked, host=host, out=out,
+                    err=err).status
 
 
 def main(argv: Sequence[str] | None = None, *, host: Host | None = None,
          check_host: CheckHost | None = None, stdout: TextIO | None = None,
          stderr: TextIO | None = None, host_factory: Callable[[], Host] = build_host,
-         record_host: RecordHost | None = None) -> int:
+         record_host: RecordHost | None = None,
+         unit_tier_host: UnitTierHost | None = None) -> int:
     args = build_parser().parse_args(argv)
     out = stdout if stdout is not None else sys.stdout
     err = stderr if stderr is not None else sys.stderr
@@ -3068,6 +3028,9 @@ def main(argv: Sequence[str] | None = None, *, host: Host | None = None,
         if args.command == "record":
             return _main_record(args, record_host if record_host is not None
                                 else build_record_host(), out)
+        if args.command == "unit-tier":
+            return _main_unit_tier(args, unit_tier_host if unit_tier_host is not None
+                                   else build_unit_tier_host(), out, err)
         return _main_run(args, host if host is not None else host_factory(), out, err)
     except (GateError, InputError) as error:
         err.write(f"gate_suite: {error}\n")

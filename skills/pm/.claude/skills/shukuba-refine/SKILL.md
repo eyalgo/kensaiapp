@@ -3,7 +3,7 @@ name: shukuba-refine
 description: >-
   PM-posture skill the PM runs, in a pm session or as the pm agent, after a change unit lands or halts. It reads what the unit left (its flow
   findings, its code-integrity report, its security report, the developer's closing commit and its `Deferred:` lines, any deferred_decisions.md, the
-  corrections its plan owed to records outside its reach, and the work its spec handed on) and what moved in the product's upstream documents since the unit's seed was cut, then acts on the
+  corrections owed to records outside its reach, and the work its spec handed on) and what moved in the product's upstream documents since the unit's seed was cut, then acts on the
   project's route with six moves (modify a seed, modify a station, park a station,
   un-pick the active seed to free the slot, raise a companion item on an upstream document, drop a
   halted unit through tobiishi-drop) and always
@@ -22,7 +22,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.15.0"
+  version: "2.20.0"
   created: "2026-09-10"
   category: journey
   tags: shukuba, nemawashi, tobiishi, review, pm, journey
@@ -61,6 +61,12 @@ alone, and writes only its checklist. This one runs after a unit lands, from wha
 what moved upstream, across every seed and station of the project, and always writes its two files.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 say the posture is wrong, and name the way in — open a session with the `pm:` prefix, or run the `pm`
@@ -126,7 +132,7 @@ is built for:
 | Security report | `<folder>/security-report.md` | the same, read off branch `<key>` | `<folder>/security-report.md` |
 | Deferred decisions | `<folder>/deferred_decisions.md`, if any | the same, read off branch `<key>` | not produced — state absent |
 | Deferred lines | the lines that **begin** `Deferred:` in the developer's closing commit (the commit the `Developer's closing commit` row resolves); when there are none, state them absent | the same, if the unit reached a closing commit | the same |
-| Corrections owed | `<folder>/tl_instruction.md` § *Corrections owed while there*, if any | the same, read off branch `<key>` | not produced — state absent |
+| Corrections owed | `<folder>/change_design.md` § *Records this change makes false* when the design's `**Needs a plan:**` line reads `no`, otherwise `<folder>/tl_instruction.md` § *Corrections owed while there*, if any | the same, read off branch `<key>` | not produced — state absent |
 | Work handed on | `<folder>/change_spec.md` § *Out of Scope* | the same, read off branch `<key>` | not produced — state absent |
 | The halt report | not produced — state absent | `halt_report.md`, from the four places `DiskReader.halt_report` looks, branch first | not produced — state absent |
 | The unit's commits | `git log <M>^1..<M>^2`, where `<M>` is the `merge: <key> →` commit | `git log main..<key>` | the same as sealed |
@@ -175,6 +181,11 @@ held.
 walks. The halted unit under review is the one exception: it holds neither its own station nor its
 seed. Every other open unit still holds what it walks.
 
+**The card's gate.** Read the `Test command:` line of `system/projects/<project>/project.md`, and
+for a unit that landed, list the test files its merge added to the product
+(`git -C <product repo> diff --name-only --diff-filter=A <merge>^1 <merge>`). The prompt's
+§ *Name what comes next* checks them against the gate.
+
 Hand the prompt the held set; what it means for each seed and station is decided there.
 
 ### Step 4 — Read the method, and decide
@@ -191,7 +202,9 @@ Make the moves in this order, so no move finds the ground changed by a later one
 1. **Modify a seed, modify a station.** Edit in place. For a folder-seed the edit lands in `seed.md`;
    for a station, in its file where it sits (root or `parked/`). A ticked `[x]` line is never changed.
    Commit these edits together through `<CORE>/doctrine/governance/commit_via_builder.md` with
-   `--skill shukuba-refine --prompt shukuba-refine/rich --role PM`.
+   `--skill shukuba-refine --prompt shukuba-refine/rich --role PM` and `--reasoning-effort`. Pass
+   `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the
+   bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 2. **Park a station.** Run `shukuba-park` on it. It verifies the reached-when itself and commits
    itself; where it refuses, record the refusal as a non-move. A station the park finds reached, the
    park closes through `shukuba-retire` (its own exception, the owner's call, 2026-10-03) — record
@@ -234,10 +247,11 @@ the name the folder's own for a folder-seed or a change unit, with no `.md` — 
 `<CORE>/tools/test_journey_pointers_are_triples.py` refuses a path-form pointer in a live seed folder.
 
 Commit through `<CORE>/doctrine/governance/commit_via_builder.md`: `--staged` naming both halves of the
-move when there was one, `--add` the two files, `--skill shukuba-refine --prompt shukuba-refine/rich
---role PM`. The directional follows `<CORE>/doctrine/governance/commit_format.md` § *Directional
-trailer*: `Shukuba: <YYYY-MM-DD>_<slug>` when a station is open, else `Finish-line: <project>`; `progress:` when the route
-moved, `aside:` when nothing did.
+move when there was one, `--add` the two files,
+`--skill shukuba-refine --prompt shukuba-refine/rich --role PM`, `--reasoning-effort`. The directional
+follows `<CORE>/doctrine/governance/commit_format.md` § *Directional trailer*:
+`Shukuba: <YYYY-MM-DD>_<slug>` when a station is open, else `Finish-line: <project>`; `progress:` when
+the route moved, `aside:` when nothing did.
 
 Then run `"<CORE>/tools/locked_python.sh" "<CORE>/tools/check_journey_links.py" --repo "<instance root>"` and report what it
 names, per `<CORE>/docs/journey_move.md` § *After the move, say which pointers it broke*. It never gates the run.
@@ -248,7 +262,8 @@ Say what moved and what was held, how many recommendations were written, and whe
 Then list the report's `## Next moves` as written there — each move, whose it is, and its command — and
 make none of them: a station found reached that the park did not close is the **Scrum Master**'s to close (`shukuba-retire`), the
 pick is `seed-pick`'s, the next change is its chain's, a walked seed's retire is the **Scrum Master**'s
-(`nemawashi-retire`), and any seed's drop or cut is the Principal PM's. The completion message of an unattended run is read off that same section
+(`nemawashi-retire`), and any seed's drop or cut, and a re-run of the project card once a unit lands
+the first test of a layer the card's gate leaves out, is the Principal PM's. The completion message of an unattended run is read off that same section
 (`launcher.md` § *Reporter*), so what is said here and what reaches the owner's phone are one list.
 
 ---

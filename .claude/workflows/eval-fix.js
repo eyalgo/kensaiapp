@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// Version: 1.0.0
+// Version: 1.1.0
 
 // ── What this file owns ───────────────────────────────────────────────────────
 // `<CORE>/doctrine/kaizen/skills.md` says a red eval is a finding and stops there; it names no
@@ -24,9 +24,9 @@ export const meta = {
 // benchmark is the verification, run deliberately, as its own round.
 //
 // WHY THE AUTHOR READS MORE THAN THE BENCHMARK. A grading verdict is a claim about a run. The run's own
-// output — run_delta.json, product/, reference/ — is the evidence for it, and the two disagree often
-// enough to matter: an assertion can fail because the skill is wrong, or because the assertion is. The
-// author is pointed at both and told the difference is its first call.
+// output — run_delta.json, product/ and reference/, or answer.md for an answer-only run — is the evidence
+// for it, and the two disagree often enough to matter: an assertion can fail because the skill is wrong,
+// or because the assertion is. The author is pointed at both and told the difference is its first call.
 
 // ── The author's decision. Fix-or-rebuild first (fix_packet.md § The verdict comes first). Unlike the
 // cold-read loop there is no single "file under read" here — a benchmark implicates the skill, its
@@ -107,10 +107,14 @@ function authorPrompt(skill, root, workspace, previous) {
     previous ? `  ${previous}/benchmark.md    — the previous complete round, for comparison` : '  (no previous complete round to compare against)',
     '',
     '**Read the evidence, not only the verdict.** For every assertion that failed in either arm, open',
-    `that run's own output under \`${workspace}/<case>/<arm>/outputs/\` — \`run_delta.json\` records the`,
-    'created / modified / deleted product paths, `product/` holds what the run wrote and `reference/`',
-    'the pristine version of anything it changed. A grading verdict is a claim; those files are the',
-    'evidence for it. Establish what actually happened before deciding what it means.',
+    `that run's own output under \`${workspace}/<case>/<arm>/outputs/\`. For a file-producing run,`,
+    '`run_delta.json` records the created / modified / deleted product paths, `product/` holds what the',
+    'run wrote and `reference/` the pristine version of anything it changed. An answer-only run (its task',
+    "asks for the run's own reply and requests no file; a run whose task requests a file is file-producing,",
+    `even when it wrote none) changed no product to show: its evidence is \`${workspace}/<case>/<arm>/outputs/answer.md\`,`,
+    'the complete answer, so read it for every assertion of that run that failed in either arm.',
+    'A grading verdict is a claim; those files are the evidence for it. Establish what actually happened',
+    'before deciding what it means.',
     '',
     '**Your first call on every failure is which of three things it is** — and they take different fixes:',
     '  - `assertion` — the assertion is wrong: it fails for a reason other than the behaviour it names,',

@@ -1,5 +1,5 @@
 ---
-version: "1.3.2"
+version: "1.4.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -27,8 +27,11 @@ version: "1.3.2"
 
 # FDR open issues — <product name>
 
-> Companion to `fdr.md`. The Principal PM authored the FDR non-interactively; this file holds what the
-> run could not settle from its inputs — the PRD, the SRS and the SDD.
+> Companion to `fdr.md`. The Principal PM authored the FDR non-interactively. This file holds what the
+> run could not settle from its inputs: the PRD, the project's finish line and the documents the
+> project card's `Source material:` line names, with the SRS and the SDD where the product has them.
+> A choice that none of those inputs states stays here for you to confirm, even when the run has
+> written it into the decisions document, `fdr_decisions.md`.
 > **Answer inline** — fill each **Answer** / **Confirm-or-override** slot — **commit this file**, then
 > re-run `product-fdr`. It folds your answers into the FDR and drops the resolved items. When nothing is
 > left open, `product-fdr` **deletes this file**: no file = the FDR is done.
@@ -55,7 +58,9 @@ version: "1.3.2"
 
 ### 2.1 <the decision, in one line>
 - **Drafted into the FDR:** <the call the Principal PM made, and the entry it was written into>
-- **Rationale:** <why this was the best-effort call, and the PRD / SRS / SDD source it derives from>
+- **Rationale:** <why this was the best-effort call, and the source it derives from: the PRD, the
+  finish line, a `Source material:` document, or the SRS or the SDD where the product has one. Where
+  none of them states it, name the `fdr_decisions.md` entry that records it, as `D-<n>`>
 - **If overridden:** <the blast radius of not taking the draft — which rules, product decisions,
   exclusions and examples move, and how>
 - **Confirm or override:** <"confirm", or "override: <what to do instead>">

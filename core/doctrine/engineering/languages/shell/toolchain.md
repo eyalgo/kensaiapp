@@ -1,5 +1,5 @@
 ---
-version: "1.2.4"
+version: "1.2.5"
 ---
 
 # Shell — toolchain
@@ -47,7 +47,7 @@ installed. A file that needs one has reached the boundary below.
 The house's answer to a job bash 3.2 cannot do well is not a newer bash and not a GNU coreutils
 dependency. It is Python, run through `core/tools/locked_python.sh` on the Python that
 `.python-version` names at the root of the instance holding the runner. Every launcher detaches a
-Python completion watcher through the runner, and each git hook `exec`s a Python checker through
+Python completion watcher through the runner, and each git hook runs its Python checking through
 it. No launcher and no shell helper under `core/tools/` names `python3` outside a comment, and
 `core/tools/test_launches_run_on_the_locked_python.py` fails when one does. The runner needs uv and
 never falls back to `python3`, so without uv a shell file reaches no Python at all.

@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.3.0"
 ---
 
 # changelog-line — the judgment
@@ -12,7 +12,7 @@ and the words of the outcome.
 
 ## What you receive
 
-- the **change's record**: `change_request.md`, `change_spec.md`, `change_design.md`, `tl_instruction.md`;
+- the **change's record**: `change_request.md`, `change_spec.md`, `change_design.md`, `tl_instruction.md`, or, on a change whose design reads `**Needs a plan:** no`, the first three alone, or, on a small change, `change_request.md` alone;
 - the **branch's commits** against `main`, in each repository the change holds;
 - the **considered changelogs**, each with its product path, the repository that holds it, the diff the
   branch carries over the changed paths assigned to it and its one `## [Unreleased]` heading, or the

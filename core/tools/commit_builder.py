@@ -152,24 +152,24 @@ Stdlib-only imports.
 from __future__ import annotations
 
 import argparse
+import functools
+import io
 import json
 import os
 import re
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Sequence
 from enum import Enum, auto
 from pathlib import Path
 from typing import Literal
 
 import check_vendor_neutrality
-import gate_suite
 import pin
-import record_declarations
 import skill_path
+from kensai.domain.moved_files import DeletedFile, moved_files
 
-__version__ = "1.36.0"
+__version__ = "2.1.0"
 
 Op = Literal["commit", "merge", "advance"]
 
@@ -243,21 +243,24 @@ MERGE_AUTHORIZER = {
     "senior-engineer": "Senior Engineer",  # merges after code-integrity passes on a branch
 }
 
-# The authorizers an INTERACTIVE caller may claim verbatim, with no subagent identity to derive from.
+# The authorizers an INTERACTIVE caller may claim verbatim, with no subagent identity to derive
+# from.
 #
 # This mirrors the commit path's `--actor` XOR `--role` split, which the merge path lacked: a merge
 # the owner directed had no way to say so, and the only honest-looking option was to borrow an actor
 # that did not do the authorizing. `Product` is what doctrine already named for this case —
-# commit_format.md: "a future interactive, human-gated merge would derive Merge-Authorized: Product".
+# commit_format.md:
+# "a future interactive, human-gated merge would derive Merge-Authorized: Product".
 #
-# It is a SET, not a free-form string, and that is the point. `--role` on the commit path is verbatim
-# and unvalidated, which is fine there; a merge to main is the highest-consequence op in the repo, and
-# MERGE_AUTHORIZER's whole value is being a closed, deliberately narrow list. An unchecked `--authorizer`
-# would dissolve that in one flag — any caller could write anything and the allowlist would mean nothing.
-# Two closed sets, one per identity kind, is what keeps the property true on both paths.
+# It is a SET, not a free-form string, and that is the point. `--role` on the commit path is
+# verbatim and unvalidated, which is fine there; a merge to main is the highest-consequence op in
+# the repo, and MERGE_AUTHORIZER's whole value is being a closed, deliberately narrow list. An
+# unchecked `--authorizer` would dissolve that in one flag — any caller could write anything and the
+# allowlist would mean nothing. Two closed sets, one per identity kind, is what keeps the property
+# true on both paths.
 #
-# Why `Product` cannot simply be a MERGE_AUTHORIZER row: that table is keyed by **actor** (a subagent
-# `agent_type`), and its rows must be spelled as that actor's own `Role:` — a property
+# Why `Product` cannot simply be a MERGE_AUTHORIZER row: that table is keyed by **actor** (a
+# subagent `agent_type`), and its rows must be spelled as that actor's own `Role:` — a property
 # test_commit_builder.py pins as a strict subset of AGENT_ROLE. `Product` is a Role value with no
 # corresponding subagent; there is no `product` agent to be the actor. It belongs on the interactive
 # axis, not the actor axis.
@@ -323,6 +326,75 @@ _DATED_STEM_RE = re.compile(r"^\d{4}-\d{2}-\d{2}_(.+)$")
 _SHUKUBA_LIFECYCLE_SUBDIRS = ("", "trail", "parked")
 
 
+# ── what the builder reaches the machine through ───────────────────────────
+# Every function below that runs git or touches the disk is handed one of these two, and `main()`
+# is the one place that builds them (`conventions.md` § Constructs: "A module is given its
+# collaborators; it constructs none"). Each is a plain class: its methods are the port a function
+# is handed, and their bodies the real adapter.
+
+
+class Git:
+    """Every git process the builder starts. `args` never holds the leading `git`."""
+
+    def capture(self, args: Sequence[str]) -> subprocess.CompletedProcess[str]:
+        """`git <args>` with its output captured as text, whatever its exit status."""
+        return subprocess.run(["git", *args], capture_output=True, text=True)
+
+    def bytes_or_none(self, args: Sequence[str], stdin: bytes | None = None) -> bytes | None:
+        """The raw standard output of `git <args>`, fed `stdin`, or `None` when git exited
+        non-zero."""
+        result = subprocess.run(["git", *args], input=stdin, capture_output=True)
+        return result.stdout if result.returncode == 0 else None
+
+    def run(self, args: Sequence[str]) -> int:
+        """`git <args>` writing to the builder's own terminal, and its exit status."""
+        return subprocess.run(["git", *args]).returncode
+
+
+class Files:
+    """Everything the builder reads or writes on disk, its own reads and those it makes through
+    the tools it calls (`pin`, `skill_path`, `check_vendor_neutrality`)."""
+
+    def read_text(self, path: Path) -> str:
+        """The whole text of the file at `path`, decoded as UTF-8. Raises `OSError` for a file
+        that is absent or cannot be read, and `UnicodeDecodeError` for bytes that are not UTF-8.
+
+        The default newline handling is kept on purpose: it turns `\\r\\n` into `\\n`, so a CRLF
+        frontmatter block still closes on a bare `---`. Not `_read_body_file`, which opens with
+        `newline=""` and would keep the `\\r`."""
+        return path.read_text(encoding="utf-8")
+
+    def write_text(self, path: Path, text: str) -> None:
+        path.write_text(text, encoding="utf-8")
+
+    def is_file(self, path: Path) -> bool:
+        return path.is_file()
+
+    def is_dir(self, path: Path) -> bool:
+        return path.is_dir()
+
+    def exists(self, path: Path) -> bool:
+        return path.exists()
+
+    def iterdir(self, path: Path) -> list[Path]:
+        return list(path.iterdir())
+
+    def glob(self, path: Path, pattern: str) -> list[Path]:
+        return list(path.glob(pattern))
+
+    def resolve(self, path: Path) -> Path:
+        return path.resolve()
+
+    def pin_of_core(self, core: Path) -> pin.Pin | None:
+        return pin.of_core(core)
+
+    def resolve_skill_dir(self, root: str, name: str) -> skill_path.Resolution:
+        return skill_path.resolve_skill_dir(root, name)
+
+    def real_project_names(self, root: Path) -> set[str]:
+        return check_vendor_neutrality._real_project_names(root)
+
+
 def _directional_referent(directional: str) -> tuple[str, str] | None:
     """Turn a `--directional` line into the one referent that has to
     resolve, or `None` ("nothing to check here"). Pure — no filesystem, no
@@ -334,8 +406,8 @@ def _directional_referent(directional: str) -> tuple[str, str] | None:
     a token of `none` (the project/instance hasn't reached this referent
     yet — `commit_format.md` §Directional trailer); a token ending `:`
     (a bare `progress:`/`aside:`/`serves:` with no slug — on `Shukuba:` and
-    `Finish-line:` a malformed line `_unnamed_referent_refusal` refuses); or a token lowercasing to one
-    of `_DIRECTIONAL_SKIP_TOKENS` (a reading word with no colon, e.g.
+    `Finish-line:` a malformed line `_unnamed_referent_refusal` refuses); or a token lowercasing to
+    one of `_DIRECTIONAL_SKIP_TOKENS` (a reading word with no colon, e.g.
     `Shukuba: progress — x`). Otherwise `(form, token)`, the token returned
     verbatim as the first whitespace-delimited word after the colon — a
     dated station stem (`YYYY-MM-DD_migrate-scripts-to-tools`) comes back
@@ -367,14 +439,14 @@ class DirectionalResolution(Enum):
     UNCHECKABLE = auto()
 
 
-def _resolve_finish_line(repo: str, token: str) -> DirectionalResolution:
+def _resolve_finish_line(repo: str, token: str, *, files: Files) -> DirectionalResolution:
     """Does `Finish-line: <token>` name a real project? `RESOLVES` when
     `<repo>/system/projects/<token>/finish_line.md` is a file; `UNCHECKABLE` when
     `<repo>/system/projects/` itself does not exist (an external product
     repo, or a tree with no kensaiapp structure — the referent cannot be
     checked, not "wrong"); `MISSING` otherwise — including the recorded
-    incident this check exists for (`Agari: versioning`, as the trailer was then spelled, against a tree whose
-    only project is `doctrine`).
+    incident this check exists for (`Agari: versioning`, as the trailer was then spelled, against
+    a tree whose only project is `doctrine`).
 
     `token` is untrusted input (it rides in from a commit's own
     `--directional` string), so the candidate path is resolved and checked
@@ -382,20 +454,20 @@ def _resolve_finish_line(repo: str, token: str) -> DirectionalResolution:
     `..` or an embedded `/` must never let this reach outside that
     directory, even when a file of the same name happens to sit there."""
     projects_root = Path(repo) / "system" / "projects"
-    if not projects_root.is_dir():
+    if not files.is_dir(projects_root):
         return DirectionalResolution.UNCHECKABLE
-    projects_root = projects_root.resolve()
-    candidate = (projects_root / token / "finish_line.md").resolve()
+    projects_root = files.resolve(projects_root)
+    candidate = files.resolve(projects_root / token / "finish_line.md")
     if projects_root not in candidate.parents:
         return DirectionalResolution.MISSING
     return (
         DirectionalResolution.RESOLVES
-        if candidate.is_file()
+        if files.is_file(candidate)
         else DirectionalResolution.MISSING
     )
 
 
-def _resolve_michi(repo: str, token: str) -> DirectionalResolution:
+def _resolve_michi(repo: str, token: str, *, files: Files) -> DirectionalResolution:
     """Does `Michi: <token>` name a Way this instance has actually declared?
     `RESOLVES` when `<token>` appears as a `(slug: `<token>`)` marker on a
     **heading** line of `<repo>/system/michi.md`; `UNCHECKABLE` when the file
@@ -407,7 +479,7 @@ def _resolve_michi(repo: str, token: str) -> DirectionalResolution:
     declaration of its own."""
     michi_md = Path(repo) / "system" / "michi.md"
     try:
-        text = michi_md.read_text(encoding="utf-8")
+        text = files.read_text(michi_md)
     except OSError:
         return DirectionalResolution.UNCHECKABLE
     slugs = set(_MICHI_SLUG_RE.findall(text))
@@ -420,7 +492,7 @@ def _resolve_michi(repo: str, token: str) -> DirectionalResolution:
     )
 
 
-def _resolve_shukuba(repo: str, token: str) -> DirectionalResolution:
+def _resolve_shukuba(repo: str, token: str, *, files: Files) -> DirectionalResolution:
     """Does `Shukuba: <token>` name a real station of some project? `RESOLVES`
     when a `.md` file (never `README.md`) exists whose stem is `token`, or
     matches `<YYYY-MM-DD>_<token>`, under ANY project's `journey/shukuba/` —
@@ -456,19 +528,19 @@ def _resolve_shukuba(repo: str, token: str) -> DirectionalResolution:
     anything real and can never cause a read outside the tree; it is
     unreachable membership, not a path to resolve."""
     projects_root = Path(repo) / "system" / "projects"
-    if not projects_root.is_dir():
+    if not files.is_dir(projects_root):
         return DirectionalResolution.UNCHECKABLE
 
     accepted: set[str] = set()
-    for project_dir in projects_root.iterdir():
-        if not project_dir.is_dir():
+    for project_dir in files.iterdir(projects_root):
+        if not files.is_dir(project_dir):
             continue
         shukuba_root = project_dir / "journey" / "shukuba"
         for subdir in _SHUKUBA_LIFECYCLE_SUBDIRS:
             lifecycle_dir = shukuba_root / subdir if subdir else shukuba_root
-            if not lifecycle_dir.is_dir():
+            if not files.is_dir(lifecycle_dir):
                 continue
-            for md_file in lifecycle_dir.glob("*.md"):
+            for md_file in files.glob(lifecycle_dir, "*.md"):
                 if md_file.name == "README.md":
                     continue
                 stem = md_file.stem
@@ -497,7 +569,8 @@ def _unnamed_referent_refusal(directional: str) -> str | None:
     referent = "station" if form == "Shukuba" else "project"
     shape = "<YYYY-MM-DD>_<slug>" if form == "Shukuba" else "<project>"
     lines = [
-        f"commit_builder: refusing to commit — {form}: names no {referent}: {directional.strip()!r}.",
+        f"commit_builder: refusing to commit — {form}: names no {referent}: "
+        f"{directional.strip()!r}.",
         f"Write {form}: {shape} — progress: <how>, or — aside: <why>.",
     ]
     if form == "Shukuba":
@@ -508,7 +581,7 @@ def _unnamed_referent_refusal(directional: str) -> str | None:
     return "\n".join(lines)
 
 
-def _directional_refusal(repo: str, directional: str) -> str | None:
+def _directional_refusal(repo: str, directional: str, *, files: Files) -> str | None:
     """Whether a `--directional` line's referent should refuse the commit —
     mirroring `_staged_set_guard_refusal` / `_bump_refusal`'s house shape: a
     function returning the message to print, or `None` to proceed.
@@ -537,21 +610,21 @@ def _directional_refusal(repo: str, directional: str) -> str | None:
     form, token = parsed
 
     if form == "Finish-line":
-        resolution = _resolve_finish_line(repo, token)
+        resolution = _resolve_finish_line(repo, token, files=files)
         searched = f"system/projects/{token}/finish_line.md"
         ways_out = (
             "Ways out: check the project name is spelled correctly, or use "
             "one of the names under system/projects/."
         )
     elif form == "Michi":
-        resolution = _resolve_michi(repo, token)
+        resolution = _resolve_michi(repo, token, files=files)
         searched = f'system/michi.md, for a "(slug: `{token}`)" entry'
         ways_out = (
             "Ways out: check the slug is spelled correctly, or use one of "
             "the Ways declared in system/michi.md."
         )
     else:  # "Shukuba"
-        resolution = _resolve_shukuba(repo, token)
+        resolution = _resolve_shukuba(repo, token, files=files)
         searched = (
             "every project's journey/shukuba/ (its open root), "
             "journey/shukuba/trail/, and journey/shukuba/parked/"
@@ -645,13 +718,13 @@ def _advance_authorizer_for(actor: str | None, authorizer: str | None = None) ->
         ) from None
 
 
-def _read_frontmatter_semver(md: Path) -> str | None:
+def _read_frontmatter_semver(md: Path, *, files: Files) -> str | None:
     """Line-scan a file's `---` frontmatter block for its declared
     `version:` value. Returns `None` (never raises) when the file is absent,
     unreadable, has no frontmatter block, or the block carries no `version:`
     line — the caller treats every one of these as "unresolvable"."""
     try:
-        lines = md.read_text(encoding="utf-8").splitlines()
+        lines = files.read_text(md).splitlines()
     except OSError:
         return None
     if not lines or lines[0].strip() != "---":
@@ -667,7 +740,7 @@ def _read_frontmatter_semver(md: Path) -> str | None:
     return None
 
 
-def _pin_git_source(repo: str) -> tuple[str, str | None] | None:
+def _pin_git_source(repo: str, *, files: Files) -> tuple[str, str | None] | None:
     """Where a `git log` against `repo` should actually run: `(repo, None)` — unrestricted, at
     `HEAD` — when `repo` is not a pin, or `(source_host_root, source_head)` when it is, so the
     query never touches the pin's own directory, which is a plain copy of a git repo and not one
@@ -683,7 +756,7 @@ def _pin_git_source(repo: str) -> tuple[str, str | None] | None:
 
     Shared by `_skill_source_sha` and `_prompt_source_sha` — the only two callers that turn a
     resolved source root into somewhere `git log` can actually run."""
-    found = pin.of_core(Path(repo) / "core")
+    found = files.pin_of_core(Path(repo) / "core")
     if found is None:
         return (repo, None)
     if found.source_head is None:
@@ -691,7 +764,7 @@ def _pin_git_source(repo: str) -> tuple[str, str | None] | None:
     return (str(found.source_host_root), found.source_head)
 
 
-def _skill_source_sha(repo: str, skill_dir: Path) -> str | None:
+def _skill_source_sha(repo: str, skill_dir: Path, *, git: Git, files: Files) -> str | None:
     """The skill source's last-modifying commit — `git log -1 --format=%H --
     <skill_dir, repo-relative>` — full 40-char `%H`, never `%h` and never repo
     `HEAD`. `HEAD` changes on every commit regardless of the skill and would
@@ -711,15 +784,15 @@ def _skill_source_sha(repo: str, skill_dir: Path) -> str | None:
     Returns `None` (never raises) on any git failure — an uncommitted or nonexistent skill
     path is "unresolvable", not an error."""
     pathspec = os.path.relpath(skill_dir, repo) + "/"
-    source = _pin_git_source(repo)
+    source = _pin_git_source(repo, files=files)
     if source is None:
         return None
     git_repo, rev = source
-    cmd = ["git", "-C", git_repo, "log", "-1", "--format=%H"]
+    args = ["-C", git_repo, "log", "-1", "--format=%H"]
     if rev is not None:
-        cmd.append(rev)
-    cmd += ["--", pathspec]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+        args.append(rev)
+    args += ["--", pathspec]
+    result = git.capture(args)
     sha = result.stdout.strip()
     if result.returncode != 0 or not sha:
         return None
@@ -746,7 +819,7 @@ def instance_repo_root() -> Path:
 
 
 def resolve_skill_version(
-    skill_repo: str, skill_name: str | None = None
+    skill_repo: str, skill_name: str | None = None, *, git: Git, files: Files
 ) -> str | None:
     """Turn a producing skill into its `Skill-Version:` trailer value
     `<name>@<semver> <sha>`, or `None`. All file-read and git-subprocess work
@@ -781,20 +854,20 @@ def resolve_skill_version(
     if skill_name is None:
         return None
     name = skill_name
-    resolution = skill_path.resolve_skill_dir(skill_repo, name)
+    resolution = files.resolve_skill_dir(skill_repo, name)
     if resolution.status != skill_path.FOUND:
         return None
     skill_md = resolution.path / "SKILL.md"
-    semver = _read_frontmatter_semver(skill_md)
+    semver = _read_frontmatter_semver(skill_md, files=files)
     if semver is None:
         return None
-    sha = _skill_source_sha(skill_repo, resolution.path)
+    sha = _skill_source_sha(skill_repo, resolution.path, git=git, files=files)
     if sha is None:
         return None
     return f"{name}@{semver} {sha}"
 
 
-def _prompt_source_sha(repo: str, prompt_md: Path) -> str | None:
+def _prompt_source_sha(repo: str, prompt_md: Path, *, git: Git, files: Files) -> str | None:
     """The prompt file's last-modifying commit — `git log -1 --format=%H --
     <prompt_md, repo-relative>`. `_skill_source_sha`'s twin, and the only place
     the two paths differ: a prompt is a **file** where a skill is a directory.
@@ -803,15 +876,15 @@ def _prompt_source_sha(repo: str, prompt_md: Path) -> str | None:
     a raise on any git failure, and the same `_pin_git_source` redirect when
     `repo` is a pin rather than the git repo itself."""
     pathspec = os.path.relpath(prompt_md, repo)
-    source = _pin_git_source(repo)
+    source = _pin_git_source(repo, files=files)
     if source is None:
         return None
     git_repo, rev = source
-    cmd = ["git", "-C", git_repo, "log", "-1", "--format=%H"]
+    args = ["-C", git_repo, "log", "-1", "--format=%H"]
     if rev is not None:
-        cmd.append(rev)
-    cmd += ["--", pathspec]
-    result = subprocess.run(cmd, capture_output=True, text=True)
+        args.append(rev)
+    args += ["--", pathspec]
+    result = git.capture(args)
     sha = result.stdout.strip()
     if result.returncode != 0 or not sha:
         return None
@@ -819,7 +892,7 @@ def _prompt_source_sha(repo: str, prompt_md: Path) -> str | None:
 
 
 def resolve_prompt_version(
-    prompt_repo: str, prompt_name: str | None = None
+    prompt_repo: str, prompt_name: str | None = None, *, git: Git, files: Files
 ) -> str | None:
     """Turn a prompt a session read into its `Prompt-Version:` trailer value
     `<name>@<semver> <sha>`, or `None`. The sibling of
@@ -856,22 +929,22 @@ def resolve_prompt_version(
         skill_name, _, prompt = name.partition("/")
         if not prompt or "/" in prompt:
             return None
-        resolution = skill_path.resolve_skill_dir(prompt_repo, skill_name)
+        resolution = files.resolve_skill_dir(prompt_repo, skill_name)
         if resolution.status != skill_path.FOUND:
             return None
         prompt_md = resolution.path / "prompts" / f"{prompt}.md"
     else:
         prompt_md = Path(prompt_repo) / "core" / "prompts" / f"{name}.md"
-    semver = _read_frontmatter_semver(prompt_md)
+    semver = _read_frontmatter_semver(prompt_md, files=files)
     if semver is None:
         return None
-    sha = _prompt_source_sha(prompt_repo, prompt_md)
+    sha = _prompt_source_sha(prompt_repo, prompt_md, git=git, files=files)
     if sha is None:
         return None
     return f"{name}@{semver} {sha}"
 
 
-def _read_comment_marker_semver(js: Path) -> str | None:
+def _read_comment_marker_semver(js: Path, *, files: Files) -> str | None:
     """Line-scan a saved Workflow script for its `// Version: x.y.z` marker.
 
     The sibling of `_read_frontmatter_semver`, and a separate function rather
@@ -890,7 +963,7 @@ def _read_comment_marker_semver(js: Path) -> str | None:
     carries no marker — every one of which the caller treats as
     "unresolvable"."""
     try:
-        lines = js.read_text(encoding="utf-8").splitlines()
+        lines = files.read_text(js).splitlines()
     except OSError:
         return None
     for line in lines:
@@ -900,15 +973,14 @@ def _read_comment_marker_semver(js: Path) -> str | None:
     return None
 
 
-def _workflow_source_sha(repo: str, name: str) -> str | None:
+def _workflow_source_sha(repo: str, name: str, *, git: Git) -> str | None:
     """The workflow's last-modifying commit — `git log -1 --format=%H --
     .claude/workflows/<name>.js`. The third of the trio, and the same contract
     as the other two: full 40-char `%H`, never repo `HEAD` (which moves on
     every commit and carries no drift signal), and `None` rather than a raise
     on any git failure."""
-    result = subprocess.run(
-        ["git", "-C", repo, "log", "-1", "--format=%H", "--", f".claude/workflows/{name}.js"],
-        capture_output=True, text=True,
+    result = git.capture(
+        ["-C", repo, "log", "-1", "--format=%H", "--", f".claude/workflows/{name}.js"]
     )
     sha = result.stdout.strip()
     if result.returncode != 0 or not sha:
@@ -917,7 +989,7 @@ def _workflow_source_sha(repo: str, name: str) -> str | None:
 
 
 def resolve_workflow_version(
-    workflow_repo: str, workflow_name: str | None = None
+    workflow_repo: str, workflow_name: str | None = None, *, git: Git, files: Files
 ) -> str | None:
     """Turn the saved Workflow script that drove a run into its
     `Workflow-Version:` trailer value `<name>@<semver> <sha>`, or `None`.
@@ -948,10 +1020,10 @@ def resolve_workflow_version(
         return None
     name = workflow_name
     workflow_js = Path(workflow_repo) / ".claude" / "workflows" / f"{name}.js"
-    semver = _read_comment_marker_semver(workflow_js)
+    semver = _read_comment_marker_semver(workflow_js, files=files)
     if semver is None:
         return None
-    sha = _workflow_source_sha(workflow_repo, name)
+    sha = _workflow_source_sha(workflow_repo, name, git=git)
     if sha is None:
         return None
     return f"{name}@{semver} {sha}"
@@ -1123,7 +1195,7 @@ def build_message(
     raise ValueError(f"unknown op {op!r} — expected 'commit', 'merge', or 'advance'")
 
 
-def _run_git_rm(repo: str, paths: list[str]) -> int:
+def _run_git_rm(repo: str, paths: list[str], *, git: Git) -> int:
     """Stage a removal via `git -C <repo> rm` — the `-C` form, never `cd
     <repo> && git rm`. A `cd <dir> && git ...` compound trips the harness's
     "cd-then-git can run untrusted hooks" guard and halts an autonomous run;
@@ -1131,15 +1203,15 @@ def _run_git_rm(repo: str, paths: list[str]) -> int:
     allow-listed `python3 commit_builder.py` call with nothing to improvise."""
     if not paths:
         return 0
-    return subprocess.run(["git", "-C", repo, "rm", *paths]).returncode
+    return git.run(["-C", repo, "rm", *paths])
 
 
-def _run_git_add(repo: str, paths: list[str]) -> int:
+def _run_git_add(repo: str, paths: list[str], *, git: Git) -> int:
     """Stage additions/modifications via `git -C <repo> add` — the `-C` form,
     for the same guard-avoidance reason as `_run_git_rm`."""
     if not paths:
         return 0
-    return subprocess.run(["git", "-C", repo, "add", *paths]).returncode
+    return git.run(["-C", repo, "add", *paths])
 
 
 _ONLY_HELP = (
@@ -1171,22 +1243,22 @@ def _only_refusal(
 
 def _run_git_commit(
     repo: str, message: str, allow_empty: bool = False, verbatim: bool = False,
-    only_paths: Sequence[str] = (),
+    only_paths: Sequence[str] = (), *, git: Git,
 ) -> int:
-    cmd = ["git", "-C", repo, "commit", "-m", message]
+    args = ["-C", repo, "commit", "-m", message]
     if allow_empty:
-        cmd.append("--allow-empty")
+        args.append("--allow-empty")
     if verbatim:
-        cmd.append(_VERBATIM_CLEANUP)
+        args.append(_VERBATIM_CLEANUP)
     if only_paths:
         # `git commit --only -- <paths>` builds the commit from HEAD plus those paths on a
         # temporary index, runs the hooks on it, and updates the real index for those paths
         # alone. Not `commit-tree`, which would skip the `commit-msg` hook.
-        cmd += ["--only", "--", *only_paths]
-    return subprocess.run(cmd).returncode
+        args += ["--only", "--", *only_paths]
+    return git.run(args)
 
 
-def _read_staged_paths(repo: str) -> list[str]:
+def _read_staged_paths(repo: str, *, git: Git) -> list[str]:
     """The full staged set at commit time, with rename detection off — a
     staged rename shows as its two halves (the deletion of the old path and
     the addition of the new), each checked independently by the guard
@@ -1202,23 +1274,17 @@ def _read_staged_paths(repo: str) -> list[str]:
     declared commit is refused — with a message naming a path that does not
     exist and a `--staged` remedy that cannot work. `-z` emits raw path
     bytes, which is what the caller declared."""
-    result = subprocess.run(
-        ["git", "-C", repo, "diff", "--cached", "--name-only", "--no-renames", "-z"],
-        capture_output=True, text=True,
-    )
+    result = git.capture(["-C", repo, "diff", "--cached", "--name-only", "--no-renames", "-z"])
     return [path for path in result.stdout.split("\0") if path]
 
 
-def _repo_prefix(repo: str) -> str:
+def _repo_prefix(repo: str, *, git: Git) -> str:
     """Where `repo` sits inside its work tree — `products/demo/` for a product held inside the
     instance repo, `""` at the root. `git -C <repo> add x` resolves `x` against `repo`, but
     `_read_staged_paths` reads the index from the root, so a declaration is read through this
     prefix before it is compared; without it every commit made with `--repo` at a subdirectory
     is refused for paths it declared."""
-    result = subprocess.run(
-        ["git", "-C", repo, "rev-parse", "--show-prefix"], capture_output=True, text=True,
-    )
-    return result.stdout.strip()
+    return git.capture(["-C", repo, "rev-parse", "--show-prefix"]).stdout.strip()
 
 
 def _covers(declared: str, staged_path: str) -> bool:
@@ -1238,7 +1304,7 @@ def _covers(declared: str, staged_path: str) -> bool:
 
 
 def _staged_set_guard_refusal(
-    repo: str, add_paths: list[str], rm_paths: list[str], staged_paths: list[str]
+    repo: str, add_paths: list[str], rm_paths: list[str], staged_paths: list[str], *, git: Git
 ) -> str | None:
     """Refuse the commit unless every staged path is covered by what the
     caller declared (--add ∪ --rm ∪ --staged) and every --staged
@@ -1247,8 +1313,8 @@ def _staged_set_guard_refusal(
     proceed. Called after staging (`_run_git_rm`/`_run_git_add`) and before
     `_run_git_commit` — it sees the final staged set, and performs no
     rollback of its own: the caller's staging stands exactly as found."""
-    staged = _read_staged_paths(repo)
-    prefix = _repo_prefix(repo)
+    staged = _read_staged_paths(repo, git=git)
+    prefix = _repo_prefix(repo, git=git)
     declared = [prefix + d for d in (*add_paths, *rm_paths, *staged_paths)]
     uncovered = [p for p in staged if not any(_covers(d, p) for d in declared)]
     unmatched = [d for d in staged_paths if not any(_covers(prefix + d, p) for p in staged)]
@@ -1302,16 +1368,14 @@ _INSTANCE_IDENTITY = "kensaiapp.md"
 KENSAIAPP_LAYERS = ("core", ".claude", "skills", "system")
 
 
-def _work_tree_root(repo: str) -> Path:
+def _work_tree_root(repo: str, *, git: Git) -> Path:
     """The top of the work tree `repo` sits in — `repo` itself when git cannot
     say, which then reads as no instance rather than raising."""
-    result = subprocess.run(
-        ["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-    )
+    result = git.capture(["-C", repo, "rev-parse", "--show-toplevel"])
     return Path(result.stdout.strip()) if result.returncode == 0 else Path(repo)
 
 
-def _is_kensaiapp_path(repo: str, path: str) -> bool:
+def _is_kensaiapp_path(repo: str, path: str, *, git: Git, files: Files) -> bool:
     """Is `path` — relative to the work tree's top, as git's diffs name it —
     one of kensaiapp's own artifacts, the only files whose marker the branch
     guard, `merge --bump` and `markers --base` judge? True when the work tree
@@ -1324,7 +1388,7 @@ def _is_kensaiapp_path(repo: str, path: str) -> bool:
     (`_repo_prefix`); read there, an instance looked like a product and its
     markers went unguarded. The path is normalised first, so
     `core/../products/x` is judged where it lands."""
-    if not (_work_tree_root(repo) / _INSTANCE_IDENTITY).is_file():
+    if not files.is_file(_work_tree_root(repo, git=git) / _INSTANCE_IDENTITY):
         return False
     parts = Path(os.path.normpath(path)).parts
     return parts[:1] in {(layer,) for layer in KENSAIAPP_LAYERS}
@@ -1388,19 +1452,8 @@ def _locate_plugin_marker(text: str) -> tuple[str, int, str] | None:
     return "plugin", text.count("\n", 0, start), text[start:end]
 
 
-def _read_marker_text(path: Path) -> str:
-    """The whole text of the file at `path`, decoded as UTF-8. Raises `OSError`
-    for a file that is absent or cannot be read, and `UnicodeDecodeError` for
-    bytes that are not UTF-8.
-
-    The default newline handling is kept on purpose: it turns `\\r\\n` into
-    `\\n`, so a CRLF frontmatter block still closes on a bare `---`. Not
-    `_read_body_file`, which opens with `newline=""` and would keep the `\\r`."""
-    return path.read_text(encoding="utf-8")
-
-
 def _locate_marker(
-    path: Path, *, read_marker_text: Callable[[Path], str] = _read_marker_text,
+    path: Path, *, read_marker_text: Callable[[Path], str],
 ) -> tuple[str, int, str] | None:
     """`(form, line index, semver)` of a file's live version marker, or None
     when it carries none — an absent file, an unreadable one, and one with no
@@ -1455,10 +1508,12 @@ def _locate_marker(
     return None
 
 
-def _read_marker_semver(path: Path) -> tuple[str, str] | None:
+def _read_marker_semver(
+    path: Path, *, read_marker_text: Callable[[Path], str]
+) -> tuple[str, str] | None:
     """`(form, semver)` — `_locate_marker` without the line index, for callers
     that only need to know whether the marker is readable and what it says."""
-    located = _locate_marker(path)
+    located = _locate_marker(path, read_marker_text=read_marker_text)
     return None if located is None else (located[0], located[2])
 
 
@@ -1466,7 +1521,7 @@ def _markers_report(paths: list[str], *, read_marker_text: Callable[[Path], str]
     """One line per `path`, in the order given — straight out of
     `_locate_marker`, never re-derived. An absent, unreadable, or
     marker-less path is answered `<path>: no marker`, the same shape
-    `_locate_marker` already gives all three (its own docstring, `:1035`):
+    `_locate_marker` already gives all three (its own docstring):
     a question about a file's marker gets an answer, not a traceback."""
     lines = []
     for path in paths:
@@ -1490,50 +1545,55 @@ class UnknownRefError(ValueError):
     """`ref` given to `markers --base` does not resolve in the repo — a
     caller mistake (a typo, a deleted branch), not a file's absence. Raised
     by `_locate_marker_at_ref` so its caller prints a clean refusal naming
-    `ref` (per `_rev`'s own resolve-or-None shape, `:1218`), never a raw git
+    `ref` (per `_rev`'s own resolve-or-None shape), never a raw git
     failure surfacing as a traceback."""
 
 
-def _locate_marker_at_ref(repo: str, path: str, ref: str) -> tuple[str, int, str] | None:
-    """`_locate_marker`'s answer for `path` **as it stood at** `ref` — read
-    the blob at `<ref>:<path>` to a temp file and resolve it there, through
-    `_locate_marker` itself, never re-derived.
+def _locate_marker_at_ref(
+    repo: str, path: str, ref: str, *, git: Git
+) -> tuple[str, int, str] | None:
+    """`_locate_marker`'s answer for `path` **as it stood at** `ref` — the
+    blob at `<ref>:<path>`, decoded as a file of that name is
+    (`_blob_text`) and resolved through `_locate_marker` itself, never
+    re-derived.
 
     A path that did not exist at `ref` (or whose blob git cannot read there)
     answers `None`, the same "no marker" shape `_locate_marker` gives an
-    absent file today (`:1035-1037`) — a question about the past gets an
-    answer, not a traceback. `ref` failing to resolve in `repo` at all is
-    the different failure `UnknownRefError` names."""
-    if _rev(repo, ref) is None:
+    absent file — a question about the past gets an answer, not a traceback. `ref` failing to
+    resolve in `repo` at all is the different failure `UnknownRefError` names."""
+    if _rev(repo, ref, git=git) is None:
         raise UnknownRefError(
             f"unknown ref {ref!r} does not resolve in {repo!r} — refusing "
             "to answer a marker as of a commit that isn't there"
         )
-    blob = subprocess.run(
-        ["git", "-C", repo, "show", f"{ref}:{path}"],
-        capture_output=True,
-    )
-    if blob.returncode != 0:
+    blob = _blob_at_ref(repo, path, ref, git=git)
+    if blob is None:
         return None
-    with tempfile.TemporaryDirectory() as tmp_dir:
-        tmp_path = Path(tmp_dir) / Path(path).name
-        tmp_path.write_bytes(blob.stdout)
-        return _locate_marker(tmp_path)
+    return _locate_marker(Path(path), read_marker_text=lambda _: _blob_text(blob))
 
 
-def _changed_paths(repo: str, ref: str) -> list[str]:
+def _blob_at_ref(repo: str, path: str, ref: str, *, git: Git) -> bytes | None:
+    """The bytes of the blob at `<ref>:<path>`, or `None` when git cannot read a blob there."""
+    return git.bytes_or_none(["-C", repo, "show", f"{ref}:{path}"])
+
+
+def _blob_text(blob: bytes) -> str:
+    """`blob` decoded exactly as `Files.read_text` decodes a file: UTF-8, with the same
+    newline translation, so `\\r\\n` and `\\r` read as `\\n`. Raises `UnicodeDecodeError` for
+    bytes that are not UTF-8."""
+    return io.TextIOWrapper(io.BytesIO(blob), encoding="utf-8").read()
+
+
+def _changed_paths(repo: str, ref: str, *, git: Git) -> list[str]:
     """Every path that differs between `ref` and the working tree in `repo`
     — added, modified or deleted since `ref`, repo-relative, in git's own
-    order. **Never `--cached`** (unlike the staged-set guard's read at
-    `:956`): a branch's own moved marker must be caught whether the edit is
+    order. **Never `--cached`** (unlike the staged-set guard's read,
+    `_read_staged_paths`): a branch's own moved marker must be caught whether the edit is
     staged or not, since `git diff <ref>` (no `--cached`) already folds the
     index and the working tree together against an arbitrary ref. An
     untracked file is not part of this set until it is staged — a git
     property, not a choice this function makes."""
-    result = subprocess.run(
-        ["git", "-C", repo, "diff", ref, "--name-only", "--no-renames", "-z"],
-        capture_output=True, text=True,
-    )
+    result = git.capture(["-C", repo, "diff", ref, "--name-only", "--no-renames", "-z"])
     return [path for path in result.stdout.split("\0") if path]
 
 
@@ -1545,7 +1605,7 @@ def _marker_pair(located: tuple[str, int, str] | None) -> tuple[str, str] | None
 
 
 def _moved_markers(
-    repo: str, ref: str
+    repo: str, ref: str, *, git: Git, files: Files
 ) -> list[tuple[str, tuple[str, str] | None, tuple[str, str] | None]]:
     """`(path, base, now)` for every path in `_changed_paths(repo, ref)`
     whose marker's `(form, semver)` differs between `ref` and the working
@@ -1556,17 +1616,17 @@ def _moved_markers(
     `_locate_marker_at_ref`'s own per-path check — `_changed_paths` would
     otherwise answer "nothing changed" against a ref git itself refused,
     which is a wrong answer, not a caught one."""
-    if _rev(repo, ref) is None:
+    if _rev(repo, ref, git=git) is None:
         raise UnknownRefError(
             f"unknown ref {ref!r} does not resolve in {repo!r} — refusing "
             "to compare markers against a commit that isn't there"
         )
     moved = []
-    for path in _changed_paths(repo, ref):
-        if not _is_kensaiapp_path(repo, path):
+    for path in _changed_paths(repo, ref, git=git):
+        if not _is_kensaiapp_path(repo, path, git=git, files=files):
             continue
-        base = _marker_pair(_locate_marker_at_ref(repo, path, ref))
-        now = _marker_pair(_locate_marker(Path(repo) / path))
+        base = _marker_pair(_locate_marker_at_ref(repo, path, ref, git=git))
+        now = _marker_pair(_locate_marker(Path(repo) / path, read_marker_text=files.read_text))
         if base != now:
             moved.append((path, base, now))
     return moved
@@ -1576,11 +1636,11 @@ def _semver_or_no_marker(pair: tuple[str, str] | None) -> str:
     return "no marker" if pair is None else pair[1]
 
 
-def _moved_markers_report(repo: str, ref: str) -> tuple[str, int]:
+def _moved_markers_report(repo: str, ref: str, *, git: Git, files: Files) -> tuple[str, int]:
     """The `markers --base <ref>` report text and exit code — non-zero when
     at least one marker moved, so a gate reads the exit code rather than
     parsing the text (Reached-when 1-2)."""
-    moved = _moved_markers(repo, ref)
+    moved = _moved_markers(repo, ref, git=git, files=files)
     if not moved:
         return "", 0
     lines = [
@@ -1627,7 +1687,7 @@ def _rewritten_marker(
     return "\n".join(lines)
 
 
-def _neutrality_hits(repo: str, path: str, text: str) -> bool:
+def _neutrality_hits(repo: str, path: str, text: str, *, git: Git, files: Files) -> bool:
     """Whether the vendor-neutrality check would report `text` written into
     `path`: a journey artifact's dated stem, or a path into one of this
     instance's projects — the two kinds it decides from `repo` alone. A file
@@ -1637,7 +1697,7 @@ def _neutrality_hits(repo: str, path: str, text: str) -> bool:
     path = os.path.normpath(path)
     if not path.startswith(check_vendor_neutrality.ROOTS):
         return False
-    real_names = check_vendor_neutrality._real_project_names(_work_tree_root(repo))
+    real_names = files.real_project_names(_work_tree_root(repo, git=git))
     return bool(check_vendor_neutrality.scan_text(path, text, real_names))
 
 
@@ -1645,7 +1705,9 @@ def _version_note(
     repo: str,
     path: str,
     description: str,
-    reported: Callable[[str, str, str], bool] = _neutrality_hits,
+    *,
+    reported: Callable[[str, str, str], bool],
+    git: Git,
 ) -> str:
     """The note a shell bump writes after `# Version: x.y.z —`: the merge's
     description, whitespace-collapsed, less every ` — `-separated segment the
@@ -1662,7 +1724,7 @@ def _version_note(
     `core/githooks/` and the neutrality check went red on `main`; the note is
     derived here so no description can put one there."""
     note = " ".join(description.split())
-    top_path = _repo_prefix(repo) + path
+    top_path = _repo_prefix(repo, git=git) + path
     kept = [part for part in note.split(" — ") if not reported(repo, top_path, part)]
     if kept or not note:
         return " — ".join(kept)
@@ -1692,7 +1754,9 @@ def _split_bump(spec: str) -> tuple[str, str]:
     return path, level
 
 
-def _bump_refusal(repo: str, specs: list[str], branch: str | None = None) -> str | None:
+def _bump_refusal(
+    repo: str, specs: list[str], branch: str | None = None, *, git: Git, files: Files
+) -> str | None:
     """Every reason a `--bump` cannot be applied, checked BEFORE the merge runs
     so a bad spec never leaves a half-done merge in the target worktree.
     Returns the refusal text, or None when every spec is usable.
@@ -1708,7 +1772,7 @@ def _bump_refusal(repo: str, specs: list[str], branch: str | None = None) -> str
                 f"  {spec} — expected <path>=<level>, level one of {list(BUMP_LEVELS)}"
             )
             continue
-        if not _is_kensaiapp_path(repo, _repo_prefix(repo) + path):
+        if not _is_kensaiapp_path(repo, _repo_prefix(repo, git=git) + path, git=git, files=files):
             problems.append(
                 f"  {spec} — not a kensaiapp artifact: a marker --bump moves "
                 "sits under core/, .claude/, skills/ or system/ of an instance "
@@ -1716,10 +1780,10 @@ def _bump_refusal(repo: str, specs: list[str], branch: str | None = None) -> str
                 "content, set by the change that needs it"
             )
             continue
-        marker = _read_marker_semver(Path(repo) / path)
-        if marker is None and branch is not None and not (Path(repo) / path).exists():
+        marker = _read_marker_semver(Path(repo) / path, read_marker_text=files.read_text)
+        if marker is None and branch is not None and not files.exists(Path(repo) / path):
             try:
-                at_branch = _locate_marker_at_ref(repo, path, branch)
+                at_branch = _locate_marker_at_ref(repo, path, branch, git=git)
             except UnknownRefError:
                 at_branch = None  # an unresolvable branch reads as no marker: refused below
             marker = None if at_branch is None else (at_branch[0], at_branch[2])
@@ -1743,7 +1807,9 @@ def _bump_refusal(repo: str, specs: list[str], branch: str | None = None) -> str
     )
 
 
-def _apply_bumps(repo: str, specs: list[str], description: str = "") -> int:
+def _apply_bumps(
+    repo: str, specs: list[str], description: str = "", *, git: Git, files: Files
+) -> int:
     """Move each named file's marker one level up and stage it, so the bump
     lands inside the merge commit. Callers validate with `_bump_refusal`
     first; anything unusable here is a bug, not a user error.
@@ -1760,49 +1826,40 @@ def _apply_bumps(repo: str, specs: list[str], description: str = "") -> int:
     for spec in specs:
         path, level = _split_bump(spec)
         target = Path(repo) / path
-        located = _locate_marker(target)
+        located = _locate_marker(target, read_marker_text=files.read_text)
         assert located is not None  # guaranteed by _bump_refusal
         form, index, current = located
-        target.write_text(
-            _rewritten_marker(
-                target.read_text(encoding="utf-8"),
-                form, index, current, _bumped(current, level),
-                _version_note(repo, path, description),
-            ),
-            encoding="utf-8",
+        note = _version_note(
+            repo, path, description,
+            reported=functools.partial(_neutrality_hits, git=git, files=files), git=git,
         )
-    return _run_git_add(repo, [path for path, _ in map(_split_bump, specs)])
+        files.write_text(
+            target,
+            _rewritten_marker(
+                files.read_text(target), form, index, current, _bumped(current, level), note
+            ),
+        )
+    return _run_git_add(repo, [path for path, _ in map(_split_bump, specs)], git=git)
 
 
-def _rev(repo: str, rev: str) -> str | None:
+def _rev(repo: str, rev: str, *, git: Git) -> str | None:
     """The commit `rev` resolves to in `repo`, or None when it does not
     resolve. Never raises — an absent `MERGE_HEAD` and a deleted branch are
     both "no answer", which is what every caller here branches on."""
-    result = subprocess.run(
-        ["git", "-C", repo, "rev-parse", "-q", "--verify", f"{rev}^{{commit}}"],
-        capture_output=True, text=True,
-    )
+    result = git.capture(["-C", repo, "rev-parse", "-q", "--verify", f"{rev}^{{commit}}"])
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _current_branch(repo: str) -> str | None:
+def _current_branch(repo: str, *, git: Git) -> str | None:
     """The checked-out branch name, or ``None`` for a detached head/failure."""
-    result = subprocess.run(
-        ["git", "-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD"],
-        capture_output=True,
-        text=True,
-    )
+    result = git.capture(["-C", repo, "symbolic-ref", "--quiet", "--short", "HEAD"])
     return result.stdout.strip() if result.returncode == 0 else None
 
 
-def _merge_base(repo: str, base: str) -> str | None:
+def _merge_base(repo: str, base: str, *, git: Git) -> str | None:
     """Where this branch left `base` — the commit its own edits are measured from, or `None` when
     the two share no history (a repo outside the landing convention)."""
-    result = subprocess.run(
-        ["git", "-C", repo, "merge-base", base, "HEAD"],
-        capture_output=True,
-        text=True,
-    )
+    result = git.capture(["-C", repo, "merge-base", base, "HEAD"])
     return result.stdout.strip() if result.returncode == 0 and result.stdout.strip() else None
 
 
@@ -1828,15 +1885,9 @@ def _parse_name_status(output: str) -> list[tuple[str, str, str | None]] | None:
     return changes
 
 
-def _branch_changes(repo: str, ref: str) -> list[tuple[str, str, str | None]]:
+def _branch_changes(repo: str, ref: str, *, git: Git) -> list[tuple[str, str, str | None]]:
     """Return ``(status, old_path, new_path)`` changes with rename identity preserved."""
-    result = subprocess.run(
-        [
-            "git", "-C", repo, "diff", ref, "--name-status", "--find-renames", "-z",
-        ],
-        capture_output=True,
-        text=True,
-    )
+    result = git.capture(["-C", repo, "diff", ref, "--name-status", "--find-renames", "-z"])
     if result.returncode != 0:
         return []
     return _parse_name_status(result.stdout) or []
@@ -1861,11 +1912,11 @@ class GitBranchObserver:
     committed objects only. A plain class, the port the check is given: a test passes a subclass
     that forwards to it. Each answer is ``None`` when Git could not give one."""
 
-    @staticmethod
-    def _git(repo: str, *args: str) -> bytes | None:
-        result = subprocess.run(["git", "--literal-pathspecs", "-C", repo, *args],
-                                capture_output=True)
-        return result.stdout if result.returncode == 0 else None
+    def __init__(self, git: Git) -> None:
+        self._git_port = git
+
+    def _git(self, repo: str, *args: str) -> bytes | None:
+        return self._git_port.bytes_or_none(["--literal-pathspecs", "-C", repo, *args])
 
     def changes(
         self, repo: str, base: str, branch: str
@@ -2021,16 +2072,12 @@ class CopyCheck(Enum):
     UNRESOLVABLE = auto()
 
 
-def _git_bytes(args: list[str], stdin: bytes | None = None) -> bytes | None:
-    """Raw stdout of one git call, or ``None`` when git exited non-zero."""
-    result = subprocess.run(["git", *args], input=stdin, capture_output=True)
-    return result.stdout if result.returncode == 0 else None
-
-
-def _blob_ids_at(source_repo: str, commit_sha: str) -> set[str] | None:
+def _blob_ids_at(source_repo: str, commit_sha: str, *, git: Git) -> set[str] | None:
     """Every blob id in `commit_sha`'s tree, at any path, or ``None`` when the source's path or
     commit does not resolve."""
-    listing = _git_bytes(["-C", source_repo, "ls-tree", "-r", "-z", "--full-tree", commit_sha])
+    listing = git.bytes_or_none(
+        ["-C", source_repo, "ls-tree", "-r", "-z", "--full-tree", commit_sha]
+    )
     if listing is None:
         return None
     ids: set[str] = set()
@@ -2042,7 +2089,9 @@ def _blob_ids_at(source_repo: str, commit_sha: str) -> set[str] | None:
     return ids
 
 
-def _source_holds(file_bytes: bytes, source_repo: str, commit_sha: str) -> bool | None:
+def _source_holds(
+    file_bytes: bytes, source_repo: str, commit_sha: str, *, git: Git
+) -> bool | None:
     """Whether a blob at `commit_sha` in `source_repo` equals `file_bytes`; ``None`` when the
     source does not resolve.
 
@@ -2050,10 +2099,10 @@ def _source_holds(file_bytes: bytes, source_repo: str, commit_sha: str) -> bool 
     clean filter or line-ending conversion alters the bytes — then confirms by reading the blob
     back, so the verdict rests on the bytes and never on the hash alone.
     """
-    blob_ids = _blob_ids_at(source_repo, commit_sha)
+    blob_ids = _blob_ids_at(source_repo, commit_sha, git=git)
     if blob_ids is None:
         return None
-    hashed = _git_bytes(
+    hashed = git.bytes_or_none(
         ["-C", source_repo, "hash-object", "--no-filters", "--stdin"], stdin=file_bytes
     )
     if hashed is None:
@@ -2061,11 +2110,11 @@ def _source_holds(file_bytes: bytes, source_repo: str, commit_sha: str) -> bool 
     blob_id = hashed.decode().strip()
     if blob_id not in blob_ids:
         return False
-    return _git_bytes(["-C", source_repo, "cat-file", "blob", blob_id]) == file_bytes
+    return git.bytes_or_none(["-C", source_repo, "cat-file", "blob", blob_id]) == file_bytes
 
 
 def _check_copy(
-    file_bytes: bytes, copy_sources: Sequence[tuple[str, str]]
+    file_bytes: bytes, copy_sources: Sequence[tuple[str, str]], *, git: Git
 ) -> tuple[CopyCheck, tuple[str, str] | None]:
     """Judge a file's bytes against the declared `(source_repo, commit_sha)` pairs.
 
@@ -2075,7 +2124,7 @@ def _check_copy(
     """
     unresolved: tuple[str, str] | None = None
     for source in copy_sources:
-        held = _source_holds(file_bytes, *source)
+        held = _source_holds(file_bytes, *source, git=git)
         if held:
             return CopyCheck.MATCHED, None
         if held is None and unresolved is None:
@@ -2085,14 +2134,81 @@ def _check_copy(
     return CopyCheck.NO_MATCH, None
 
 
-def _staged_bytes(repo: str, path: str) -> bytes | None:
+def _staged_bytes(repo: str, path: str, *, git: Git) -> bytes | None:
     """The bytes `path` carries in the index — what the commit lands — or ``None`` when the index
     holds no blob for it."""
-    return _git_bytes(["-C", repo, "cat-file", "blob", f":{path}"])
+    return git.bytes_or_none(["-C", repo, "cat-file", "blob", f":{path}"])
+
+
+class GitMarkerObserver:
+    """What the branch marker guard learns from the repository and its working tree. A plain
+    class: its methods are the port the guard is handed and their bodies the real adapter, which
+    reaches git and the disk through the two ports it is built with."""
+
+    def __init__(self, git: Git, files: Files) -> None:
+        self._git = git
+        self._files = files
+
+    def current_branch(self, repo: str) -> str | None:
+        return _current_branch(repo, git=self._git)
+
+    def resolves(self, repo: str, revision: str) -> bool:
+        return _rev(repo, revision, git=self._git) is not None
+
+    def merge_base(self, repo: str, base: str) -> str | None:
+        return _merge_base(repo, base, git=self._git)
+
+    def changes(self, repo: str, ref: str) -> list[tuple[str, str, str | None]]:
+        return _branch_changes(repo, ref, git=self._git)
+
+    def is_kensaiapp_path(self, repo: str, path: str) -> bool:
+        return _is_kensaiapp_path(repo, path, git=self._git, files=self._files)
+
+    def marker_at_ref(self, repo: str, path: str, ref: str) -> tuple[str, str] | None:
+        return _marker_pair(_locate_marker_at_ref(repo, path, ref, git=self._git))
+
+    def marker_in_tree(self, repo: str, path: str) -> tuple[str, str] | None:
+        return _read_marker_semver(Path(repo) / path, read_marker_text=self._files.read_text)
+
+    def text_at_ref(self, repo: str, path: str, ref: str) -> str | None:
+        """The text of `<ref>:<path>`, decoded as a file of the working tree is; `None` when the
+        path is absent at `ref` or its bytes are not UTF-8."""
+        blob = _blob_at_ref(repo, path, ref, git=self._git)
+        if blob is None:
+            return None
+        try:
+            return _blob_text(blob)
+        except UnicodeDecodeError:
+            return None
+
+    def text_in_tree(self, repo: str, path: str) -> str | None:
+        """The text of the working-tree file; `None` when it cannot be read or is not UTF-8."""
+        try:
+            return self._files.read_text(Path(repo) / path)
+        except (OSError, UnicodeDecodeError):
+            return None
+
+    def staged_bytes(self, repo: str, path: str) -> bytes | None:
+        return _staged_bytes(repo, path, git=self._git)
+
+    def copy_check(
+        self, file_bytes: bytes, copy_sources: Sequence[tuple[str, str]]
+    ) -> tuple[CopyCheck, tuple[str, str] | None]:
+        return _check_copy(file_bytes, copy_sources, git=self._git)
+
+    def is_file(self, path: Path) -> bool:
+        return self._files.is_file(path)
 
 
 def _added_file_violation(
-    path: str, version: str, file_bytes: bytes | None, copy_sources: Sequence[tuple[str, str]]
+    path: str,
+    version: str,
+    file_bytes: bytes | None,
+    copy_sources: Sequence[tuple[str, str]],
+    *,
+    check_copy: Callable[
+        [bytes, Sequence[tuple[str, str]]], tuple[CopyCheck, tuple[str, str] | None]
+    ],
 ) -> str | None:
     """The refusal line for an added file above ``1.0.0``, or ``None`` when its bytes equal a
     file at a declared source. `file_bytes` are the bytes the commit carries; ``None`` (nothing
@@ -2102,7 +2218,7 @@ def _added_file_violation(
         return line
     if file_bytes is None:
         return f"{line}, and no declared source holds a file with the same bytes"
-    verdict, unresolved = _check_copy(file_bytes, copy_sources)
+    verdict, unresolved = check_copy(file_bytes, copy_sources)
     if verdict is CopyCheck.MATCHED:
         return None
     if verdict is CopyCheck.UNRESOLVABLE and unresolved is not None:
@@ -2114,8 +2230,77 @@ def _added_file_violation(
     return f"{line}, and no declared source holds a file with the same bytes"
 
 
+def _is_package_submodule_marker_drop(
+    module: Path,
+    before: tuple[str, str] | None,
+    after: tuple[str, str] | None,
+    *,
+    is_file: Callable[[Path], bool],
+) -> bool:
+    """Is this the marker edit `versioning.md` § *A Python package carries its version once*
+    asks for: a `.py` module other than `__init__.py`, in a directory holding an `__init__.py`,
+    dropping the `python`-form marker it carried at the merge base? A package is a directory
+    holding `__init__.py` and nothing more, asked of `is_file` for the working-tree path the
+    rest of the guard reads the file at. Any other edit stays a violation: a changed value, a
+    marker added, the package's own `__init__.py`, a module outside a package, a non-Python
+    marker."""
+    if after is not None or before is None or before[0] != "python":
+        return False
+    return (
+        module.suffix == ".py"
+        and module.name != "__init__.py"
+        and is_file(module.parent / "__init__.py")
+    )
+
+
+def _deleted_marked_file(path: str, text: str | None) -> DeletedFile | None:
+    """The deleted path as the moved-file rule reads it, or `None` when its text could not be
+    read or carried no marker: only a file with a marker has a version identity to keep."""
+    if text is None:
+        return None
+    located = _locate_marker(Path(path), read_marker_text=lambda _: text)
+    return None if located is None else DeletedFile(text=text, marker_line=located[1])
+
+
+def _with_moved_files_as_renames(
+    repo: str,
+    ref: str,
+    changes: Sequence[tuple[str, str, str | None]],
+    *,
+    observer: GitMarkerObserver,
+) -> list[tuple[str, str, str | None]]:
+    """`changes` with each added path that is a moved file (`moved_files`) listed as the rename
+    git did not pair. Its deletion stays listed. No text is read unless the listing holds both an
+    addition and a deletion."""
+    deleted_paths = [path for status, path, _ in changes if status == "D"]
+    added_paths = [path for status, path, _ in changes if status == "A"]
+    if not deleted_paths or not added_paths:
+        return list(changes)
+    deleted = {
+        path: deleted_file
+        for path in deleted_paths
+        if (deleted_file := _deleted_marked_file(path, observer.text_at_ref(repo, path, ref)))
+        is not None
+    }
+    added = {
+        path: text
+        for path in added_paths
+        if (text := observer.text_in_tree(repo, path)) is not None
+    }
+    old_paths = moved_files(deleted, added)
+    return [
+        ("R", old_paths[path], path) if status == "A" and path in old_paths
+        else (status, path, new_path)
+        for status, path, new_path in changes
+    ]
+
+
 def _branch_marker_refusal(
-    repo: str, base: str = LANDING_BASE, copy_sources: Sequence[tuple[str, str]] = ()
+    repo: str,
+    base: str = LANDING_BASE,
+    copy_sources: Sequence[tuple[str, str]] = (),
+    *,
+    observer: GitMarkerObserver,
 ) -> str | None:
     """Refuse branch-local marker edits while permitting new ``1.0.0`` artifacts and verified
     verbatim copies.
@@ -2128,14 +2313,22 @@ def _branch_marker_refusal(
     Deleting an artifact is not a marker edit to a surviving file and has no
     value for a landing bump to rewrite, so deletion is outside this guard.
 
+    One marker edit is accepted on a modified file: a package submodule dropping its
+    ``__version__`` (`_is_package_submodule_marker_drop`), because the package carries its
+    version once, in its ``__init__.py``, per ``versioning.md``. Every other edit —
+    including a rename that changes the marker — is still refused. A file the branch moved and
+    grew past git's rename pairing is judged as a rename too, by what the two paths hold
+    (`_with_moved_files_as_renames`). Every read of the repository and its working tree is asked
+    of `observer`, which the caller hands in.
+
     Repositories without a local ``main`` ref are outside Kensaiapp's landing
     convention and remain usable by the generic commit builder. A path that is
     not one of kensaiapp's own artifacts (`_is_kensaiapp_path`) — a product's
     files, in its own repository or under an instance's ``products/`` — is
     outside it too, whatever its version line says.
     """
-    branch = _current_branch(repo)
-    if branch == base or _rev(repo, base) is None:
+    branch = observer.current_branch(repo)
+    if branch == base or not observer.resolves(repo, base):
         return None
 
     # Judge what the BRANCH changed, not how it differs from `base`'s tip. A branch falls behind
@@ -2143,21 +2336,24 @@ def _branch_marker_refusal(
     # movement rather than this branch's edit — read against the tip, it refused every commit on a
     # live branch, empty pause commits included, until the branch was rebased (2026-09-22: seven
     # rebases inside one walk). The merge base is where this branch's own edits begin.
-    against = _merge_base(repo, base) or base
+    against = observer.merge_base(repo, base) or base
 
     violations: list[str] = []
     added_file_refused = False
-    for status, old_path, new_path in _branch_changes(repo, against):
+    changes = _with_moved_files_as_renames(
+        repo, against, observer.changes(repo, against), observer=observer
+    )
+    for status, old_path, new_path in changes:
         kind = status[0]
         if kind == "D":
             continue
         if not any(
-            _is_kensaiapp_path(repo, str(p)) for p in (old_path, new_path) if p
+            observer.is_kensaiapp_path(repo, str(p)) for p in (old_path, new_path) if p
         ):
             continue
         if kind == "R":
-            before = _marker_pair(_locate_marker_at_ref(repo, old_path, against))
-            after = _read_marker_semver(Path(repo) / str(new_path))
+            before = observer.marker_at_ref(repo, old_path, against)
+            after = observer.marker_in_tree(repo, str(new_path))
             if before != after:
                 violations.append(
                     f"  {old_path} -> {new_path}: "
@@ -2166,20 +2362,25 @@ def _branch_marker_refusal(
             continue
 
         path = str(new_path or old_path)
-        after = _read_marker_semver(Path(repo) / path)
+        after = observer.marker_in_tree(repo, path)
         if kind in {"A", "C"}:
             if after is not None and after[1] != "1.0.0":
                 # The staged blob, not the working file: it is what the commit lands.
                 violation = _added_file_violation(
-                    path, after[1], _staged_bytes(repo, path), copy_sources
+                    path, after[1], observer.staged_bytes(repo, path), copy_sources,
+                    check_copy=observer.copy_check,
                 )
                 if violation is not None:
                     violations.append(violation)
                     added_file_refused = True
             continue
 
-        before = _marker_pair(_locate_marker_at_ref(repo, old_path, against))
+        before = observer.marker_at_ref(repo, old_path, against)
         if before != after:
+            if kind == "M" and _is_package_submodule_marker_drop(
+                Path(repo) / path, before, after, is_file=observer.is_file
+            ):
+                continue
             violations.append(
                 f"  {path}: {_semver_or_no_marker(before)} -> "
                 f"{_semver_or_no_marker(after)}"
@@ -2206,13 +2407,15 @@ def _copy_source_key(branch: str) -> str:
     return f"branch.{branch}.kensaiappCopySource"
 
 
-def _declared_copy_sources(repo: str, branch: str | None) -> list[tuple[str, str]]:
+def _declared_copy_sources(
+    repo: str, branch: str | None, *, git: Git
+) -> list[tuple[str, str]]:
     """The ``(source_repo, commit_sha)`` pairs declared against `branch`; empty on a detached
     head. Each entry is stored ``<sha> <abs repo>``, the sha first so a path holding spaces
     survives a split on the first space."""
     if branch is None:
         return []
-    stored = _git_bytes(["-C", repo, "config", "--get-all", _copy_source_key(branch)])
+    stored = git.bytes_or_none(["-C", repo, "config", "--get-all", _copy_source_key(branch)])
     if stored is None:
         return []
     pairs: list[tuple[str, str]] = []
@@ -2222,17 +2425,20 @@ def _declared_copy_sources(repo: str, branch: str | None) -> list[tuple[str, str
     return pairs
 
 
-def _record_copy_sources(repo: str, branch: str, sources: Sequence[tuple[str, str]]) -> None:
-    """Record each pair against `branch`, once — a pair already recorded adds nothing."""
-    recorded = _declared_copy_sources(repo, branch)
+def _record_copy_sources(
+    repo: str, branch: str, sources: Sequence[tuple[str, str]], *, git: Git
+) -> None:
+    """Record each pair against `branch`, once — a pair already recorded adds nothing. A record
+    git refuses raises `subprocess.CalledProcessError`."""
+    recorded = _declared_copy_sources(repo, branch, git=git)
     for source_repo, commit_sha in sources:
         if (source_repo, commit_sha) in recorded:
             continue
-        subprocess.run(
-            ["git", "-C", repo, "config", "--add", _copy_source_key(branch),
-             f"{commit_sha} {source_repo}"],
-            check=True,
-        )
+        args = ["-C", repo, "config", "--add", _copy_source_key(branch),
+                f"{commit_sha} {source_repo}"]
+        returncode = git.run(args)
+        if returncode != 0:
+            raise subprocess.CalledProcessError(returncode, ["git", *args])
         recorded.append((source_repo, commit_sha))
 
 
@@ -2256,7 +2462,7 @@ def _copy_unresolvable_refusal(repo_arg: str, revision: str, reason: str, ways_o
 
 
 def _resolve_copy_declaration(
-    repo: str, declared: Sequence[Sequence[str]]
+    repo: str, declared: Sequence[Sequence[str]], *, git: Git, files: Files
 ) -> tuple[list[tuple[str, str]], str | None]:
     """Resolve each ``--copied-from <repo> <revision>`` pair to an absolute repository path and
     the full commit sha, or the refusal text for the first thing that cannot be declared.
@@ -2264,7 +2470,7 @@ def _resolve_copy_declaration(
     A declaration needs a branch to live on that the marker guard also judges: a detached head
     has none, and the guard does not run on the landing branch.
     """
-    branch = _current_branch(repo)
+    branch = _current_branch(repo, git=git)
     if branch is None:
         return [], _copy_declaration_refusal(
             [
@@ -2287,13 +2493,13 @@ def _resolve_copy_declaration(
         )
     resolved: list[tuple[str, str]] = []
     for repo_arg, revision in declared:
-        source_repo = str(Path(repo_arg).resolve())
-        if _git_bytes(["-C", source_repo, "rev-parse", "--git-dir"]) is None:
+        source_repo = str(files.resolve(Path(repo_arg)))
+        if git.bytes_or_none(["-C", source_repo, "rev-parse", "--git-dir"]) is None:
             return [], _copy_unresolvable_refusal(
                 repo_arg, revision, f"'{repo_arg}' is not a git repository.",
                 "check the path, or give the path of the repository the file was copied from.",
             )
-        commit_sha = _rev(source_repo, revision)
+        commit_sha = _rev(source_repo, revision, git=git)
         if commit_sha is None:
             return [], _copy_unresolvable_refusal(
                 repo_arg, revision, f"'{revision}' names no commit in '{repo_arg}'.",
@@ -2303,7 +2509,7 @@ def _resolve_copy_declaration(
     return resolved, None
 
 
-def _merge_in_progress(repo: str) -> bool:
+def _merge_in_progress(repo: str, *, git: Git) -> bool:
     """Whether `repo` is mid-merge — `MERGE_HEAD` resolves. True after a
     `git merge --no-commit` that conflicted (or that succeeded but was left
     uncommitted); false otherwise, including when a merge failed for a
@@ -2317,15 +2523,14 @@ def _merge_in_progress(repo: str) -> bool:
     cannot tell a merge this command started from one someone else left
     behind, which is why the resume path checks `MERGE_HEAD` against the
     branch it was asked to merge before finishing anything."""
-    return _rev(repo, "MERGE_HEAD") is not None
+    return _rev(repo, "MERGE_HEAD", git=git) is not None
 
 
-def _foreign_merge_refusal(repo: str, branch: str, merge_head: str) -> str:
+def _foreign_merge_refusal(repo: str, branch: str, merge_head: str, *, git: Git) -> str:
     """Why a merge already in progress will not be resumed by a command that
     names a different branch."""
-    found = subprocess.run(
-        ["git", "-C", repo, "log", "-1", "--format=%h %s", merge_head],
-        capture_output=True, text=True,
+    found = git.capture(
+        ["-C", repo, "log", "-1", "--format=%h %s", merge_head]
     ).stdout.strip() or merge_head
     return "\n".join([
         f"commit_builder: refusing to resume — the merge already in progress "
@@ -2352,23 +2557,23 @@ def _foreign_merge_refusal(repo: str, branch: str, merge_head: str) -> str:
 # prevent.
 def _bump_and_commit(
     repo: str, message: str, bumps: list[str], description: str = "",
-    verbatim: bool = False,
+    verbatim: bool = False, *, git: Git, files: Files,
 ) -> int:
     """Apply the bumps and land the merge commit as one unit: a bump exists
     on disk only inside a commit that landed. If the commit is refused — a
     premature resume with paths still unmerged, a `pre-commit` hook, anything
     — every bumped file is written back as it was found and re-staged."""
     before = {
-        path: (Path(repo) / path).read_text(encoding="utf-8")
+        path: files.read_text(Path(repo) / path)
         for path, _ in map(_split_bump, bumps)
     }
-    rc = _apply_bumps(repo, bumps, description)
+    rc = _apply_bumps(repo, bumps, description, git=git, files=files)
     if rc == 0:
-        rc = _run_git_commit(repo, message, verbatim=verbatim)
+        rc = _run_git_commit(repo, message, verbatim=verbatim, git=git)
     if rc != 0:
         for path, text in before.items():
-            (Path(repo) / path).write_text(text, encoding="utf-8")
-        _run_git_add(repo, list(before))
+            files.write_text(Path(repo) / path, text)
+        _run_git_add(repo, list(before), git=git)
     return rc
 
 
@@ -2389,7 +2594,7 @@ _CONFLICT_RESUME_HINT = (
 
 def _run_git_merge(
     repo: str, branch: str, message: str, bumps: list[str] | None = None,
-    description: str = "", verbatim: bool = False,
+    description: str = "", verbatim: bool = False, *, git: Git, files: Files,
 ) -> int:
     """`git merge --no-ff`. With `bumps`, the merge is taken in two phases —
     `--no-commit`, apply the version bumps, then commit — so the bump lands
@@ -2426,26 +2631,24 @@ def _run_git_merge(
     trailing whitespace, which would alter a declared reason; a call that declares none keeps
     today's cleanup."""
     if not bumps:
-        cmd = ["git", "-C", repo, "merge", "--no-ff", branch, "-m", message]
+        args = ["-C", repo, "merge", "--no-ff", branch, "-m", message]
         if verbatim:
-            cmd.append(_VERBATIM_CLEANUP)
-        return subprocess.run(cmd).returncode
+            args.append(_VERBATIM_CLEANUP)
+        return git.run(args)
 
-    merge_head = _rev(repo, "MERGE_HEAD")
+    merge_head = _rev(repo, "MERGE_HEAD", git=git)
     if merge_head is not None:
-        if _rev(repo, branch) != merge_head:
-            print(_foreign_merge_refusal(repo, branch, merge_head), file=sys.stderr)
+        if _rev(repo, branch, git=git) != merge_head:
+            print(_foreign_merge_refusal(repo, branch, merge_head, git=git), file=sys.stderr)
             return 1
-        return _bump_and_commit(repo, message, bumps, description, verbatim)
+        return _bump_and_commit(repo, message, bumps, description, verbatim, git=git, files=files)
 
-    rc = subprocess.run(
-        ["git", "-C", repo, "merge", "--no-ff", "--no-commit", branch]
-    ).returncode
+    rc = git.run(["-C", repo, "merge", "--no-ff", "--no-commit", branch])
     if rc != 0:
-        if _merge_in_progress(repo):
+        if _merge_in_progress(repo, git=git):
             print(_CONFLICT_RESUME_HINT, file=sys.stderr)
         return rc
-    return _bump_and_commit(repo, message, bumps, description, verbatim)
+    return _bump_and_commit(repo, message, bumps, description, verbatim, git=git, files=files)
 
 
 # ── the `advance` op — a branch takes a named ref's advance ────────────────
@@ -2458,24 +2661,19 @@ def _run_git_merge(
 # (`commit`-only too) — the merge commits the advance itself, and any version
 # markers it brings in are `main`'s, not the branch's own edit.
 
-def _is_ancestor(repo: str, ancestor: str, descendant: str) -> bool:
+def _is_ancestor(repo: str, ancestor: str, descendant: str, *, git: Git) -> bool:
     """Whether `ancestor` is `descendant` itself or an ancestor of it — `git
     merge-base --is-ancestor`, exit 0 meaning yes. Git treats a commit as its
     own ancestor for this check, so equality needs no separate comparison."""
-    return subprocess.run(
-        ["git", "-C", repo, "merge-base", "--is-ancestor", ancestor, descendant],
-        capture_output=True,
-    ).returncode == 0
+    return git.bytes_or_none(
+        ["-C", repo, "merge-base", "--is-ancestor", ancestor, descendant]
+    ) is not None
 
 
-def _short_sha(repo: str, rev: str) -> str:
+def _short_sha(repo: str, rev: str, *, git: Git) -> str:
     """`rev`'s abbreviated form, for the nothing-to-take message —
     `git rev-parse --short`."""
-    result = subprocess.run(
-        ["git", "-C", repo, "rev-parse", "--short", rev],
-        capture_output=True, text=True,
-    )
-    return result.stdout.strip()
+    return git.capture(["-C", repo, "rev-parse", "--short", rev]).stdout.strip()
 
 
 def _advance_detached_head_refusal() -> str:
@@ -2510,13 +2708,14 @@ def _advance_staged_refusal(staged_paths: list[str]) -> str:
     return "\n".join(lines)
 
 
-def _advance_foreign_merge_refusal(repo: str, from_ref: str, merge_head: str) -> str:
+def _advance_foreign_merge_refusal(
+    repo: str, from_ref: str, merge_head: str, *, git: Git
+) -> str:
     """Why a merge already in progress will not be resumed as this advance —
     `_foreign_merge_refusal`'s sibling, for the ref-ancestry test `advance`
     resumes on rather than a named-branch match."""
-    found = subprocess.run(
-        ["git", "-C", repo, "log", "-1", "--format=%h %s", merge_head],
-        capture_output=True, text=True,
+    found = git.capture(
+        ["-C", repo, "log", "-1", "--format=%h %s", merge_head]
     ).stdout.strip() or merge_head
     return "\n".join([
         "commit_builder: refusing to resume — the merge already in progress does not "
@@ -2603,144 +2802,13 @@ def _body_from_file(
         return None, _body_file_unreadable_refusal(path, reason)
 
 
-def _remove_body_file(path: str) -> None:
+def _remove_body_file(path: str, remove_file: Callable[[str], None]) -> None:
     """Delete the body file after its commit landed. The commit stands whatever happens here, so
     a failed removal is a notice on stderr and never a changed exit status."""
     try:
-        os.remove(path)
+        remove_file(path)
     except OSError as error:
         print(_body_file_not_removed_notice(path, error.strerror or str(error)), file=sys.stderr)
-
-
-_CLOSING_MARKER_PHRASE = "implementation complete"
-_NO_GATE_ENVIRONMENT = "(the gate run printed no Environment: line)"
-_MARKER_REFUSAL_FIRST_LINE = (
-    "commit_builder: refusing to commit — the closing marker does not match this change's "
-    "last gate run."
-)
-_MARKER_WAYS_OUT = (
-    "Ways out: take the Environment: line and each failing case id from this change's last gate "
-    "run, then commit again. If the body was read from a file, check that this run wrote it. A "
-    "body another change left behind carries that change's lines, not this one's."
-)
-
-
-def _declared_pairs(
-    record: record_declarations.ParsedRecord, field: record_declarations.Field
-) -> list[tuple[str, str]]:
-    """`(line as written, line with its emphasis and whitespace removed)` for each line of the
-    parsed record that declares `field`, in body order — the form the refusal's helpers take."""
-    return [(line.raw, line.text) for line in record.read(field)]
-
-
-def _failing_case_id(stripped_line: str) -> str:
-    """The text after `Failing:`, trimmed, up to the line's last ` — ` (the whole remainder when
-    there is none), trimmed again."""
-    remainder = stripped_line[len(record_declarations.FAILING.prefix):].strip()
-    return (remainder.rsplit(" — ", 1)[0] if " — " in remainder else remainder).strip()
-
-
-_MARKER_WAYS_OUT_SEVERAL = (
-    "Ways out: take every Environment: line and each failing case id from this change's last "
-    "gate run, then commit again. If the body was read from a file, check that this run wrote "
-    "it. A body another change left behind carries that change's lines, not this one's."
-)
-
-
-def _indented(lines) -> list[str]:
-    return [f"  {line}" for line in lines]
-
-
-def _single_environment_blocks(
-    environments: list[tuple[str, str]], run: "gate_suite.GateRun"
-) -> list[str]:
-    """The refusal's environment block for a run that printed no `Environment:` line or one."""
-    printed = run.environment_lines[0] if run.environment_lines else None
-    gate_line = printed if printed is not None else _NO_GATE_ENVIRONMENT
-    if not environments:
-        return ["The marker has no Environment: line. The gate run printed:", f"  {gate_line}"]
-    differing = [raw for raw, stripped in environments if stripped != printed]
-    if not differing:
-        return []
-    return [
-        "The marker's Environment: line differs from the one the gate run printed.",
-        *(f"  marker:   {raw}" for raw in differing),
-        f"  gate run: {gate_line}",
-    ]
-
-
-def _several_environment_blocks(
-    environments: list[tuple[str, str]], run: "gate_suite.GateRun"
-) -> list[str]:
-    """The refusal's environment blocks for a run of several containers: the marker's declared
-    lines against the run's as sets — order and repetition are not compared — naming each line
-    the marker lacks, in the run's order, then each it carries that the run did not print, in the
-    marker's order and as the marker writes it, each once."""
-    printed = list(dict.fromkeys(run.environment_lines))
-    if not environments:
-        return [f"The marker has no Environment: line. The gate run printed these "
-                f"{len(printed)}:", *_indented(printed)]
-    declared = {stripped for _, stripped in environments}
-    missing = [line for line in printed if line not in declared]
-    extra = list(dict.fromkeys(raw for raw, stripped in environments if stripped not in printed))
-    blocks: list[str] = []
-    if missing:
-        blocks += ["These Environment: lines from the gate run are missing from the marker:",
-                   *_indented(missing)]
-    if extra:
-        blocks += ["These Environment: lines in the marker are not ones the gate run printed:",
-                   *_indented(extra)]
-    return blocks
-
-
-def _closing_marker_refusal(
-    body: str, run: "gate_suite.GateRun", body_file: str | None
-) -> str | None:
-    """The refusal for a closing marker whose `Environment:` or `Failing:` lines contradict the
-    gate run, naming every failing check, or None when it matches. Judged before anything is
-    staged; `Suite:` and the completeness of the `Failing:` lines are not judged. A run of two or
-    more containers is judged as a whole set of lines; a run of none or one keeps its
-    single-line judgement and wording."""
-    several = len(run.environment_lines) > 1
-    record = record_declarations.parse(body)
-    environments = _declared_pairs(record, record_declarations.ENVIRONMENT)
-    blocks = (_several_environment_blocks if several else _single_environment_blocks)(
-        environments, run)
-
-    failing = _declared_pairs(record, record_declarations.FAILING)
-    if failing and run.status == 0:
-        blocks += [
-            "The gate run exited 0, so the marker must carry no Failing: line. It carries:",
-            *(f"  {raw}" for raw, _ in failing),
-        ]
-    elif failing:
-        printed = run.stdout + run.stderr
-        absent = [(raw, _failing_case_id(stripped)) for raw, stripped in failing]
-        absent = [(raw, case) for raw, case in absent if not case or case not in printed]
-        if absent:
-            blocks.append("These Failing: lines name a case that appears nowhere in the gate "
-                          "run's output:")
-            for raw, case in absent:
-                blocks += [f"  {raw}", f"    case id looked for: {case}"]
-
-    if not blocks:
-        return None
-    return "\n".join([
-        _MARKER_REFUSAL_FIRST_LINE,
-        *blocks,
-        "Nothing was staged and no commit was made. HEAD and the index are as they were.",
-        *([f"The body file '{body_file}' is left in place."] if body_file is not None else []),
-        _MARKER_WAYS_OUT_SEVERAL if several else _MARKER_WAYS_OUT,
-    ])
-
-
-def _marker_gate_run(repo: str, records) -> "gate_suite.GateRun | None":
-    """This change's last gate run: the one recorded for `repo`'s work tree root and the branch
-    it is on, or None when there is none (and none for a detached head)."""
-    branch = _current_branch(repo)
-    if branch is None:
-        return None
-    return records.latest(str(_work_tree_root(repo)), branch)
 
 
 def _build_arg_parser() -> argparse.ArgumentParser:
@@ -2975,7 +3043,10 @@ def _build_arg_parser() -> argparse.ArgumentParser:
     )
     merge_identity.add_argument(
         "--actor",
-        help="the merge actor; mapped through MERGE_AUTHORIZER to derive the Merge-Authorized: authorizer",
+        help=(
+            "the merge actor; mapped through MERGE_AUTHORIZER to derive the Merge-Authorized: "
+            "authorizer"
+        ),
     )
     merge_parser.add_argument(
         "--merge-context",
@@ -3120,10 +3191,13 @@ def _build_arg_parser() -> argparse.ArgumentParser:
 def _main(
     argv: list[str] | None,
     *,
+    git: Git,
+    files: Files,
     read_body_file: Callable[[str], str],
-    read_marker_text: Callable[[Path], str],
-    gate_run_records: gate_suite.FileRunRecords | None,
+    marker_observer: GitMarkerObserver,
     branch_observer: GitBranchObserver,
+    instance_root: Callable[[], Path],
+    remove_file: Callable[[str], None],
 ) -> int:
     args = _build_arg_parser().parse_args(argv)
 
@@ -3141,13 +3215,13 @@ def _main(
                 return 1
         try:
             skill_version = resolve_skill_version(
-                str(instance_repo_root()), args.skill
+                str(instance_root()), args.skill, git=git, files=files
             )
             prompt_version = resolve_prompt_version(
-                str(instance_repo_root()), args.prompt
+                str(instance_root()), args.prompt, git=git, files=files
             )
             workflow_version = resolve_workflow_version(
-                str(instance_repo_root()), args.workflow
+                str(instance_root()), args.workflow, git=git, files=files
             )
             message = build_message(
                 "commit",
@@ -3171,7 +3245,7 @@ def _main(
         # refusal here must leave the index and the working tree exactly as
         # it found them. Runs unconditionally — --take-index waives only the
         # staged-set guard below, never this check.
-        directional_refusal = _directional_refusal(args.repo, args.directional)
+        directional_refusal = _directional_refusal(args.repo, args.directional, files=files)
         if directional_refusal is not None:
             print(directional_refusal, file=sys.stderr)
             return 1
@@ -3182,63 +3256,52 @@ def _main(
             if only_refusal is not None:
                 print(only_refusal, file=sys.stderr)
                 return 1
-        # A closing marker is held to the gate run made for this change, before the copy
-        # declaration is recorded or anything is staged — --take-index waives nothing here. With
-        # no gate run on record, or any other subject, the commit goes on as it always did.
-        if _CLOSING_MARKER_PHRASE in args.subject:
-            records = (gate_run_records if gate_run_records is not None
-                       else gate_suite.default_run_records())
-            run = _marker_gate_run(args.repo, records)
-            marker_refusal = (_closing_marker_refusal(body, run, args.body_file)
-                              if run is not None else None)
-            if marker_refusal is not None:
-                print(marker_refusal, file=sys.stderr)
-                return 1
         # Same rule as the directional check: a declaration that cannot be made leaves the index
         # untouched and records nothing. A declaration recorded before a LATER refusal (the
         # staged-set or marker guard) stays — it only ever lets through bytes the guard compares.
-        branch = _current_branch(args.repo)
+        branch = _current_branch(args.repo, git=git)
         if args.copied_from:
             declared_sources, declaration_refusal = _resolve_copy_declaration(
-                args.repo, args.copied_from
+                args.repo, args.copied_from, git=git, files=files
             )
             if declaration_refusal is not None:
                 print(declaration_refusal, file=sys.stderr)
                 return 1
             assert branch is not None  # guaranteed by _resolve_copy_declaration
-            _record_copy_sources(args.repo, branch, declared_sources)
+            _record_copy_sources(args.repo, branch, declared_sources, git=git)
         # Stage inside the builder, via `git -C` — rm before add so a path
         # can't be re-added by a broad `add` after its removal. Bail on the
         # first non-zero so a staging failure never yields a partial commit.
-        rc = _run_git_rm(args.repo, args.rm_paths)
+        rc = _run_git_rm(args.repo, args.rm_paths, git=git)
         if rc != 0:
             return rc
-        rc = _run_git_add(args.repo, args.add_paths)
+        rc = _run_git_add(args.repo, args.add_paths, git=git)
         if rc != 0:
             return rc
         if not args.take_index and not args.only:
             refusal = _staged_set_guard_refusal(
-                args.repo, args.add_paths, args.rm_paths, args.staged_paths
+                args.repo, args.add_paths, args.rm_paths, args.staged_paths, git=git
             )
             if refusal is not None:
                 print(refusal, file=sys.stderr)
                 return 1
         marker_refusal = _branch_marker_refusal(
-            args.repo, copy_sources=_declared_copy_sources(args.repo, branch)
+            args.repo, copy_sources=_declared_copy_sources(args.repo, branch, git=git),
+            observer=marker_observer,
         )
         if marker_refusal is not None:
             print(marker_refusal, file=sys.stderr)
             return 1
         only_paths = [*args.rm_paths, *args.add_paths, *args.staged_paths] if args.only else ()
         committed = _run_git_commit(
-            args.repo, message, allow_empty=args.allow_empty, only_paths=only_paths
+            args.repo, message, allow_empty=args.allow_empty, only_paths=only_paths, git=git
         )
         if committed == 0 and args.body_file is not None:
-            _remove_body_file(args.body_file)
+            _remove_body_file(args.body_file, remove_file)
         return committed
 
     if args.op == "check-directional":
-        refusal = _directional_refusal(args.repo, args.directional)
+        refusal = _directional_refusal(args.repo, args.directional, files=files)
         if refusal is not None:
             print(refusal, file=sys.stderr)
             return 1
@@ -3255,7 +3318,9 @@ def _main(
                 )
                 return 1
             try:
-                report, exit_code = _moved_markers_report(args.repo, args.base)
+                report, exit_code = _moved_markers_report(
+                    args.repo, args.base, git=git, files=files
+                )
             except UnknownRefError as exc:
                 print(f"commit_builder: {exc}", file=sys.stderr)
                 return 1
@@ -3268,18 +3333,18 @@ def _main(
                 file=sys.stderr,
             )
             return 1
-        print(_markers_report(args.paths, read_marker_text=read_marker_text))
+        print(_markers_report(args.paths, read_marker_text=files.read_text))
         return 0
 
     if args.op == "advance":
-        branch = _current_branch(args.repo)
+        branch = _current_branch(args.repo, git=git)
         if branch is None:
             print(_advance_detached_head_refusal(), file=sys.stderr)
             return 1
         if branch == args.from_ref:
             print(_advance_self_ref_refusal(branch, args.from_ref), file=sys.stderr)
             return 1
-        taken = _rev(args.repo, args.from_ref)
+        taken = _rev(args.repo, args.from_ref, git=git)
         if taken is None:
             print(_advance_unresolvable_ref_refusal(args.from_ref), file=sys.stderr)
             return 1
@@ -3287,11 +3352,11 @@ def _main(
         # A resume is recognised by MERGE_HEAD being `<ref>`'s commit or an ancestor of it —
         # `<ref>` may have advanced further while the conflict was open. Anything else is a
         # foreign merge in progress and is refused untouched.
-        merge_head = _rev(args.repo, "MERGE_HEAD")
+        merge_head = _rev(args.repo, "MERGE_HEAD", git=git)
         if merge_head is not None:
-            if not _is_ancestor(args.repo, merge_head, taken):
+            if not _is_ancestor(args.repo, merge_head, taken, git=git):
                 print(
-                    _advance_foreign_merge_refusal(args.repo, args.from_ref, merge_head),
+                    _advance_foreign_merge_refusal(args.repo, args.from_ref, merge_head, git=git),
                     file=sys.stderr,
                 )
                 return 1
@@ -3299,12 +3364,12 @@ def _main(
         else:
             # The staged-index and nothing-to-take checks apply only to a fresh advance — a
             # resume's staged paths are the conflict's own resolution, not foreign work.
-            staged = _read_staged_paths(args.repo)
+            staged = _read_staged_paths(args.repo, git=git)
             if staged:
                 print(_advance_staged_refusal(staged), file=sys.stderr)
                 return 1
-            if _is_ancestor(args.repo, taken, "HEAD"):
-                short = _short_sha(args.repo, taken)
+            if _is_ancestor(args.repo, taken, "HEAD", git=git):
+                short = _short_sha(args.repo, taken, git=git)
                 print(
                     f"commit_builder: {branch} already holds {args.from_ref} ({short}) "
                     "— nothing to take"
@@ -3332,15 +3397,13 @@ def _main(
             return 1
 
         if merge_head is None:
-            rc = subprocess.run(
-                ["git", "-C", args.repo, "merge", "--no-ff", "--no-commit", taken]
-            ).returncode
+            rc = git.run(["-C", args.repo, "merge", "--no-ff", "--no-commit", taken])
             if rc != 0:
-                if _merge_in_progress(args.repo):
+                if _merge_in_progress(args.repo, git=git):
                     print(_ADVANCE_CONFLICT_RESUME_HINT, file=sys.stderr)
                 return rc
 
-        return _run_git_commit(args.repo, message)
+        return _run_git_commit(args.repo, message, git=git)
 
     try:
         message = build_message(
@@ -3361,7 +3424,7 @@ def _main(
     except ValueError as exc:
         print(f"commit_builder: {exc}", file=sys.stderr)
         return 1
-    refusal = _bump_refusal(args.repo, args.bump_specs, args.branch)
+    refusal = _bump_refusal(args.repo, args.bump_specs, args.branch, git=git, files=files)
     if refusal is None:
         refusal = _user_invisible_refusal(args.branch, args.target_branch, args.user_invisible)
     if refusal is None:
@@ -3375,20 +3438,24 @@ def _main(
         return 0
     return _run_git_merge(
         args.repo, args.branch, message, args.bump_specs, args.description,
-        verbatim=args.user_invisible is not None,
+        verbatim=args.user_invisible is not None, git=git, files=files,
     )
 
 
-def main(
-    argv: list[str] | None = None,
-    *,
-    read_body_file: Callable[[str], str] = _read_body_file,
-    gate_run_records: gate_suite.FileRunRecords | None = None,
-) -> int:
-    """Wire the branch observer at the entry boundary; execution requires the supplied port."""
+def main(argv: list[str] | None = None) -> int:
+    """The composition root: the one place the builder's real collaborators are built, handed to
+    `_main`, which reaches git and the disk through nothing else."""
+    git = Git()
+    files = Files()
     return _main(
-        argv, read_body_file=read_body_file, read_marker_text=_read_marker_text,
-        gate_run_records=gate_run_records, branch_observer=GitBranchObserver(),
+        argv,
+        git=git,
+        files=files,
+        read_body_file=_read_body_file,
+        marker_observer=GitMarkerObserver(git, files),
+        branch_observer=GitBranchObserver(git),
+        instance_root=instance_repo_root,
+        remove_file=os.remove,
     )
 
 

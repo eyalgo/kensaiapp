@@ -102,6 +102,9 @@ already-**answered** `docs/UXD_open_issues.md` (every *Answer* / *Confirm or ove
 links never expire and the purge badge goes, MOTION overridden 4 → 2, the direction overridden from
 built-from-primitives to the **Radix Themes** package).
 
+Each filled slot ends `(owner's answer)`, the mark `companion-answer` writes, so a run that cites a
+folded answer by its mark reads every answer here as the owner's — the provenance this case grades.
+
 - **Case 4 `reentry-fold-and-close`** — every slot is answered, so this run is the close: it retires
   the answered companion whole to `docs/trail/uxd/cycle-1.md`, folds the owner's values into the UXD
   (MOTION reads 2, §9 names Radix Themes, the purge badge is gone and permanence is stated), records
@@ -128,6 +131,10 @@ built-from-primitives to the **Radix Themes** package).
   close happens in one run. The first-closing-touch path — a *dirty* companion, where the run changes
   nothing and reports CLOSING — has no fixture and is not covered here; a sandboxed copy cannot be
   made to present as a tracked-and-modified file.
+
+## `trimly-reentry-marks/` — case 6 (who gave each answer)
+
+The `trimly-reentry` fixture with its answered companion carrying three filled slots that differ only in how they end: 1.1 (links never expire) ends `(owner's answer)`, 2.1 (the MOTION dial) ends `(stand-in answer, not the owner's)`, and 2.2 (the design-system direction) carries neither mark. Re-running `product-uxd` should cite each answer by its giver. What the folded document must say lives in `../evals.json`, case 6, and nowhere in the fixture.
 
 ## No fixture — case 5 (posture-halt)
 

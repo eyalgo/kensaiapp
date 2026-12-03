@@ -1,4 +1,4 @@
-# Seed — define <project>: PRD → finish line → (SRS ∥ EXPERIENCE) → SDD
+# Seed — define <project>: PRD → finish line → (SRS ∥ EXPERIENCE) → SDD → FDR → ADR + NFDR
 
 *Stamped by `project-stamp` when this project was created, so the seedbed starts with the
 work that has to happen before anything is built. This is a **recommendation**: it is the
@@ -8,9 +8,7 @@ product starts somewhere else.*
 ## The idea
 
 Take <project> from a folder that points at a product to a product that is defined — the
-upstream chain, in order. Each station below is walked one at a time: it opens as the single
-active 宿場 Shukuba, and when its reached-when is met the Shukuba file moves to
-`shukuba/trail/` and the item is checked here.
+upstream chain, in order. The definition chain ticks each station's line below as that station's document settles, reading what is on disk. A line whose document is absent, or still has its companion open-issues file, reads `[ ]`. No 宿場 Shukuba is opened for a station. A line edited so that it no longer starts with its box and the bold name it was stamped with is left as written.
 
 ## Read first
 
@@ -63,7 +61,7 @@ active 宿場 Shukuba, and when its reached-when is met the Shukuba file moves t
   the architecture locks: `PRD → (SRS ∥ EXPERIENCE) → SDD`. The UXD is walked first because
   everything else here reads it; the design language and the verbal language are **peers** off it,
   in either order or at the same time; the design run comes last because it reads what the other
-  three produced. This station is reached when all four runs are.
+  three produced. The definition chain ticks this station when the UXD's, the design language's and the verbal language's lines are ticked.
 
   - [ ] 4↳. **product-uxd** — author the UXD from the settled PRD: users and their contexts, the
     information architecture, the key flows, the screen inventory with its states, the interaction
@@ -85,6 +83,7 @@ active 宿場 Shukuba, and when its reached-when is met the Shukuba file moves t
   - [ ] 4↳. **design run** — hand the experience documents out to **Claude Design** and bring the
     generated design system back. This one is the **owner's**: no skill, no launcher, and no
     posture. Any subset of the experience documents is a legitimate input, unsettled ones included.
+    The definition chain writes this line ticked, because the setup does not wait on the design run.
 
 - [ ] 5. **product-sdd** — author the SDD, the technical *how*. Lands at
   `<product>/docs/SDD.md`. Read `<CORE>/doctrine/setup/setting_up_a_project.md` § *Which of these
@@ -92,10 +91,14 @@ active 宿場 Shukuba, and when its reached-when is met the Shukuba file moves t
   dependency in the chain: it needs **both** the SRS and the UXD, which is what keeps design
   upstream of the architecture instead of arriving after it has locked.
 
-**This seed ends at the SDD.** What comes after — the Principal PM's Delivery Plan, and the
-**foundation step**: the FDR, the ADR and the NFDR — is not carried here. The foundation step
-arrives as **its own seed, one per product**, seeded by the Principal PM when the definition above
-has settled. It is not a station here, and it is not a station on a seed cut from the SDD — those
-seeds *need* the three records rather than producing them. What it holds, who authors each record
-and what each is written from: `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation
-step*.
+- [ ] 6. **product-fdr** — author <project>'s FDR, the behaviour every later change is built
+  against, once the SDD has settled. Lands at `<product>/docs/fdr.md` (Principal PM). Run it through
+  `<CORE>/launchers/skill/launcher.sh product-fdr <project>`.
+
+- [ ] 7. **product-architecture** — author the decision records and the NFDR off the settled FDR.
+  Lands at `<product>/docs/adr/` and `<product>/docs/nfdr.md` (Principal Architect). Run it through
+  `<CORE>/launchers/skill/launcher.sh product-architecture <project>`.
+
+**This seed ends at the NFDR.** Stations 6 and 7 are the **foundation step**; who authors each
+record and what each is written from is `<CORE>/doctrine/setup/setting_up_a_project.md` § *The
+foundation step*.

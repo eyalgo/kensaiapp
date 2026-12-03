@@ -33,10 +33,53 @@ import re
 import subprocess
 from collections import namedtuple
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 
-__version__ = "1.30.0"
+__version__ = "1.31.0"
+
+
+class Files:
+    """The disk, as a reporter reads it: every document read, folder listing and glob in this
+    module goes through it, and so do the three other reaches to the machine — a path resolved
+    against the real disk, the user's home, and the one `git` call. A reporter reaches it through
+    `OutcomeContext.files`, so a test hands it a fake whose reads fail or return what the test
+    chose, and patches nothing in this module."""
+
+    def isfile(self, path: str) -> bool:
+        return os.path.isfile(path)
+
+    def read_text(self, path: str) -> str:
+        with open(path, encoding="utf-8") as fh:
+            return fh.read()
+
+    def listdir(self, path: str) -> list[str]:
+        return os.listdir(path)
+
+    def glob(self, pattern: str) -> list[str]:
+        return glob.glob(pattern)
+
+    def real_path(self, path: str) -> str:
+        return os.path.realpath(path)
+
+    def home(self) -> str:
+        return os.path.expanduser("~")
+
+    def changed_paths(self, project_path: str, head_before: str,
+                      head_after: str) -> tuple[str, ...] | None:
+        """The paths under `project_path` the range added or modified, relative to it, or None
+        when git cannot say — not a repo, an unknown revision, no git."""
+        try:
+            proc = subprocess.run(
+                ["git", "-C", project_path, "diff", "--name-only", "--relative", "-M",
+                 "--diff-filter=AM", head_before, head_after],
+                capture_output=True, text=True, timeout=30,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if proc.returncode != 0:
+            return None
+        return tuple(line for line in proc.stdout.splitlines() if line)
 
 
 @dataclass(frozen=True)
@@ -54,6 +97,9 @@ class OutcomeContext:
     """
 
     label: str
+    # The disk the reporter reads through. Keyword-only and with no default, so every caller
+    # says which disk it hands in.
+    files: Files = field(kw_only=True)
     cwd: str = ""
     artifact_path: str | None = None
     document_stem: str = ""
@@ -105,9 +151,10 @@ def produced_nothing(ctx: OutcomeContext) -> bool:
         return False
     if not ctx.artifact_path:
         return False
-    before = {os.path.realpath(p) for p in (ctx.reports_before or ())}
-    after = {os.path.realpath(p)
-             for p in self_answer_reports_present(ctx.artifact_path, ctx.document_stem or None)}
+    before = {ctx.files.real_path(p) for p in (ctx.reports_before or ())}
+    after = {ctx.files.real_path(p)
+             for p in self_answer_reports_present(ctx.files, ctx.artifact_path,
+                                                  ctx.document_stem or None)}
     return not (after - before)
 
 
@@ -147,7 +194,7 @@ _SLOT_LINE_RE = re.compile(
 )
 
 
-def _find_companion(docs_dir: str, doc_name: str) -> str | None:
+def _find_companion(files, docs_dir: str, doc_name: str) -> str | None:
     """The `<doc_name>_open_issues.md` companion, resolved by the directory entry's OWN
     case — never composed from `doc_name`'s. `core/launchers/companion-self-answer/
     launcher.sh` was fixed for exactly this on 2026-08-30 (`4a6ba354`): a real product held
@@ -159,7 +206,7 @@ def _find_companion(docs_dir: str, doc_name: str) -> str | None:
         return None
     wanted = f"{doc_name}_open_issues.md".lower()
     try:
-        entries = os.listdir(docs_dir)
+        entries = files.listdir(docs_dir)
     except OSError:
         return None
     for entry in entries:
@@ -168,7 +215,7 @@ def _find_companion(docs_dir: str, doc_name: str) -> str | None:
     return None
 
 
-def companion_state(docs_dir: str | None, doc_name: str) -> CompanionState:
+def companion_state(files, docs_dir: str | None, doc_name: str) -> CompanionState:
     """Is there a companion beside `doc_name` in `docs_dir`, and is it still waiting on the
     owner? The read is deliberately narrow — it decides only this three-way question and
     reports no figure off the companion, unlike a document read (module docstring's "The
@@ -188,12 +235,11 @@ def companion_state(docs_dir: str | None, doc_name: str) -> CompanionState:
     it leaves `_committed_nothing` on today's stall message rather than manufacturing a
     "waiting on you" instruction from a file this run never actually saw.
     """
-    path = _find_companion(docs_dir, doc_name)
+    path = _find_companion(files, docs_dir, doc_name)
     if path is None:
         return CompanionState.NO_COMPANION
     try:
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
+        text = files.read_text(path)
     except OSError:
         return CompanionState.ANSWERED
     for match in _SLOT_LINE_RE.finditer(text):
@@ -229,7 +275,7 @@ def _committed_nothing(
             f"The {artifact} on disk is from an earlier run.")
 
 
-def _committed_nothing_for(label: str, artifact: str, docs_dir: str | None) -> str:
+def _committed_nothing_for(files, label: str, artifact: str, docs_dir: str | None) -> str:
     """`_committed_nothing`, with the companion looked up for the caller.
 
     The one function every one of the eight document reporters passes through, so none of
@@ -238,7 +284,7 @@ def _committed_nothing_for(label: str, artifact: str, docs_dir: str | None) -> s
     docs` for seven of the eight, the bare project path for finish line, which keeps no `docs/`
     hop (`_finish_line_body`'s own note on why the companion is named bare).
     """
-    return _committed_nothing(label, artifact, companion_state(docs_dir, artifact))
+    return _committed_nothing(label, artifact, companion_state(files, docs_dir, artifact))
 
 
 # --- prd: read the tree product-prd authored ---------------------------------------
@@ -323,7 +369,7 @@ def count_buckets(companion_text: str):
     return counts.get(1, 0), counts.get(2, 0), counts.get(3, 0)
 
 
-def trail_cycles(docs_dir: str, trail_name: str = "trail/prd") -> int:
+def trail_cycles(files, docs_dir: str, trail_name: str = "trail/prd") -> int:
     """The highest cycle number in `trail_name`/, or 0 if there is no trail.
 
     The max, not the count: the skill numbers a new cycle one above the highest that
@@ -336,18 +382,18 @@ def trail_cycles(docs_dir: str, trail_name: str = "trail/prd") -> int:
     clone of this one.
     """
     try:
-        names = os.listdir(os.path.join(docs_dir, trail_name))
+        names = files.listdir(os.path.join(docs_dir, trail_name))
     except OSError:
         return 0
     cycles = [int(m.group(1)) for n in names if (m := re.fullmatch(r"cycle-(\d+)\.md", n))]
     return max(cycles) if cycles else 0
 
 
-def read_product(product_path: str):
+def read_product(files, product_path: str):
     """What is on disk under <product>/docs/, or None if it cannot be read.
 
-    The only function here that touches the filesystem, so the degrade path is one
-    `except` in one place.
+    The only function here that reads the disk, through `files`, so the degrade path is
+    one `except` in one place.
 
     `raised` is the companion's § 4, items raised from downstream, which `count_buckets`
     stops short of. A companion holding only § 4 items is waiting on the owner like any
@@ -356,18 +402,16 @@ def read_product(product_path: str):
     docs = os.path.join(product_path, "docs")
     prd_path = os.path.join(docs, "PRD.md")
     try:
-        if not os.path.isfile(prd_path):
+        if not files.isfile(prd_path):
             return {"prd": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0, 0), "raised": 0, "trail": 0}
-        with open(prd_path, encoding="utf-8") as fh:
-            prd_text = fh.read()
+        prd_text = files.read_text(prd_path)
         companion_path = os.path.join(docs, "PRD_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                text = fh.read()
+            text = files.read_text(companion_path)
             buckets = count_buckets(text)
             raised = count_items(text).get(4, 0)
         return {
@@ -377,7 +421,7 @@ def read_product(product_path: str):
             "companion": companion,
             "buckets": buckets,
             "raised": raised,
-            "trail": trail_cycles(docs),
+            "trail": trail_cycles(files, docs),
         }
     except OSError:
         return None
@@ -405,7 +449,7 @@ def _raised_term(n: int) -> str:
     return f"{n} item" + ("" if n == 1 else "s") + " raised from downstream"
 
 
-def _prd_body(label: str, product_path: str | None) -> str:
+def _prd_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the product. Never what state the agent is in.
 
     Best-effort by design, and the `except Exception` is deliberate — wider than this
@@ -417,7 +461,7 @@ def _prd_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_product(product_path)
+        p = read_product(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -483,8 +527,8 @@ def prd(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "PRD", docs_dir))
-    return Outcome(_prd_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "PRD", docs_dir))
+    return Outcome(_prd_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- fix-author: the artifact is the packet the run writes -------------------------
@@ -500,8 +544,7 @@ def fix_author(ctx: OutcomeContext) -> Outcome:
     if not path:
         return Outcome(plain)
     try:
-        has_packet = os.path.isfile(path) and os.path.getsize(path) > 0 and \
-            bool(open(path, encoding="utf-8").read().strip())
+        has_packet = ctx.files.isfile(path) and bool(ctx.files.read_text(path).strip())
     except OSError:
         return Outcome(plain)
     if has_packet:
@@ -562,7 +605,7 @@ def _srs_pending_phrase(buckets, raised=0):
     return ", ".join(parts)
 
 
-def read_srs(product_path: str):
+def read_srs(files, product_path: str):
     """What is on disk under <product>/docs/ for an SRS, or None if it cannot be read.
 
     The count reuses `count_buckets`, whose third return is the companion's § 3, items
@@ -572,19 +615,17 @@ def read_srs(product_path: str):
     docs = os.path.join(product_path, "docs")
     srs_path = os.path.join(docs, "SRS.md")
     try:
-        if not os.path.isfile(srs_path):
+        if not files.isfile(srs_path):
             return {"srs": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0), "raised": 0}
-        with open(srs_path, encoding="utf-8") as fh:
-            srs_text = fh.read()
+        srs_text = files.read_text(srs_path)
         companion_path = os.path.join(docs, "SRS_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, raised = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, raised = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "srs": True,
             "status": parse_status(srs_text),
@@ -597,7 +638,7 @@ def read_srs(product_path: str):
         return None
 
 
-def _srs_body(label: str, product_path: str | None) -> str:
+def _srs_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the SRS product. Never what state the agent is in.
 
     Best-effort like `_prd_body`: the wide `except Exception` is deliberate — a parser bug
@@ -607,7 +648,7 @@ def _srs_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_srs(product_path)
+        p = read_srs(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -663,8 +704,8 @@ def srs(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "SRS", docs_dir))
-    return Outcome(_srs_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "SRS", docs_dir))
+    return Outcome(_srs_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- uxd: sits between prd and srs, authored against the real UXD contract ---------
@@ -704,30 +745,28 @@ def _uxd_pending_phrase(buckets, raised=0):
     return ", ".join(parts)
 
 
-def read_uxd(product_path: str):
+def read_uxd(files, product_path: str):
     """What is on disk under <product>/docs/ for a UXD, or None if it cannot be read.
 
     The count reuses `count_buckets` and keeps its third return as `raised`, as `read_srs`
     does. The trail read is `read_product`'s — `trail/uxd/` exists and is read for
     the cycle number, unlike `read_srs`'s silence over `trail/srs/`. The only function here
-    that touches the filesystem, so the degrade path is one `except` in one place.
+    that reads the disk, through `files`, so the degrade path is one `except` in one place.
     """
     docs = os.path.join(product_path, "docs")
     uxd_path = os.path.join(docs, "UXD.md")
     try:
-        if not os.path.isfile(uxd_path):
+        if not files.isfile(uxd_path):
             return {"uxd": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0), "raised": 0, "trail": 0}
-        with open(uxd_path, encoding="utf-8") as fh:
-            uxd_text = fh.read()
+        uxd_text = files.read_text(uxd_path)
         companion_path = os.path.join(docs, "UXD_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, raised = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, raised = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "uxd": True,
             "status": parse_status(uxd_text),
@@ -735,13 +774,13 @@ def read_uxd(product_path: str):
             "companion": companion,
             "buckets": buckets,
             "raised": raised,
-            "trail": trail_cycles(docs, "trail/uxd"),
+            "trail": trail_cycles(files, docs, "trail/uxd"),
         }
     except OSError:
         return None
 
 
-def _uxd_body(label: str, product_path: str | None) -> str:
+def _uxd_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the UXD product. Never what state the agent is in.
 
     Best-effort like `_prd_body`/`_srs_body`: the wide `except Exception` is deliberate — a
@@ -751,7 +790,7 @@ def _uxd_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_uxd(product_path)
+        p = read_uxd(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -808,8 +847,8 @@ def uxd(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "UXD", docs_dir))
-    return Outcome(_uxd_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "UXD", docs_dir))
+    return Outcome(_uxd_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- design: three buckets, a cycle number like uxd, no directives -----------------------
@@ -848,40 +887,38 @@ def _design_pending_phrase(buckets):
     return ", ".join(parts)
 
 
-def read_design(product_path: str):
+def read_design(files, product_path: str):
     """What is on disk under <product>/docs/ for a DESIGN, or None if it cannot be read.
 
     The three-bucket count reuses `count_buckets` unchanged, as `read_product` does — the
-    only function here that touches the filesystem, so the degrade path is one `except` in
+    only function here that reads the disk, through `files`, so the degrade path is one `except` in
     one place.
     """
     docs = os.path.join(product_path, "docs")
     design_path = os.path.join(docs, "DESIGN.md")
     try:
-        if not os.path.isfile(design_path):
+        if not files.isfile(design_path):
             return {"design": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0, 0), "trail": 0}
-        with open(design_path, encoding="utf-8") as fh:
-            design_text = fh.read()
+        design_text = files.read_text(design_path)
         companion_path = os.path.join(docs, "DESIGN_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0, 0)
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                buckets = count_buckets(fh.read())
+            buckets = count_buckets(files.read_text(companion_path))
         return {
             "design": True,
             "status": parse_status(design_text),
             "version": parse_version(design_text),
             "companion": companion,
             "buckets": buckets,
-            "trail": trail_cycles(docs, "trail/design"),
+            "trail": trail_cycles(files, docs, "trail/design"),
         }
     except OSError:
         return None
 
 
-def _design_body(label: str, product_path: str | None) -> str:
+def _design_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the DESIGN product. Never what state the agent is in.
 
     Best-effort like `_prd_body`/`_uxd_body`: the wide `except Exception` is deliberate — a
@@ -891,7 +928,7 @@ def _design_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_design(product_path)
+        p = read_design(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -948,8 +985,8 @@ def design(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "DESIGN", docs_dir))
-    return Outcome(_design_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "DESIGN", docs_dir))
+    return Outcome(_design_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- content: uxd's arity and uxd's cycle, with the CONTENT contract's own names ---
@@ -987,30 +1024,28 @@ def _two_bucket_pending_phrase(buckets, raised=0):
     return ", ".join(parts)
 
 
-def read_content(product_path: str):
+def read_content(files, product_path: str):
     """What is on disk under <product>/docs/ for a CONTENT, or None if it cannot be read.
 
     The count reuses `count_buckets` and keeps its third return as `raised`, as `read_uxd`
     and `read_srs` do. The trail read is `read_product`'s — `trail/content/`
     exists and is read for the cycle number, like `trail/uxd/`. The only function here that
-    touches the filesystem, so the degrade path is one `except` in one place.
+    reads the disk, through `files`, so the degrade path is one `except` in one place.
     """
     docs = os.path.join(product_path, "docs")
     content_path = os.path.join(docs, "CONTENT.md")
     try:
-        if not os.path.isfile(content_path):
+        if not files.isfile(content_path):
             return {"content": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0), "raised": 0, "trail": 0}
-        with open(content_path, encoding="utf-8") as fh:
-            content_text = fh.read()
+        content_text = files.read_text(content_path)
         companion_path = os.path.join(docs, "CONTENT_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, raised = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, raised = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "content": True,
             "status": parse_status(content_text),
@@ -1018,13 +1053,13 @@ def read_content(product_path: str):
             "companion": companion,
             "buckets": buckets,
             "raised": raised,
-            "trail": trail_cycles(docs, "trail/content"),
+            "trail": trail_cycles(files, docs, "trail/content"),
         }
     except OSError:
         return None
 
 
-def _content_body(label: str, product_path: str | None) -> str:
+def _content_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the CONTENT product. Never what state the agent is in.
 
     Best-effort like `_prd_body`/`_uxd_body`: the wide `except Exception` is deliberate — a
@@ -1034,7 +1069,7 @@ def _content_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_content(product_path)
+        p = read_content(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -1091,8 +1126,8 @@ def content(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "CONTENT", docs_dir))
-    return Outcome(_content_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "CONTENT", docs_dir))
+    return Outcome(_content_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- the instance layer: the writing bar and the two experience halves -------------
@@ -1156,10 +1191,10 @@ def _instance_pending_phrase(buckets, third_term):
     return ", ".join(parts)
 
 
-def read_instance_layer(instance_root: str, spec):
+def read_instance_layer(files, instance_root: str, spec):
     """What is on disk for one instance-level layer, or None if it cannot be read.
 
-    The only function here that touches the filesystem, so the degrade path is one
+    The only function here that reads the disk, through `files`, so the degrade path is one
     `except` in one place — `read_design`'s arrangement, kept.
     """
     docs_rel, trail_name, _third, documents = spec
@@ -1168,22 +1203,20 @@ def read_instance_layer(instance_root: str, spec):
         out = []
         for doc in documents:
             doc_path = os.path.join(docs, doc.filename)
-            if not os.path.isfile(doc_path):
+            if not files.isfile(doc_path):
                 out.append({"doc": doc, "exists": False, "status": None, "version": None,
                             "companion": False, "buckets": (0, 0, 0)})
                 continue
-            with open(doc_path, encoding="utf-8") as fh:
-                text = fh.read()
+            text = files.read_text(doc_path)
             companion_path = os.path.join(docs, doc.companion)
-            companion = os.path.isfile(companion_path)
+            companion = files.isfile(companion_path)
             buckets = (0, 0, 0)
             if companion:
-                with open(companion_path, encoding="utf-8") as fh:
-                    buckets = count_buckets(fh.read())
+                buckets = count_buckets(files.read_text(companion_path))
             out.append({"doc": doc, "exists": True, "status": parse_status(text),
                         "version": parse_version(text), "companion": companion,
                         "buckets": buckets})
-        return {"documents": out, "trail": trail_cycles(docs, trail_name)}
+        return {"documents": out, "trail": trail_cycles(files, docs, trail_name)}
     except OSError:
         return None
 
@@ -1206,7 +1239,7 @@ def _instance_doc_clause(entry, third_term, cycle) -> str:
     return f"{head} — no companion, but Status is \"{status or 'unreadable'}\""
 
 
-def _instance_body(label: str, instance_root: str | None, spec) -> str:
+def _instance_body(files, label: str, instance_root: str | None, spec) -> str:
     """What the round produced, read from the instance. Never what state the agent is in.
 
     Best-effort like `_prd_body`/`_design_body`: the wide `except Exception` is deliberate —
@@ -1217,7 +1250,7 @@ def _instance_body(label: str, instance_root: str | None, spec) -> str:
     if not instance_root:
         return plain
     try:
-        p = read_instance_layer(instance_root, spec)
+        p = read_instance_layer(files, instance_root, spec)
         if p is None:
             return (f"⚠️ {label}: run ended, but the layer at {instance_root}/{docs_rel} "
                     f"could not be read — what it produced is unknown.")
@@ -1258,7 +1291,7 @@ def _instance_reporter(spec_key: str):
     def _reporter(ctx: OutcomeContext) -> Outcome:
         if ctx.head_before is not None and ctx.head_before == ctx.head_after:
             return Outcome(_committed_nothing(ctx.label, artifact))
-        return Outcome(_instance_body(ctx.label, ctx.artifact_path, spec), None)
+        return Outcome(_instance_body(ctx.files, ctx.label, ctx.artifact_path, spec), None)
 
     _reporter.__name__ = spec_key.replace("-", "_")
     return _reporter
@@ -1311,7 +1344,7 @@ def _finish_line_pending_phrase(buckets):
     return ", ".join(parts)
 
 
-def read_finish_line(project_path: str):
+def read_finish_line(files, project_path: str):
     """What is on disk in a project folder for a finish line, or None if it cannot be read.
 
     The two-bucket count reuses `count_buckets` and drops its third return, which the finish line
@@ -1322,30 +1355,28 @@ def read_finish_line(project_path: str):
     """
     finish_line_path = os.path.join(project_path, "finish_line.md")
     try:
-        if not os.path.isfile(finish_line_path):
+        if not files.isfile(finish_line_path):
             return {"finish_line": False, "placeholder": False,
                     "companion": False, "buckets": (0, 0), "trail": 0}
-        with open(finish_line_path, encoding="utf-8") as fh:
-            finish_line_text = fh.read()
+        finish_line_text = files.read_text(finish_line_path)
         companion_path = os.path.join(project_path, "finish_line_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, _directives = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, _directives = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "finish_line": True,
             "placeholder": "PLACEHOLDER" in finish_line_text,
             "companion": companion,
             "buckets": buckets,
-            "trail": trail_cycles(project_path, "trail/finish_line"),
+            "trail": trail_cycles(files, project_path, "trail/finish_line"),
         }
     except OSError:
         return None
 
 
-def _finish_line_body(label: str, project_path: str | None) -> str:
+def _finish_line_body(files, label: str, project_path: str | None) -> str:
     """What the round produced, read from the project folder. Never the agent's state.
 
     Best-effort like `_prd_body`/`_design_body`: the wide `except Exception` is deliberate —
@@ -1360,7 +1391,7 @@ def _finish_line_body(label: str, project_path: str | None) -> str:
     if not project_path:
         return plain
     try:
-        p = read_finish_line(project_path)
+        p = read_finish_line(files, project_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the project at {project_path} could not be "
                     f"read — what it produced is unknown.")
@@ -1418,8 +1449,9 @@ def finish_line(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         return Outcome(_committed_nothing(ctx.label, "finish line",
-                                          companion_state(ctx.artifact_path, "finish_line")))
-    return Outcome(_finish_line_body(ctx.label, ctx.artifact_path), None)
+                                          companion_state(ctx.files, ctx.artifact_path,
+                                                          "finish_line")))
+    return Outcome(_finish_line_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- the registry: a new run type is one entry here, nothing in the watcher --------
@@ -1434,7 +1466,7 @@ def finish_line(ctx: OutcomeContext) -> Outcome:
 # a file under `artifact_path`, like the siblings', not a second way of asking what the run did.
 
 
-def read_sdd(product_path: str):
+def read_sdd(files, product_path: str):
     """What is on disk under <product>/docs/ for an SDD, or None if it cannot be read.
 
     Every bucket is counted and summed rather than reported apart: the SDD companion's §§ 1-3
@@ -1446,27 +1478,25 @@ def read_sdd(product_path: str):
     docs = os.path.join(product_path, "docs")
     sdd_path = os.path.join(docs, "SDD.md")
     try:
-        if not os.path.isfile(sdd_path):
+        if not files.isfile(sdd_path):
             return {"sdd": False, "status": None, "version": None,
                     "companion": False, "items": 0, "cycles": 0, "ended": None}
-        with open(sdd_path, encoding="utf-8") as fh:
-            sdd_text = fh.read()
+        sdd_text = files.read_text(sdd_path)
         companion_path = os.path.join(docs, "SDD_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         items = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                items = sum(count_items(fh.read()).values())
+            items = sum(count_items(files.read_text(companion_path)).values())
         document = {
             "sdd": True,
             "status": parse_status(sdd_text),
             "version": parse_version(sdd_text),
             "companion": companion,
             "items": items,
-            "cycles": trail_cycles(docs, "trail/sdd"),
-            "ended": _sdd_ending(docs),
+            "cycles": trail_cycles(files, docs, "trail/sdd"),
+            "ended": _sdd_ending(files, docs),
         }
-        _check_sdd_record_counters(_sdd_record_text(docs))
+        _check_sdd_record_counters(_sdd_record_text(files, docs))
         return document
     except OSError:
         return None
@@ -1488,7 +1518,7 @@ def _check_sdd_record_counters(text: str | None) -> None:
             return
 
 
-def _sdd_record_text(docs_dir: str) -> str | None:
+def _sdd_record_text(files, docs_dir: str) -> str | None:
     """The highest-numbered conversation record's text, or None if there is none to read.
 
     One reader for the record, so the "find the latest run-N.md" walk has one home rather than a
@@ -1502,24 +1532,23 @@ def _sdd_record_text(docs_dir: str) -> str | None:
     """
     try:
         conv = os.path.join(docs_dir, "trail", "sdd")
-        records = [f for f in os.listdir(conv) if f.startswith("run-") and f.endswith(".md")]
+        records = [f for f in files.listdir(conv) if f.startswith("run-") and f.endswith(".md")]
         if not records:
             return None
         latest = max(records, key=lambda f: int("".join(c for c in f if c.isdigit()) or 0))
-        with open(os.path.join(conv, latest), encoding="utf-8") as fh:
-            return fh.read()
+        return files.read_text(os.path.join(conv, latest))
     except (OSError, ValueError):
         return None
 
 
-def _sdd_ending(docs_dir: str) -> str | None:
+def _sdd_ending(files, docs_dir: str) -> str | None:
     """The "Ended because" sentence from the highest-numbered conversation record, or None.
 
     None covers two different things on purpose, and neither may be reported as an ending: a
     run still going, and a run that died before writing its closing block. Both are "this
     record does not say how it ended", which is the honest thing to print.
     """
-    text = _sdd_record_text(docs_dir)
+    text = _sdd_record_text(files, docs_dir)
     if text is None:
         return None
     marker = "- **Ended because:**"
@@ -1529,17 +1558,19 @@ def _sdd_ending(docs_dir: str) -> str | None:
 
 
 def _sdd_document_reporter(
-    read_document: Callable[[str], dict[str, str | int | bool | None] | None],
-    committed_nothing: Callable[[str, str, str | None], str],
+    read_document: Callable[[Files, str], dict[str, str | int | bool | None] | None],
+    committed_nothing: Callable[[Files, str, str, str | None], str],
 ) -> Callable[[OutcomeContext], Outcome]:
-    """Build the document-only reporter with its two filesystem readers supplied."""
+    """Build the document-only reporter with its two filesystem readers supplied. Each is handed
+    the context's `files` to read through."""
     def reporter(ctx: OutcomeContext) -> Outcome:
         """Best-effort document outcome; a reader fault never loses the completion message."""
         try:
             if ctx.head_before is not None and ctx.head_before == ctx.head_after:
                 docs = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-                return Outcome(committed_nothing(ctx.label, "SDD", docs))
-            document = read_document(ctx.artifact_path) if ctx.artifact_path else None
+                return Outcome(committed_nothing(ctx.files, ctx.label, "SDD", docs))
+            document = (read_document(ctx.files, ctx.artifact_path) if ctx.artifact_path
+                        else None)
             head, is_head = _sdd_head(ctx.label, ctx.artifact_path, document)
             return Outcome(f"{head}." if is_head else head)
         except Exception:
@@ -1617,13 +1648,13 @@ def _sdd_head(
 # as they stand. What is new is the read, the body and the reporter — nothing else.
 
 
-def read_fdr(product_path: str):
+def read_fdr(files, product_path: str):
     """What is on disk under <product>/docs/ for an FDR, or None if it cannot be read.
 
     The count reuses `count_buckets` and keeps its third return as `raised`, as
     `read_srs` / `read_uxd` / `read_content` do. The trail read is `read_product`'s,
-    parameterised to `trail/fdr`. The only function here that touches the filesystem, so the
-    degrade path is one `except` in one place.
+    parameterised to `trail/fdr`. The only function here that reads the disk, through `files`, so
+    the degrade path is one `except` in one place.
 
     The three names are lowercase and are not a case-folded sibling's — see this section's
     opening note.
@@ -1631,19 +1662,17 @@ def read_fdr(product_path: str):
     docs = os.path.join(product_path, "docs")
     fdr_path = os.path.join(docs, "fdr.md")
     try:
-        if not os.path.isfile(fdr_path):
+        if not files.isfile(fdr_path):
             return {"fdr": False, "status": None, "version": None,
                     "companion": False, "buckets": (0, 0), "raised": 0, "trail": 0}
-        with open(fdr_path, encoding="utf-8") as fh:
-            fdr_text = fh.read()
+        fdr_text = files.read_text(fdr_path)
         companion_path = os.path.join(docs, "fdr_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, raised = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, raised = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "fdr": True,
             "status": parse_status(fdr_text),
@@ -1651,13 +1680,13 @@ def read_fdr(product_path: str):
             "companion": companion,
             "buckets": buckets,
             "raised": raised,
-            "trail": trail_cycles(docs, "trail/fdr"),
+            "trail": trail_cycles(files, docs, "trail/fdr"),
         }
     except OSError:
         return None
 
 
-def _fdr_body(label: str, product_path: str | None) -> str:
+def _fdr_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the FDR product. Never what state the agent is in.
 
     Best-effort like `_prd_body`/`_content_body`: the wide `except Exception` is deliberate —
@@ -1667,7 +1696,7 @@ def _fdr_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_fdr(product_path)
+        p = read_fdr(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -1726,8 +1755,8 @@ def fdr(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "FDR", docs_dir))
-    return Outcome(_fdr_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "FDR", docs_dir))
+    return Outcome(_fdr_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- architecture: a directory whose record count is the state, plus a document, plus one
@@ -1775,11 +1804,11 @@ def fdr(ctx: OutcomeContext) -> Outcome:
 _ADR_RECORD_RE = re.compile(r"^\d{4}-.+\.md$")
 
 
-def _adr_record_names(adr_dir: str):
+def _adr_record_names(files, adr_dir: str):
     """Every `NNNN-slug.md` record in `adr_dir`, sorted. `README.md` never matches — it does
     not open with four digits — so nothing here excludes it by name; the shape does."""
     try:
-        names = os.listdir(adr_dir)
+        names = files.listdir(adr_dir)
     except OSError:
         return []
     return sorted(n for n in names if _ADR_RECORD_RE.fullmatch(n))
@@ -1795,12 +1824,15 @@ def _unsettled_inputs(texts):
     """Which of SRS / SDD / FDR were read at Draft. Two readings, and the first one that
     resolves wins.
 
-    THE LINE, WHEN IT IS THERE. `nfdr_template.md`'s header fixes
-    `**Inputs read:** SRS <status> · SDD <status> · FDR <status>` — every input the revision
-    read, not only the unsettled ones, so a missing line is a run that did not write one
-    rather than a run with nothing to report. That distinction is why this is a parse and not
-    a search: reading the line tells us it was written, and reading the statuses off it tells
-    us which were Draft.
+    THE LINE, WHEN IT IS THERE. `nfdr_template.md`'s header fixes an `**Inputs read:**` line of
+    ` · `-separated entries, each an input with its status: the FDR, the PRD, the finish line,
+    each `Source material:` entry, the SRS and the SDD where the product has them, the
+    decisions document where the revision read one, and each further document it read — every
+    input the revision read, not only the unsettled ones, so a missing line is a run that did
+    not write one rather than a run with nothing to report. That distinction is why this is a
+    parse and not a search: reading the line tells us it was written, and reading the statuses
+    off it tells us which of the SRS, the SDD and the FDR were Draft. The other entries are not
+    read for a status.
 
     THE HEURISTIC, WHEN IT IS NOT. Records written before the line was fixed (and any product
     whose run predates it) carry the same fact in prose, so the older name-near-"Draft" scan
@@ -1828,44 +1860,41 @@ def _unsettled_inputs(texts):
     return found
 
 
-def read_architecture(product_path: str):
+def read_architecture(files, product_path: str):
     """What is on disk under <product>/docs/ for the architecture pair, or None if it cannot
     be read.
 
     The record count comes from listing `docs/adr/` (`_adr_record_names`), never from
     `docs/adr/README.md` — this section's own opening note. The count reuses
     `count_buckets` and keeps its third return as `raised`, as `read_srs`/`read_uxd`/
-    `read_fdr` do. The only function here that touches the filesystem, so the degrade path is
-    one `except` in one place.
+    `read_fdr` do. The only function here that reads the disk, through `files`, so the degrade
+    path is one `except` in one place.
     """
     docs = os.path.join(product_path, "docs")
     adr_dir = os.path.join(docs, "adr")
     nfdr_path = os.path.join(docs, "nfdr.md")
     try:
-        records = _adr_record_names(adr_dir)
+        records = _adr_record_names(files, adr_dir)
         record_texts = []
         for name in records:
             try:
-                with open(os.path.join(adr_dir, name), encoding="utf-8") as fh:
-                    record_texts.append(fh.read())
+                record_texts.append(files.read_text(os.path.join(adr_dir, name)))
             except OSError:
                 pass
-        nfdr_exists = os.path.isfile(nfdr_path)
+        nfdr_exists = files.isfile(nfdr_path)
         status = version = None
         nfdr_text = ""
         if nfdr_exists:
-            with open(nfdr_path, encoding="utf-8") as fh:
-                nfdr_text = fh.read()
+            nfdr_text = files.read_text(nfdr_path)
             status = parse_status(nfdr_text)
             version = parse_version(nfdr_text)
         companion_path = os.path.join(docs, "architecture_open_issues.md")
-        companion = os.path.isfile(companion_path)
+        companion = files.isfile(companion_path)
         buckets = (0, 0)
         raised = 0
         if companion:
-            with open(companion_path, encoding="utf-8") as fh:
-                open_issues, choices, raised = count_buckets(fh.read())
-                buckets = (open_issues, choices)
+            open_issues, choices, raised = count_buckets(files.read_text(companion_path))
+            buckets = (open_issues, choices)
         return {
             "records": len(records),
             "nfdr": nfdr_exists,
@@ -1874,14 +1903,14 @@ def read_architecture(product_path: str):
             "companion": companion,
             "buckets": buckets,
             "raised": raised,
-            "trail": trail_cycles(docs, "trail/architecture"),
+            "trail": trail_cycles(files, docs, "trail/architecture"),
             "unsettled": _unsettled_inputs(record_texts + [nfdr_text]),
         }
     except OSError:
         return None
 
 
-def _architecture_body(label: str, product_path: str | None) -> str:
+def _architecture_body(files, label: str, product_path: str | None) -> str:
     """What the run produced, read from the architecture pair. Never what state the agent is
     in.
 
@@ -1892,7 +1921,7 @@ def _architecture_body(label: str, product_path: str | None) -> str:
     if not product_path:
         return plain
     try:
-        p = read_architecture(product_path)
+        p = read_architecture(files, product_path)
         if p is None:
             return (f"⚠️ {label}: run ended, but the product at {product_path} could not be "
                     f"read — what it produced is unknown.")
@@ -1971,8 +2000,8 @@ def architecture(ctx: OutcomeContext) -> Outcome:
     """
     if ctx.head_before is not None and ctx.head_before == ctx.head_after:
         docs_dir = os.path.join(ctx.artifact_path, "docs") if ctx.artifact_path else None
-        return Outcome(_committed_nothing_for(ctx.label, "Architecture", docs_dir))
-    return Outcome(_architecture_body(ctx.label, ctx.artifact_path), None)
+        return Outcome(_committed_nothing_for(ctx.files, ctx.label, "Architecture", docs_dir))
+    return Outcome(_architecture_body(ctx.files, ctx.label, ctx.artifact_path), None)
 
 
 # --- companion-self-answer: reads the run's own report file, never the companion ---
@@ -2080,7 +2109,7 @@ def _self_answer_pending_phrase(counts):
     return ", ".join(parts)
 
 
-def _self_answer_product_path(project_md_path: str, root: str) -> str | None:
+def _self_answer_product_path(files, project_md_path: str, root: str) -> str | None:
     """The `**Product path:**` line off a project card, resolved exactly as every `product-*`
     launcher's own bash resolves that line — `core/launchers/companion-self-answer/launcher.sh`
     among them — relative under `root`, absolute or `~/` verbatim. Its own function, not a reuse
@@ -2089,8 +2118,7 @@ def _self_answer_product_path(project_md_path: str, root: str) -> str | None:
     product path itself, the way a launcher's own bash does.
     """
     try:
-        with open(project_md_path, encoding="utf-8") as fh:
-            text = fh.read()
+        text = files.read_text(project_md_path)
     except OSError:
         return None
     m = re.search(r"^\*\*Product path:\*\*\s*(\S.*)$", text, re.MULTILINE)
@@ -2100,13 +2128,13 @@ def _self_answer_product_path(project_md_path: str, root: str) -> str | None:
     if not raw:
         return None
     if raw.startswith("~/"):
-        return os.path.join(os.path.expanduser("~"), raw[2:])
+        return os.path.join(files.home(), raw[2:])
     if raw.startswith("/"):
         return raw
     return os.path.join(root, raw)
 
 
-def self_answer_reports_present(target_path: str,
+def self_answer_reports_present(files, target_path: str,
                                 document_stem: str | None = None) -> tuple[str, ...]:
     """Every self-answer report on disk for `target_path`, optionally narrowed to one
     document's trail.
@@ -2123,18 +2151,18 @@ def self_answer_reports_present(target_path: str,
     """
     leaf = os.path.join("trail", "*", "self_answer-*.md")
     candidates = []
-    candidates += glob.glob(os.path.join(target_path, "system", "*", leaf))
-    candidates += glob.glob(
+    candidates += files.glob(os.path.join(target_path, "system", "*", leaf))
+    candidates += files.glob(
         os.path.join(target_path, "system", "projects", "*", leaf))
-    project_cards = glob.glob(
+    project_cards = files.glob(
         os.path.join(target_path, "system", "projects", "*", "project.md"))
     if project_cards:
         for card in project_cards:
-            product = _self_answer_product_path(card, target_path)
+            product = _self_answer_product_path(files, card, target_path)
             if product:
-                candidates += glob.glob(os.path.join(product, "docs", leaf))
+                candidates += files.glob(os.path.join(product, "docs", leaf))
     else:
-        candidates += glob.glob(os.path.join(target_path, "docs", leaf))
+        candidates += files.glob(os.path.join(target_path, "docs", leaf))
 
     if document_stem is not None:
         wanted = document_stem.strip().lower()
@@ -2143,14 +2171,14 @@ def self_answer_reports_present(target_path: str,
     return tuple(candidates)
 
 
-def _self_answer_reports_after(target_path: str, document_stem: str | None,
+def _self_answer_reports_after(files, target_path: str, document_stem: str | None,
                                reports_before: tuple[str, ...] | None) -> list[str]:
     """The reports `self_answer_reports_present` finds, less any already on disk at the reading.
 
     The one before-filter both locators share, so the singular and the plural locator can never
     disagree about which report predates the launch.
     """
-    candidates = list(self_answer_reports_present(target_path, document_stem))
+    candidates = list(self_answer_reports_present(files, target_path, document_stem))
 
     # A report that was already on disk when the watch began cannot be this run's, so it is
     # dropped before any report is chosen. Without this, a run that wrote nothing reads
@@ -2164,12 +2192,12 @@ def _self_answer_reports_after(target_path: str, document_stem: str | None,
     # `None` is a caller that took no reading: today's behaviour, unchanged. An empty tuple is
     # a reading that found nothing, and excludes nothing.
     if reports_before is not None:
-        before = {os.path.realpath(p) for p in reports_before}
-        candidates = [p for p in candidates if os.path.realpath(p) not in before]
+        before = {files.real_path(p) for p in reports_before}
+        candidates = [p for p in candidates if files.real_path(p) not in before]
     return candidates
 
 
-def find_self_answer_report(target_path: str, document_stem: str | None = None,
+def find_self_answer_report(files, target_path: str, document_stem: str | None = None,
                             reports_before: tuple[str, ...] | None = None) -> str | None:
     """The highest-numbered `self_answer-<N>.md` in `target_path`'s trails, or None.
 
@@ -2200,7 +2228,7 @@ def find_self_answer_report(target_path: str, document_stem: str | None = None,
     it found — the product path for a document in its docs/, which lands in the third branch, and
     the instance root for one in `system/projects/<project>/`, which lands in the second.
     """
-    candidates = _self_answer_reports_after(target_path, document_stem, reports_before)
+    candidates = _self_answer_reports_after(files, target_path, document_stem, reports_before)
 
     best_path, best_n = None, -1
     for path in candidates:
@@ -2210,7 +2238,7 @@ def find_self_answer_report(target_path: str, document_stem: str | None = None,
     return best_path
 
 
-def new_self_answer_reports(target_path: str, document_stem: str | None = None,
+def new_self_answer_reports(files, target_path: str, document_stem: str | None = None,
                             reports_before: tuple[str, ...] | None = None) -> tuple[str, ...]:
     """Every `self_answer-<N>.md` this launch produced, ascending by report number.
 
@@ -2221,7 +2249,7 @@ def new_self_answer_reports(target_path: str, document_stem: str | None = None,
     before 10 — with discovery order kept among equal numbers.
     """
     numbered = []
-    for path in _self_answer_reports_after(target_path, document_stem, reports_before):
+    for path in _self_answer_reports_after(files, target_path, document_stem, reports_before):
         m = re.fullmatch(r"self_answer-(\d+)\.md", os.path.basename(path))
         if m:
             numbered.append((int(m.group(1)), path))
@@ -2321,7 +2349,7 @@ def _parse_self_answer_report(text: str):
             "raised": _self_answer_raised(text)}
 
 
-def _companion_self_answer_body(label: str, target_path: str | None,
+def _companion_self_answer_body(files, label: str, target_path: str | None,
                                 document_stem: str = "",
                                 reports_before: tuple[str, ...] | None = None) -> str:
     """What the run produced, read from its own report file. Never what state the agent is
@@ -2333,15 +2361,14 @@ def _companion_self_answer_body(label: str, target_path: str | None,
     if not target_path:
         return plain
     try:
-        report_path = find_self_answer_report(target_path, document_stem or None,
+        report_path = find_self_answer_report(files, target_path, document_stem or None,
                                               reports_before)
         if report_path is None:
             where = (f"{target_path}'s trail/{document_stem.lower()}/" if document_stem
                      else str(target_path))
             return f"⚠️ {label}: no self-answer report found under {where} — the run wrote none."
         try:
-            with open(report_path, encoding="utf-8") as fh:
-                text = fh.read()
+            text = files.read_text(report_path)
         except (OSError, UnicodeDecodeError):
             # The report is there and this run cannot read it, which is a fact about the run
             # and belongs in the message. The bare `plain` below is for a parser BUG, and it
@@ -2429,7 +2456,7 @@ def companion_self_answer(ctx: OutcomeContext) -> Outcome:
     2026-09-04: `docs/DESIGN.md`, at v5 with three unanswered items, was reported
     `(v4, Settled) — already answered, nothing left to work` from a report three days old.
     """
-    return Outcome(_companion_self_answer_body(ctx.label, ctx.artifact_path,
+    return Outcome(_companion_self_answer_body(ctx.files, ctx.label, ctx.artifact_path,
                                                ctx.document_stem,
                                                ctx.reports_before), None)
 
@@ -2454,23 +2481,6 @@ _REFINE_REPORT_RE = re.compile(
 # found by their header names, because `build-idea` reads the same table and a positional read
 # here would take a reordered table's From prose for a wait.
 _REFINE_LEADING_COLUMNS = ("#", "move", "whose", "command")
-
-
-def _git_changed_paths(project_path: str, head_before: str,
-                       head_after: str) -> tuple[str, ...] | None:
-    """The paths under `project_path` the range added or modified, relative to it, or None
-    when git cannot say — not a repo, an unknown revision, no git."""
-    try:
-        proc = subprocess.run(
-            ["git", "-C", project_path, "diff", "--name-only", "--relative", "-M",
-             "--diff-filter=AM", head_before, head_after],
-            capture_output=True, text=True, timeout=30,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if proc.returncode != 0:
-        return None
-    return tuple(line for line in proc.stdout.splitlines() if line)
 
 
 def _table_rows(section: str) -> list[list[str]]:
@@ -2541,15 +2551,15 @@ def _next_moves_lines(section: str) -> list[str]:
     return lines
 
 
-def _refine_body(label: str, project_path: str | None, head_before: str | None,
-                 head_after: str | None, cwd: str, changed_paths) -> str:
+def _refine_body(files, label: str, project_path: str | None, head_before: str | None,
+                 head_after: str | None, cwd: str) -> str:
     plain = f"{label}: run ended."
     if not project_path or head_before is None or head_after is None:
         return plain
     if head_before == head_after:
         return (f"⚠️ {label}: the run committed nothing — it stopped before writing its "
                 f"report. Read its session.")
-    changed = changed_paths(project_path, head_before, head_after)
+    changed = files.changed_paths(project_path, head_before, head_after)
     if changed is None:
         return plain
     reports = sorted(p for p in changed if _REFINE_REPORT_RE.match(p))
@@ -2559,8 +2569,7 @@ def _refine_body(label: str, project_path: str | None, head_before: str | None,
     rel = reports[-1]
     key = _REFINE_REPORT_RE.match(rel).group("key")
     path = os.path.join(project_path, rel)
-    with open(path, encoding="utf-8") as fh:
-        text = fh.read()
+    text = files.read_text(path)
 
     section = _self_answer_section(text, "## Next moves")
     if not section.strip():
@@ -2569,9 +2578,8 @@ def _refine_body(label: str, project_path: str | None, head_before: str | None,
     moves = len(_table_rows(_self_answer_section(text, "## Moves")))
     head = f"📋 {label}: {key} reviewed — {moves} move" + ("" if moves == 1 else "s") + " made"
     recs_path = os.path.join(os.path.dirname(path), f"{key}_recommendations.md")
-    if os.path.isfile(recs_path):
-        with open(recs_path, encoding="utf-8") as fh:
-            recs = len(re.findall(r"^###\s+\d+\.", fh.read(), re.MULTILINE))
+    if files.isfile(recs_path):
+        recs = len(re.findall(r"^###\s+\d+\.", files.read_text(recs_path), re.MULTILINE))
         head += (f", {recs} recommendation" + ("" if recs == 1 else "s")
                  + " to the Principal PM." if recs else ", nothing recommended.")
     else:
@@ -2583,20 +2591,14 @@ def _refine_body(label: str, project_path: str | None, head_before: str | None,
     return "\n".join(lines)
 
 
-def _shukuba_refine_reporter(changed_paths):
-    """Build the shukuba-refine reporter over `changed_paths` — git in production, a stub in
-    the tests. Best-effort like its siblings: a parser bug costs specificity, never the
-    message."""
-    def reporter(ctx: OutcomeContext) -> Outcome:
-        try:
-            return Outcome(_refine_body(ctx.label, ctx.artifact_path, ctx.head_before,
-                                        ctx.head_after, ctx.cwd, changed_paths))
-        except Exception:
-            return Outcome(f"{ctx.label}: run ended.")
-    return reporter
-
-
-shukuba_refine = _shukuba_refine_reporter(_git_changed_paths)
+def shukuba_refine(ctx: OutcomeContext) -> Outcome:
+    """The shukuba-refine reporter, reading what the range changed through `ctx.files`.
+    Best-effort like its siblings: a parser bug costs specificity, never the message."""
+    try:
+        return Outcome(_refine_body(ctx.files, ctx.label, ctx.artifact_path, ctx.head_before,
+                                    ctx.head_after, ctx.cwd))
+    except Exception:
+        return Outcome(f"{ctx.label}: run ended.")
 sdd_document = _sdd_document_reporter(read_sdd, _committed_nothing_for)
 
 

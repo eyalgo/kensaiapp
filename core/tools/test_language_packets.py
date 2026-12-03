@@ -283,6 +283,16 @@ def test_check_three_is_not_fooled_by_a_filename_in_the_router_s_prose(tmp_path)
     )
 
 
+IMPLEMENTATION_DIR = "skills/developer/.claude/skills/development-implementation"
+
+
+def _implementation_files() -> list[str]:
+    """The developer skill's text, found on disk: `SKILL.md` and every phase prompt."""
+    prompts = sorted((REPO / IMPLEMENTATION_DIR / "prompts").glob("*.md"))
+    return [f"{IMPLEMENTATION_DIR}/SKILL.md",
+            *(path.relative_to(REPO).as_posix() for path in prompts)]
+
+
 # --- Tasks 1-6: the mechanic is reachable from every index and every consumer ---------------
 
 
@@ -293,7 +303,8 @@ def test_check_three_is_not_fooled_by_a_filename_in_the_router_s_prose(tmp_path)
         ("core/doctrine/README.md", "`languages/`"),
         ("core/doctrine/setup/kensaiapp_structure.md", "`languages/`"),
         ("core/templates/project_template.md", "**Languages:**"),
-        ("skills/developer/.claude/skills/development-implementation/SKILL.md", "<CORE>/doctrine/engineering/languages/README.md"),
+        ("skills/developer/.claude/skills/development-implementation/prompts/review.md",
+         "<CORE>/doctrine/engineering/languages/README.md"),
         ("skills/senior-engineer/.claude/skills/development-code-integrity/SKILL.md", "<CORE>/doctrine/engineering/languages/README.md"),
         ("core/doctrine/engineering/languages/developer_standards.md", "<CORE>/doctrine/engineering/languages/README.md"),
     ],
@@ -309,27 +320,43 @@ def test_the_task_map_carries_exactly_one_row_for_the_whole_family():
 
 
 def test_the_doctrine_index_carries_one_folder_row_not_two():
-    text = (REPO / "core/doctrine/README.md").read_text(encoding="utf-8")
-    assert len([l for l in text.splitlines() if "languages/" in l]) == 1
+    """One row for the family; the only other lines naming it are a language's testing file."""
+    lines = (REPO / "core/doctrine/README.md").read_text(encoding="utf-8").splitlines()
+    named = [l for l in lines if "languages/" in l]
+    folder_rows = [l for l in named if l.startswith("- `languages/` ")]
+    assert len(folder_rows) == 1
+    assert all(re.match(r"- `languages/[a-z]+/testing\.md`", l) for l in named if l not in folder_rows)
+
+
+def _outside_the_migration_map(lines: list[str]) -> list[str]:
+    """Drop § Reference-only path migrations: its rows map a moved path to its new one."""
+    kept: list[str] = []
+    in_map = False
+    for line in lines:
+        if line.startswith("#"):
+            in_map = line.strip() == "### Reference-only path migrations"
+        if not in_map:
+            kept.append(line)
+    return kept
 
 
 def test_the_structure_manifest_lists_the_folder_and_no_packet_file():
-    """The doctrine layer is enumerated per subfolder, so no packet file is named."""
-    lines = [
-        l
-        for l in (REPO / "core/doctrine/setup/kensaiapp_structure.md")
-        .read_text(encoding="utf-8")
-        .splitlines()
-        if "languages" in l
-    ]
+    """The doctrine layer is enumerated per subfolder, so no packet file is named.
+
+    The migration map is not that enumeration: a row there records where a moved file went.
+    A line names the folder or a file in it by the path `languages/`. Prose about the languages
+    a product declares names neither.
+    """
+    manifest = (REPO / "core/doctrine/setup/kensaiapp_structure.md").read_text(encoding="utf-8")
+    lines = [l for l in _outside_the_migration_map(manifest.splitlines()) if "languages/" in l]
     assert len(lines) == 1
-    assert not re.search(r"languages/[a-z_]+\.md", lines[0])
+    assert not re.search(r"languages/[a-z_]+(/[a-z_]+)?\.md", lines[0])
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "skills/developer/.claude/skills/development-implementation/SKILL.md",
+        *_implementation_files(),
         "skills/senior-engineer/.claude/skills/development-code-integrity/SKILL.md",
         "core/doctrine/engineering/languages/developer_standards.md",
     ],
@@ -373,10 +400,14 @@ def test_the_floor_states_the_rule_its_exception_and_where_the_language_half_liv
 # tell those apart until now. Each assertion below is one half of that — the obligation is stated, and
 # the escape hatch that satisfied it by inaction is gone.
 
-IMPLEMENTATION_SKILLS = [
-    "skills/developer/.claude/skills/development-implementation/SKILL.md",
+# The developer skill is split by phase, so each list names the file that holds what its tests read:
+# the closing commit's template is in `SKILL.md`, and the inputs and the resolution step are in the
+# review prompt.
+IMPLEMENTATION_SKILLS = [f"{IMPLEMENTATION_DIR}/SKILL.md"]
+IMPLEMENTATION_REVIEWS = [f"{IMPLEMENTATION_DIR}/prompts/review.md"]
+CONSUMER_SKILLS = IMPLEMENTATION_REVIEWS + [
+    "skills/senior-engineer/.claude/skills/development-code-integrity/SKILL.md"
 ]
-CONSUMER_SKILLS = IMPLEMENTATION_SKILLS + ["skills/senior-engineer/.claude/skills/development-code-integrity/SKILL.md"]
 
 
 def _language_rows(path: str) -> list[str]:
@@ -407,7 +438,7 @@ def test_the_doctrine_ranks_the_packet_above_the_files_own_style():
     assert "outranks the surrounding code's own habits" in text
 
 
-@pytest.mark.parametrize("path", IMPLEMENTATION_SKILLS)
+@pytest.mark.parametrize("path", IMPLEMENTATION_REVIEWS)
 def test_no_language_input_row_is_marked_optional(path):
     """The exact marker the run of 2026-08-21 obeyed. A row may still *mention* the retired rule by
     name — naming what it replaces is required — so this reads the table row only."""

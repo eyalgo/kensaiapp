@@ -3,7 +3,7 @@ name: first-what-left
 description: CPO-posture skill that writes a product's first what-left file, docs/what_left.md, once the project's finish line is settled. One run checks eight conditions in a fixed order, and the first that holds stops it with no file written. Otherwise it reads the finish line and the PRD, keeps each want the product's code can be shown not to do at the tip of main and drops each want only the owner's judgement can pass, writes the file in the shape of the what-left template, and makes one commit of that file in the product's repository. Never edits an existing list. Halts outside CPO posture. Run once for a project whose product has no what-left file yet.
 license: MIT
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # first-what-left
@@ -17,6 +17,11 @@ other judgment body. The posture refusal below runs before the prompt is read.
 
 - A project's finish line is settled and its product has no `docs/what_left.md`. Start it with
   `<CORE>/launchers/skill/launcher.sh first-what-left <project>`.
+- **The seat is read first, not judged.** Before anything else, run
+  `"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cpo`. Exit 0 passes this gate and exit 1
+  halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+  the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+  that acts unattended gates to its seat*).
 - **CPO role only.** Outside a `cpo:` session or the `cpo` subagent, the run writes no file, makes no
   commit, and its final message says it needs CPO posture. It reads no project input first.
 

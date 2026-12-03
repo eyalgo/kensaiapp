@@ -151,21 +151,44 @@ def test_unreadable_manifest_returns_empty_without_fallback(tmp_path):
         manifest.chmod(0o600)
 
 
-def test_setting_is_data_and_command_validation_stays_with_helper(tmp_path, monkeypatch):
+# Run in a child interpreter, so nothing in this process is replaced: a hook cannot be removed
+# once added. Python's audit hooks name a process start without patching the function that makes
+# one, and STARTS holds the event of every route the standard library starts a process through:
+# `subprocess` and `os.popen` (`subprocess.Popen`, `_posixsubprocess.fork_exec`), `os.system`,
+# `os.exec*`, `os.posix_spawn*`, `os.spawn*` and `os.fork` (`os.fork`), `pty` (`os.forkpty`), and
+# the low-level `_posixsubprocess.fork_exec` alone. A foreign call into libc through `ctypes` raises
+# no process event, and no hook can see it.
+_RESOLVE_WATCHED = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+import telemetry_command
+STARTS = ("subprocess.Popen", "_posixsubprocess.fork_exec", "os.system", "os.exec",
+          "os.posix_spawn", "os.spawn", "os.fork", "os.forkpty")
+started = []
+sys.addaudithook(lambda event, args: started.append(event) if event in STARTS else None)
+before = set(sys.modules)
+result = telemetry_command.resolve(telemetry_command.Path(sys.argv[2]), {})
+print(json.dumps({"result": result, "started": started,
+                  "imported": sorted(set(sys.modules) - before)}))
+"""
+
+
+def test_setting_is_data_and_command_validation_stays_with_helper(tmp_path):
     marker = tmp_path / "executed"
     data = f"$(touch {marker}); `touch {marker}` ../not/a/name"
     host = _host(tmp_path, "host", f'{KEY}="{data}"\n')
 
-    def refuse(*args, **kwargs):
-        raise AssertionError("the resolver must not launch a process")
+    child = subprocess.run(
+        [sys.executable, "-c", _RESOLVE_WATCHED, str(TOOL.parent), str(host / "core")],
+        capture_output=True, text=True, check=True, stdin=subprocess.DEVNULL,
+        env={key: value for key, value in os.environ.items() if key != KEY},
+    )
+    seen = json.loads(child.stdout)
 
-    monkeypatch.setattr(subprocess, "run", refuse)
-    monkeypatch.setattr(subprocess, "Popen", refuse)
-    monkeypatch.setattr(os, "system", refuse)
-    imported_before = set(sys.modules)
-    assert telemetry_command.resolve(host / "core", {}) == data
+    assert seen["result"] == data
+    assert seen["started"] == [], "the resolver must not launch a process"
     assert not marker.exists()
-    assert not [m for m in set(sys.modules) - imported_before if "telemetry" in m.lower()]
+    assert not [m for m in seen["imported"] if "telemetry" in m.lower()]
 
 
 def _run_cli(*arguments: str, environ: dict[str, str] | None = None):

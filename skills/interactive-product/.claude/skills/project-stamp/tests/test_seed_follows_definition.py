@@ -13,7 +13,8 @@ import pytest
 SEED_DATE = "2026-01-02"
 SEED = f"journey/nemawashi/{SEED_DATE}_define-the-product.md"
 # Stations only the full chain walks. Named by their skills, which a prd-and-finish-line seed never names.
-FULL_ONLY = ["product-srs", "product-uxd", "product-design", "product-content", "product-sdd"]
+FULL_ONLY = ["product-srs", "product-uxd", "product-design", "product-content", "product-sdd",
+             "product-fdr", "product-architecture"]
 
 
 def _project(root) -> Path:
@@ -42,7 +43,7 @@ def test_full_stamps_the_whole_definition_seed(run):
     assert result.returncode == 0, result.stderr
     seed = _seed(run)
     assert all(skill in seed for skill in FULL_ONLY)
-    assert seed.startswith("# Seed — define demo: PRD → finish line → (SRS ∥ EXPERIENCE) → SDD")
+    assert seed.startswith("# Seed — define demo: PRD → finish line → (SRS ∥ EXPERIENCE) → SDD → FDR → ADR + NFDR")
 
 
 @pytest.mark.parametrize("project_type", ["software", "no-code"])

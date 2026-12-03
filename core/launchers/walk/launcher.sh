@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 #
 # launcher.sh (walk) — the owner's one command for a change unit's whole life, from the
-# station that names it to the seal that lands it on main, and on to the shukuba-refine run after
-# it when the unit serves a station.
+# picked seed's route and the station that names it to the seal that lands it on main, and on
+# to the shukuba-refine run after it when the unit serves a station.
+# Version: 2.17.2 — the close runs the card's whole test suite once per change, and no other step runs it or reads its result
+# Version: 2.17.1 — the chain wires the spec's blind review and its fold as steps of their own
+# Version: 2.17.0 — the walk cuts the picked seed's route, has it reviewed blind and folds the review before a station opens
+# Version: 2.16.1 — the walk carries a small unit — the chain, its skills and its doctrine carry the small lane
 # Version: 2.16.0 — the Definition of Done becomes the finish line
 # Version: 2.15.0 — prd-agari is refused, not read as prd-and-dod
 # Version: 2.14.0 — setup asks how much is written down first and stamps the seed the answer names; prd-agari is spelled prd-and-dod
@@ -44,11 +48,17 @@
 #   to core/tools/chain_development.py's --start entry point, naming the walk table.
 #
 # WHY THIS EXISTS
-#   the change launcher enters the walk at development-specs, which presumes two PM moves already
-#   made by hand: a station open at journey/shukuba/, and a change request placed at
-#   journey/tobiishi/<key>/. This command makes either move that is not made yet, then walks the
-#   same pipeline to the seal, so a project goes from "a seed is picked and its route is cut" to
-#   "a change unit is sealed on main" without the owner stepping in between. A unit serves a
+#   the change launcher enters the walk at development-specs on the full lane, or at the small lane's
+#   first step for a change request labelled small, and either way presumes the PM moves already
+#   made by hand: a route cut and reviewed, a station open at journey/shukuba/, and a change
+#   request placed at journey/tobiishi/<key>/. This command makes every one of them that is not
+#   made yet, then walks the same pipeline to the seal, so a project goes from "a seed is picked"
+#   to "a change unit is sealed on main" without the owner stepping in between. Before the station
+#   it re-cuts the picked seed's route with stations-from-seed, has it read blind by a fresh
+#   stations-blind-review run, and runs stations-from-seed again to fold a review that raised
+#   findings — the owner's call of 2026-11-19. Each move is passed with no launch when its mark is
+#   already in its file, and none is owed while a station or a change is open; the marks and
+#   their order are core/tools/seed_route.py's. A unit serves a
 #   station when a commit it landed carries a Shukuba: trailer, or when a station file names its
 #   key, whether that station is open, closed or parked. When the sealed unit serves a station,
 #   the walk goes on to re-read the route after it with shukuba-refine. When it serves none, the
@@ -62,10 +72,10 @@
 #   compose one, and there is still nothing here for a caller to reach into.
 #
 # WHY IT SHARES ITS SIBLING'S ENGINE
-#   The two walks differ by two steps at the front and agree everywhere after. A second engine
-#   would be a third copy of the state store, the live-walk refusal, the launch environment and
-#   the shim write — machinery two engines already duplicate between them, which is a reason to
-#   add no third copy of it here.
+#   The walk's table is the change's table with five steps ahead of it and one after it. A
+#   second engine would be a third copy of the state store, the live-walk refusal, the launch
+#   environment and the shim write — machinery two engines already duplicate between them,
+#   which is a reason to add no third copy of it here.
 #
 # WHY ITS STATE FILE IS ITS OWN
 #   One state file IS one project's walk. product-docs keeps chain-<project>-state.json and
@@ -74,7 +84,8 @@
 #
 # WHERE A RELAUNCH PICKS UP
 #   Nowhere is a step named to this launcher. The engine reads the disk and enters at the first
-#   step whose evidence is missing — no station, no change request, no change_spec.md, and so on
+#   step whose evidence is missing — no route mark, no station, no change request, no
+#   change_spec.md, and so on
 #   — so starting it again after a stop continues rather than restarts, and starting it on a
 #   project already mid-change enters exactly where the change launcher would. On a project with
 #   no change open whose CONTEXT_PM.md names a sealed unit with no shukuba-refine report yet, it
@@ -192,7 +203,7 @@
 #                   engine's own default applies.
 #                   Never handed to a definition walk.
 #     --gate-owners-mac
-#                   the owner's ask to run the card's test command on the owner's Mac in the walk's developer, code-integrity, security and seal runs, in place of the environment the product resolves to. Without it, those runs use the owner's Mac only when the product has no CI. No card field, product record or exported variable sets it. The ask is kept on the walk's state, so an advance, a resume or a recovery keeps it. The walk's end hands it to build-idea, which puts it on the next change's walk. Never handed to a definition walk. A start that waits on a definition walk keeps the ask in its pending-launch record, so the walk started after it has the ask.
+#                   the owner's ask to run the card's test command on the owner's Mac in the walk's close, in place of the environment the product resolves to. Without it, the close's run uses the owner's Mac only where the gate defaults choose it: the product has no CI, or its decision files choose it. No card field, product record or exported variable sets it. The ask is kept on the walk's state, so an advance, a resume or a recovery keeps it. The walk's end hands it to build-idea, which puts it on the next change's walk. Never handed to a definition walk. A start that waits on a definition walk keeps the ask in its pending-launch record, so the walk started after it has the ask.
 #
 #   <CORE>/launchers/walk/launcher.sh <project> --stop
 #     --stop        stop the walk: the engine stops every run in flight, watcher first, signalling

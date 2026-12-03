@@ -17,10 +17,13 @@ import glob
 import itertools
 import os
 import re
-import select
 import shutil
 import signal
+import threading
+from collections import deque
+from collections.abc import Callable
 from pathlib import Path, PurePosixPath
+from unittest.mock import call, create_autospec
 
 import pytest
 
@@ -808,6 +811,183 @@ class FakeProcesses:
         return self.pipe_result
 
 
+class IssuedOneAtATime(AssertionError):
+    """Nothing the scheduler runs or waits for can make progress any more: a wait for something
+    only a later issue could bring. An `AssertionError`, which no `except` of the gate tool names,
+    so it reaches the test however the run unwinds."""
+
+
+class _ScheduledCall:
+    """The handle of one submitted call."""
+
+    def __init__(self, scheduler: "MatrixScheduler", run: Callable[[], object]) -> None:
+        self._scheduler, self._run = scheduler, run
+        self._value: object = None
+        self._error: BaseException | None = None
+        self.done = False
+
+    def execute(self) -> None:
+        try:
+            self._value = self._run()
+        except BaseException as error:  # kept for `result()`, as the real pool's handle keeps it
+            self._error = error
+
+    def result(self):
+        with self._scheduler.changed:
+            self._scheduler.park(lambda: self.done)
+        if self._error is not None:
+            raise self._error
+        return self._value
+
+
+class _ScheduledPool:
+    def __init__(self, scheduler: "MatrixScheduler", workers: int) -> None:
+        self._scheduler, self._workers = scheduler, workers
+        self._queued: deque[_ScheduledCall] = deque()
+        self._threads: list[threading.Thread] = []
+
+    def __enter__(self) -> "_ScheduledPool":
+        with self._scheduler.changed:
+            self._scheduler.caller = threading.get_ident()
+        return self
+
+    def submit(self, call, /, *args, **kwargs) -> _ScheduledCall:
+        work = _ScheduledCall(self._scheduler, lambda: call(*args, **kwargs))
+        with self._scheduler.changed:
+            self._queued.append(work)
+            self._start_queued()
+        return work
+
+    def _start_queued(self) -> None:
+        """Called with the scheduler's condition held: a queued call with a free worker is started
+        at once, so none is ever left waiting for one."""
+        while self._queued and self._scheduler.running < self._workers:
+            self._scheduler.running += 1
+            thread = threading.Thread(target=self._work, args=(self._queued.popleft(),))
+            self._threads.append(thread)
+            thread.start()
+        self._scheduler.changed.notify_all()
+
+    def _work(self, work: _ScheduledCall) -> None:
+        work.execute()
+        with self._scheduler.changed:
+            work.done = True
+            self._scheduler.running -= 1
+            self._start_queued()
+
+    def _all_ended(self) -> bool:
+        return not self._queued and not self._scheduler.running
+
+    def __exit__(self, *raised) -> None:
+        try:
+            with self._scheduler.changed:
+                try:
+                    self._scheduler.park(self._all_ended)
+                finally:
+                    # A broken scheduler still lets every call end, since each of its waits raises.
+                    while not self._all_ended():
+                        self._scheduler.changed.wait()
+        finally:
+            for thread in self._threads:
+                thread.join()
+            self._scheduler.caller = None
+
+
+class _ScheduledGate:
+    """`wait()` returns once `parties` callers are waiting; the gate then serves the next ones."""
+
+    def __init__(self, scheduler: "MatrixScheduler", parties: int) -> None:
+        self._scheduler, self._parties = scheduler, parties
+        self._arrived = self._openings = 0
+
+    def wait(self) -> None:
+        with self._scheduler.changed:
+            opening = self._openings
+            self._arrived += 1
+            if self._arrived == self._parties:
+                self._arrived = 0
+                self._openings += 1
+                self._scheduler.changed.notify_all()
+            self._scheduler.park(lambda: self._openings != opening)
+
+
+class _ScheduledSignal:
+    def __init__(self, scheduler: "MatrixScheduler") -> None:
+        self._scheduler = scheduler
+        self._set = False
+
+    def set(self) -> None:
+        with self._scheduler.changed:
+            self._set = True
+            self._scheduler.changed.notify_all()
+
+    def wait(self) -> None:
+        with self._scheduler.changed:
+            self._scheduler.park(lambda: self._set)
+
+
+class MatrixScheduler:
+    """The fake of `gate_suite.ThreadPools`: real worker threads, at most `workers` at once (one,
+    when `one_at_a_time`), and the gates and signals the matrix fakes wait on.
+
+    Its parked waits are a handle's `result()`, leaving a pool, a gate's `wait()` and a signal's
+    `wait()`. Only a call it runs, or the caller of an open pool, can end one of them, so it knows
+    without a clock when nothing can make progress: no running call is unparked, no pool is open
+    with its caller unparked and no parked wait is satisfied. Every parked wait, and every wait
+    entered later, then raises `IssuedOneAtATime`. A tool that issues outside the pool it was
+    handed is refused the same way. One pool at a time, as the gate tool uses it."""
+
+    def __init__(self, *, one_at_a_time: bool = False) -> None:
+        self.one_at_a_time = one_at_a_time
+        self.changed = threading.Condition()
+        self.caller: int | None = None
+        self.running = 0
+        self._parked: dict[int, Callable[[], bool]] = {}
+        self._broken = False
+
+    def pool(self, workers: int) -> _ScheduledPool:
+        return _ScheduledPool(self, 1 if self.one_at_a_time else workers)
+
+    def gate(self, parties: int) -> _ScheduledGate:
+        return _ScheduledGate(self, parties)
+
+    def signal(self) -> _ScheduledSignal:
+        return _ScheduledSignal(self)
+
+    def park(self, satisfied: Callable[[], bool]) -> None:
+        """Wait, with `changed` held, until `satisfied()`. Every waiter looks for a stall before its
+        first wait and on each wake: a call that ends can leave everyone else stuck."""
+        me = threading.get_ident()
+        self._parked[me] = satisfied
+        self.changed.notify_all()
+        try:
+            while True:
+                if not self._broken and not satisfied() and not self._progress_possible():
+                    self._broken = True
+                    self.changed.notify_all()
+                if self._broken:
+                    raise IssuedOneAtATime(
+                        "no call can make progress: a wait is for something no running thread "
+                        "can bring")
+                if satisfied():
+                    return
+                self.changed.wait()
+        finally:
+            del self._parked[me]
+            self.changed.notify_all()
+
+    def _progress_possible(self) -> bool:
+        # A waiter whose condition already holds has only to wake.
+        if any(satisfied() for satisfied in self._parked.values()):
+            return True
+        caller_parked = self.caller in self._parked
+        # An open pool's caller can still submit while it is not parked.
+        if self.caller is not None and not caller_parked:
+            return True
+        parked_calls = len(self._parked) - (1 if caller_parked else 0)
+        return self.running > parked_calls
+
+
 class Harness:
     def __init__(self, *, card: str | None = None, kind: str = "relative",
                  run_folder: str | None = None, guest_lock=None,
@@ -824,17 +1004,19 @@ class Harness:
         self.processes = FakeProcesses(self.events)
         self.lock = guest_lock if guest_lock is not None else FakeGuestLock(self.events)
         self.guest_job = FakeGuestJob(guest)
+        self.pools = MatrixScheduler()
         self.out = RecordingStream(self.events, "stdout")
         self.err = RecordingStream(self.events, "stderr")
         self.host = gate_suite.Host(
             files=self.files, contract=lambda worktree, project, key: self.contract,
             processes=self.processes, new_token=lambda: TOKEN, core_root=CORE,
-            guest_lock=self.lock, guest_job=self.guest_job)
+            guest_lock=self.lock, guest_job=self.guest_job, pools=self.pools)
 
-    def run(self, gate: str = "developer", raw: dict | None = None, owners_ask: bool = False):
-        return gate_suite.run_gate(gate=gate, worktree=WORKTREE, project=PROJECT, key="key1",
-                                   inputs=raw, owners_ask=owners_ask, host=self.host,
-                                   out=self.out, err=self.err)
+    def run(self, gate: str = "close", raw: dict | None = None, owners_ask: bool = False,
+            step: str = "close"):
+        return gate_suite.run_gate(gate=gate, step=step, worktree=WORKTREE, project=PROJECT,
+                                   key="key1", inputs=raw, owners_ask=owners_ask,
+                                   host=self.host, out=self.out, err=self.err)
 
     @property
     def first_line(self) -> str:
@@ -1384,11 +1566,13 @@ def test_git_ls_files_in_the_copy_of_a_linked_worktree_exits_0(tmp_path):
             text = consumer[-1].replace(gate_suite.GUEST_SCRATCH_PREFIX, str(guest_disk))
             return tar_pipe.pipe(producer, ["sh", "-c", text], cwd=cwd)
 
+    pools = create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True)
     host = gate_suite.Host(files=gate_suite._RealFiles(), contract=None, processes=LocalGuest(),
                            new_token=None, core_root=CORE, guest_lock=None,
-                           guest_job=FakeGuestJob())
+                           guest_job=FakeGuestJob(), pools=pools)
     gate_suite._copy_to_guest_disk(host, gate_suite.Guest("g", ()), str(worktree),
                                    f"{gate_suite.GUEST_SCRATCH_PREFIX}t")
+    assert pools.mock_calls == []
     copy = Path(f"{guest_disk}t")
     assert (copy / ".git").is_dir()
     listed = subprocess.run(["git", "-C", str(copy), "ls-files", "checks"],
@@ -1414,11 +1598,13 @@ def test_the_main_checkouts_own_state_does_not_reach_a_worktrees_copy(tmp_path):
             text = consumer[-1].replace(gate_suite.GUEST_SCRATCH_PREFIX, str(guest_disk))
             return tar_pipe.pipe(producer, ["sh", "-c", text], cwd=cwd)
 
+    pools = create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True)
     host = gate_suite.Host(files=gate_suite._RealFiles(), contract=None, processes=LocalGuest(),
                            new_token=None, core_root=CORE, guest_lock=None,
-                           guest_job=FakeGuestJob())
+                           guest_job=FakeGuestJob(), pools=pools)
     gate_suite._copy_to_guest_disk(host, gate_suite.Guest("g", ()), str(worktree),
                                    f"{gate_suite.GUEST_SCRATCH_PREFIX}t")
+    assert pools.mock_calls == []
     copy = Path(f"{guest_disk}t")
     assert "staged-in-main" not in _git("-C", str(copy), "ls-files", cwd=tmp_path)
     assert "refs/bisect" not in _git("-C", str(copy), "for-each-ref", cwd=tmp_path)
@@ -1927,7 +2113,7 @@ def test_other_refusals_keep_exact_output(tmp_path):
     # The lock that cannot be taken: a refusal of its own, with status 2.
     missing = tmp_path / "no-such-folder" / "guest.lock"
     locked = Harness(guest_lock=gate_suite.FileGuestLock(missing))
-    assert run_cli(locked, "--gate", "developer", inputs=guest_raw()) == 2
+    assert run_cli(locked, "--gate", "close", inputs=guest_raw()) == 2
     assert locked.out.getvalue() == f"Environment: macos-guest {DASH} swift-guest\n"
     assert locked.err.getvalue() == (
         "gate_suite: the lock that lets one gate at a time run in the macOS guest cannot be "
@@ -2041,31 +2227,15 @@ def test_suite_exit_is_propagated(status):
 # --- no-suite policies ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("gate", ["developer", "code-integrity"])
-def test_no_suite_policy_needs_no_sources_or_probes(gate):
+def test_no_suite_policy_needs_no_sources_or_probes():
     harness = Harness(card="**Test command:** none   <!-- no code -->\n")
-    result = harness.run(gate=gate, raw=None)
+    result = harness.run(raw=None)
     assert harness.out.getvalue() == f"Environment: none {DASH} no suite\n"
     assert result.status == 0 and not result.suite_issued
     assert harness.processes.probes == [] and harness.processes.issued == []
 
 
-@pytest.mark.parametrize("command", ["none", "N/A", "validated by use", "skill-evals"])
-def test_seal_no_command_forms_print_the_seal_line(command):
-    harness = Harness(card=f"**Test command:** {command}\n")
-    result = harness.run(gate="seal", raw=None)
-    assert harness.out.getvalue() == f"Environment: none {DASH} no suite ran\n"
-    assert not result.suite_issued and harness.processes.probes == []
-
-
-def test_seal_fixed_topology_runs_no_suite_whatever_the_card_says():
-    harness = Harness(kind="fixed")
-    result = harness.run(gate="seal", raw=container_raw())
-    assert harness.out.getvalue() == f"Environment: none {DASH} no suite ran\n"
-    assert not result.suite_issued and harness.processes.issued == []
-
-
-def test_the_developer_gate_treats_only_none_as_no_suite():
+def test_only_none_is_no_suite():
     harness = Harness(card="**Test command:** N/A\n")
     harness.run(raw=mac_raw())
     assert harness.processes.issued == [(["sh", "-c", "N/A"], WORKTREE)]
@@ -2074,8 +2244,12 @@ def test_the_developer_gate_treats_only_none_as_no_suite():
 # --- the CLI -------------------------------------------------------------------------------------
 
 
-def run_cli(harness: Harness, *args: str, inputs: dict | None = None):
+def run_cli(harness: Harness, *args: str, inputs: dict | None = None,
+            step: str | None = "close"):
+    """`run` through the CLI; `step=None` passes no `--step` at all."""
     argv = ["run", "--worktree", WORKTREE, "--project", PROJECT, "--key", "key1", *args]
+    if step is not None:
+        argv += ["--step", step]
     if inputs is not None:
         path = Path("/tmp/inputs.json")
         harness.files.files[path] = json.dumps(inputs)
@@ -2086,13 +2260,13 @@ def run_cli(harness: Harness, *args: str, inputs: dict | None = None):
 def test_the_cli_runs_a_gate_and_returns_the_suite_status():
     harness = Harness()
     harness.processes.suite = gate_suite.Completed(5, "out\n", "")
-    assert run_cli(harness, "--gate", "developer", inputs=mac_raw()) == 5
+    assert run_cli(harness, "--gate", "close", inputs=mac_raw()) == 5
     assert harness.first_line == f"Environment: owners-mac {DASH} no CI"
 
 
 def test_the_cli_owner_option_needs_no_inputs():
     harness = Harness()
-    assert run_cli(harness, "--gate", "seal", "--owners-mac") == 0
+    assert run_cli(harness, "--gate", "close", "--owners-mac") == 0
     assert harness.first_line == f"Environment: owners-mac {DASH} owner's ask"
 
 
@@ -2101,7 +2275,7 @@ def test_the_cli_owner_ask_is_not_read_from_the_input_json():
     raw = container_raw()
     raw["owners_mac"] = True
     raw["owners_ask"] = True
-    assert run_cli(harness, "--gate", "developer", inputs=raw) == 0
+    assert run_cli(harness, "--gate", "close", inputs=raw) == 0
     assert harness.first_line.startswith("Environment: container")
 
 
@@ -2115,12 +2289,12 @@ def test_the_cli_takes_the_launch_contexts_ask_without_the_option():
     # A walk started with the ask, on a product whose CI cannot be read: the run that called the
     # tool skipped the recipe's Step 2 and passed its evidence instead of `--owners-mac`.
     harness = asked_by_launch(Harness(), "1")
-    assert run_cli(harness, "--gate", "developer", inputs=raw_input(ci=CI_UNREADABLE)) == 0
+    assert run_cli(harness, "--gate", "close", inputs=raw_input(ci=CI_UNREADABLE)) == 0
     assert harness.first_line == f"Environment: owners-mac {DASH} owner's ask"
     assert harness.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
 
     no_inputs = asked_by_launch(Harness(), "1")
-    assert run_cli(no_inputs, "--gate", "seal") == 0
+    assert run_cli(no_inputs, "--gate", "close") == 0
     assert no_inputs.first_line == f"Environment: owners-mac {DASH} owner's ask"
 
 
@@ -2130,7 +2304,7 @@ def test_the_ask_reads_no_evidence_handed_in_beside_it(evidence):
     path = Path("/tmp/inputs.json")
     if evidence is not None:
         harness.files.files[path] = evidence if isinstance(evidence, str) else json.dumps(evidence)
-    argv = ["--gate", "developer", "--inputs", str(path)]
+    argv = ["--gate", "close", "--inputs", str(path)]
     assert run_cli(harness, *argv) == 0
     assert harness.first_line == f"Environment: owners-mac {DASH} owner's ask"
 
@@ -2144,7 +2318,7 @@ def test_the_ask_reads_no_evidence_handed_in_beside_it(evidence):
 @pytest.mark.parametrize("value", ["", "0", "true", "yes", " 1", "1\n"])
 def test_the_launch_context_asks_only_with_exactly_1(value):
     harness = asked_by_launch(Harness(), value)
-    assert run_cli(harness, "--gate", "developer", inputs=raw_input(ci=CI_UNREADABLE)) != 0
+    assert run_cli(harness, "--gate", "close", inputs=raw_input(ci=CI_UNREADABLE)) != 0
     assert harness.first_line.startswith("Environment: unresolved")
     assert harness.processes.issued == []
 
@@ -2152,7 +2326,7 @@ def test_the_launch_context_asks_only_with_exactly_1(value):
 def test_a_host_given_no_environment_reads_no_ask_from_the_process(monkeypatch):
     monkeypatch.setenv(gate_suite.OWNERS_MAC_VARIABLE, "1")
     harness = Harness()
-    assert run_cli(harness, "--gate", "developer", inputs=raw_input(ci=CI_UNREADABLE)) != 0
+    assert run_cli(harness, "--gate", "close", inputs=raw_input(ci=CI_UNREADABLE)) != 0
     assert harness.first_line.startswith("Environment: unresolved")
 
 
@@ -2163,12 +2337,12 @@ def test_the_real_host_is_given_the_process_environment():
 def test_cli_refuses_missing_card_or_path_contract():
     no_card = Harness()
     no_card.files.files.pop(Path(WORKTREE) / "system/projects/demo/project.md")
-    assert run_cli(no_card, "--gate", "developer", "--owners-mac") != 0
+    assert run_cli(no_card, "--gate", "close", "--owners-mac") != 0
     assert no_card.out.getvalue() == "" and no_card.processes.issued == []
     assert no_card.err.getvalue().startswith("gate_suite: ")
 
     no_command = Harness(card="**Product path:** .claude\n")
-    assert run_cli(no_command, "--gate", "seal", "--owners-mac") != 0
+    assert run_cli(no_command, "--gate", "close", "--owners-mac") != 0
     assert no_command.processes.issued == [] and no_command.out.getvalue() == ""
 
     broken = Harness()
@@ -2176,17 +2350,20 @@ def test_cli_refuses_missing_card_or_path_contract():
     def refuse(worktree, project, key):
         raise gate_suite.ContractError("missing-project-doc: no project.md")
 
+    pools = create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True)
     broken.host = gate_suite.Host(files=broken.files, contract=refuse, processes=broken.processes,
                                   new_token=lambda: TOKEN, core_root=CORE,
-                                  guest_lock=broken.lock, guest_job=broken.guest_job)
-    assert run_cli(broken, "--gate", "developer", "--owners-mac") != 0
+                                  guest_lock=broken.lock, guest_job=broken.guest_job,
+                                  pools=pools)
+    assert run_cli(broken, "--gate", "close", "--owners-mac") != 0
+    assert pools.mock_calls == []
     assert broken.out.getvalue() == "" and broken.processes.issued == []
     assert "missing-project-doc" in broken.err.getvalue()
 
 
 def test_the_cli_refuses_an_unreadable_inputs_file_and_an_unknown_gate():
     harness = Harness()
-    assert run_cli(harness, "--gate", "developer", "--inputs", "/nope.json") != 0
+    assert run_cli(harness, "--gate", "close", "--inputs", "/nope.json") != 0
     assert harness.processes.issued == [] and harness.out.getvalue() == ""
     with pytest.raises(SystemExit):
         run_cli(Harness(), "--gate", "sealing")
@@ -2711,14 +2888,14 @@ import os
 import shutil
 import subprocess
 import sys
-import tempfile
-import threading
 import time
 
 from gate_suite import Share
 
 GUEST_NAME = "swift-guest"
 PRODUCTS_FOLDER = "/Volumes/My Shared Files/products"
+# A settle comes only before a read that proves something did not happen. It waits for nothing.
+SETTLE_SECONDS = 0.5
 UNSHARED_LINES = (
     "gate_suite: this run's checkout, {checkout}, is under none of the shares the macOS guest "
     "{guest} is started with.")
@@ -2755,15 +2932,6 @@ def assert_busy(path: Path) -> None:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
     finally:
         os.close(descriptor)
-
-
-def finishes_within(seconds: float, call) -> tuple[bool, object]:
-    """Run `call` on a thread. A call that waits on a lock must not hang the suite."""
-    box: list = []
-    worker = threading.Thread(target=lambda: box.append(call()), daemon=True)
-    worker.start()
-    worker.join(seconds)
-    return (not worker.is_alive(), box[0] if box else None)
 
 
 # --- CP-632: the complete fixed share set, whichever run it comes from ---------------------------
@@ -2942,9 +3110,9 @@ def test_a_refusal_completes_while_a_different_guest_run_holds_the_lock(tmp_path
     holder = gate_suite.FileGuestLock(lock_file)
     harness = with_guest(Harness(guest_lock=gate_suite.FileGuestLock(lock_file)),
                          UNSHARED_RAWS["no match"])
-    with holder.hold():
-        done, result = finishes_within(5, lambda: harness.run(raw=guest_raw()))
-    assert done and result.status == 1
+    with holder.hold():  # a run that asked for the lock would never return
+        result = harness.run(raw=guest_raw())
+    assert result.status == 1
     assert harness.processes.probes == []
 
 
@@ -3008,23 +3176,25 @@ def _guest_process(role: str, lock_file: str, log: str, release: str, status: in
     """One independent gate process: its own host, its own lock adapter, the shared lock file."""
     harness = Harness()
     harness.processes = _LoggedProcesses(harness.events, role, log, release, status)
+    pools = create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True)
     host = gate_suite.Host(
         files=harness.files, contract=lambda worktree, project, key: harness.contract,
         processes=harness.processes, new_token=lambda: TOKEN, core_root=CORE,
         guest_lock=_AnnouncedLock(Path(lock_file), lambda what: _record(log, role, what)),
-        guest_job=harness.guest_job)
+        guest_job=harness.guest_job, pools=pools)
     harness.host = host
     result = harness.run(raw=guest_raw())
-    results.put((role, result.status, harness.out.getvalue(), harness.err.getvalue()))
+    # The pool's calls go to the parent to judge: a check failing here would leave it waiting on
+    # the queue.
+    results.put((role, [str(received) for received in pools.mock_calls], result.status,
+                 harness.out.getvalue(), harness.err.getvalue()))
 
 
-def _wait_for(log: Path, line: str, seconds: float = 30) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
-        if log.exists() and line in log.read_text().splitlines():
-            return True
+def _wait_for(log: Path, line: str, writer) -> None:
+    """Wait until `writer`, which cannot end before it has written `line`, has written it."""
+    while not (log.exists() and line in log.read_text().splitlines()):
+        assert writer.is_alive(), f"the process ended without writing {line!r}"
         time.sleep(0.01)
-    return False
 
 
 def test_independent_guest_processes_wait_for_suite_completion(tmp_path):
@@ -3037,21 +3207,23 @@ def test_independent_guest_processes_wait_for_suite_completion(tmp_path):
                              args=("B", lock_file, log, release, 0, results))
     first.start()
     try:
-        assert _wait_for(Path(log), "A suite-start")
+        _wait_for(Path(log), "A suite-start", first)
         second.start()
-        assert _wait_for(Path(log), "B lock-attempt")
+        _wait_for(Path(log), "B lock-attempt", second)
         # B has asked for the lock while A's suite is still running: it must issue nothing.
-        time.sleep(0.5)
+        time.sleep(SETTLE_SECONDS)
         assert [line for line in Path(log).read_text().splitlines()
                 if line.startswith("B ") and line != "B lock-attempt"] == []
         Path(release).touch()
-        outcomes = {role: rest for role, *rest in (results.get(timeout=60) for _ in range(2))}
+        outcomes, pool_calls = {}, {}
+        for _ in range(2):
+            role, calls, *outcome = results.get()
+            outcomes[role], pool_calls[role] = outcome, calls
     finally:
-        Path(release).touch()
         for process in (first, second):
-            process.join(timeout=30)
-            if process.is_alive():
-                process.kill()
+            if process.pid is not None:  # the second is started only once the first runs
+                process.kill()  # after both outcomes are read, nothing is left for it to do
+                process.join()
     events = Path(log).read_text().splitlines()
     assert events.index("A suite-end") < min(
         i for i, event in enumerate(events) if event.startswith("B ") and event != "B lock-attempt")
@@ -3061,6 +3233,7 @@ def test_independent_guest_processes_wait_for_suite_completion(tmp_path):
         alone.processes.suite = gate_suite.Completed(status, f"{role} out\n", "")
         assert alone.run(raw=guest_raw()).status == status
         assert outcomes[role] == [status, alone.out.getvalue(), alone.err.getvalue()]
+        assert pool_calls[role] == []
 
 
 def test_the_lock_is_held_from_before_the_first_guest_process_until_cleanup_is_done():
@@ -3093,16 +3266,21 @@ def test_guest_lock_is_released_on_every_exit(tmp_path, outcome):
 
 
 _HOLDER = """
-import pathlib, subprocess, sys, time
+import os, pathlib, signal, subprocess, sys
 import gate_suite
+def publish(words):
+    part = pathlib.Path(sys.argv[2] + ".part")
+    part.write_text(words)
+    os.replace(part, sys.argv[2])
 with gate_suite.FileGuestLock(pathlib.Path(sys.argv[1])).hold():
     if sys.argv[3] == "child":
         # close_fds=False passes on every descriptor that is marked inheritable.
-        child = subprocess.Popen(["sleep", "30"], close_fds=False)
-        pathlib.Path(sys.argv[2]).write_text(str(child.pid))
+        child = subprocess.Popen([sys.executable, "-c", "import signal; signal.pause()"],
+                                 close_fds=False)
+        publish(str(child.pid))
     else:
-        pathlib.Path(sys.argv[2]).write_text("held")
-        time.sleep(60)
+        publish("held")
+        signal.pause()  # ends only on a signal
 """
 
 
@@ -3111,9 +3289,16 @@ def _start_holder(tmp_path: Path, mode: str) -> tuple[subprocess.Popen, Path, Pa
     environment = {**os.environ, "PYTHONPATH": str(Path(gate_suite.__file__).parent)}
     process = subprocess.Popen([sys.executable, "-c", _HOLDER, str(lock_file), str(marker), mode],
                                env=environment)
-    deadline = time.monotonic() + 30
-    while not marker.exists() and time.monotonic() < deadline:
-        time.sleep(0.01)
+    try:
+        while not marker.exists():
+            # Read the exit first: a holder that published and then ended has still published.
+            if process.poll() is not None and not marker.exists():
+                pytest.fail(f"the lock holder ended with status {process.returncode}, no marker")
+            time.sleep(0.01)
+    except BaseException:  # a failure or the suite's timeout: nothing started is left running
+        process.kill()
+        process.wait()
+        raise
     return process, lock_file, marker
 
 
@@ -3122,7 +3307,7 @@ def test_guest_lock_is_released_when_the_holding_process_is_terminated(tmp_path)
     try:
         assert_busy(lock_file)
         process.kill()
-        process.wait(timeout=30)
+        process.wait()
         assert_free(lock_file)
     finally:
         process.kill()
@@ -3131,14 +3316,15 @@ def test_guest_lock_is_released_when_the_holding_process_is_terminated(tmp_path)
 def test_guest_lock_descriptor_is_not_inherited_by_a_launched_child(tmp_path):
     process, lock_file, marker = _start_holder(tmp_path, "child")
     try:
-        process.wait(timeout=30)
+        process.wait()
         # The holder has left its lock; its child, launched while it held it, is still alive.
         child = int(marker.read_text())
         os.kill(child, 0)
         assert_free(lock_file)
     finally:
+        process.kill()
         with contextlib.suppress(OSError):
-            os.kill(int(marker.read_text()), 9)
+            os.kill(int(marker.read_text()), signal.SIGKILL)
 
 
 def test_guest_lock_file_inode_is_stable_across_holds(tmp_path):
@@ -3154,7 +3340,6 @@ def test_guest_lock_file_inode_is_stable_across_holds(tmp_path):
 def test_guest_lock_identity_spans_core_copies(tmp_path, monkeypatch):
     lock_file = tmp_path / "guest.lock"
     held = threading.Event()
-    release = threading.Event()
     acquired = threading.Event()
 
     def other_copy() -> None:
@@ -3165,11 +3350,11 @@ def test_guest_lock_identity_spans_core_copies(tmp_path, monkeypatch):
     with gate_suite.FileGuestLock(lock_file).hold():
         worker = threading.Thread(target=other_copy, daemon=True)
         worker.start()
-        assert held.wait(5)
-        assert not acquired.wait(0.3)
-    assert acquired.wait(5)
-    worker.join(5)
-    release.set()
+        held.wait()
+        time.sleep(SETTLE_SECONDS)
+        assert not acquired.is_set()
+    acquired.wait()
+    worker.join()
     monkeypatch.setenv("TMPDIR", str(tmp_path / "elsewhere"))
     production = gate_suite.build_host().guest_lock
     assert production.path == Path("/tmp/kensaiapp-macos-guest.lock")
@@ -3179,7 +3364,7 @@ def test_guest_lock_identity_spans_core_copies(tmp_path, monkeypatch):
 def test_guest_lock_acquisition_error_issues_no_process(tmp_path):
     missing = tmp_path / "no-such-folder" / "guest.lock"
     harness = Harness(guest_lock=gate_suite.FileGuestLock(missing))
-    assert run_cli(harness, "--gate", "developer", inputs=guest_raw()) == 2
+    assert run_cli(harness, "--gate", "close", inputs=guest_raw()) == 2
     reason = os.strerror(errno.ENOENT)
     assert harness.err.getvalue() == (
         "gate_suite: the lock that lets one gate at a time run in the macOS guest cannot be "
@@ -3196,18 +3381,17 @@ def test_non_guest_runs_bypass_a_held_guest_lock(tmp_path):
     lock_file = tmp_path / "guest.lock"
     with gate_suite.FileGuestLock(lock_file).hold():
         box = Harness(guest_lock=gate_suite.FileGuestLock(lock_file))
-        done, _ = finishes_within(5, lambda: box.run(raw=container_raw()))
-        assert done
+        box.run(raw=container_raw())  # a run that asked for the lock would never return
         assert box.processes.probes == [["podman", "info"]]
         assert box.processes.issued == [(["podman", "run", "--rm", "-v", f"{WORKTREE}:/work", "-w",
                                           "/work", "python:3.12", "sh", "-c", CARD_COMMAND],
                                          WORKTREE)]
         mac = Harness(guest_lock=gate_suite.FileGuestLock(lock_file))
-        done, _ = finishes_within(5, lambda: mac.run(raw=mac_raw()))
-        assert done and mac.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
+        mac.run(raw=mac_raw())
+        assert mac.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
         asked = Harness(guest_lock=gate_suite.FileGuestLock(lock_file))
-        done, _ = finishes_within(5, lambda: asked.run(raw=None, owners_ask=True))
-        assert done and asked.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
+        asked.run(raw=None, owners_ask=True)
+        assert asked.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
 
 
 def test_no_suite_and_unresolved_runs_never_enter_the_lock():
@@ -3589,8 +3773,8 @@ def no_processes(monkeypatch):
         raise AssertionError("the check started a process")
 
     for name in ("run", "Popen", "call", "check_call", "check_output"):
-        monkeypatch.setattr(subprocess, name, refuse)
-    monkeypatch.setattr(os, "system", refuse)
+        monkeypatch.setattr(subprocess, name, refuse)  # test-isolation: allowed — stdlib tripwire
+    monkeypatch.setattr(os, "system", refuse)  # test-isolation: allowed — stdlib tripwire
 
 
 def untagged(language: str) -> dict:
@@ -4561,25 +4745,24 @@ def gate_with(reader, *, kind: str = "relative", card: str | None = None) -> Har
     return harness
 
 
-@pytest.mark.parametrize("gate", ["developer", "code-integrity", "seal"])
-def test_gate_acquires_current_record_for_every_issuing_ask(gate):
+def test_gate_acquires_current_record_for_every_issuing_ask():
     main = MovingMain(nfdr(OWNERS_MAC_ENTRY), nfdr(CONTAINER_ENTRY), None)
     harness = gate_with(main)
     raw = raw_input(guest=None)
 
-    harness.run(gate=gate, raw=raw)
+    harness.run(raw=raw)
     assert harness.first_line == MAC_DECISION_LINE
     assert harness.processes.issued == [(["sh", "-c", CARD_COMMAND], WORKTREE)]
 
     # The next run reads `main` again and sees the entry that replaced the first.
     second = gate_with(main)
-    second.run(gate=gate, raw=raw)
+    second.run(raw=raw)
     assert second.first_line == (
         f"Environment: container {DASH} docker.io/library/python:3.13, arm64")
     assert second.processes.issued[0][0][:4] == ["podman", "run", "--rm", "-v"]
 
     third = gate_with(main)
-    third.run(gate=gate, raw=raw)
+    third.run(raw=raw)
     assert third.first_line == f"Environment: container {DASH} python:3.12, arm64"
     assert main.asks == 3 and [call[0] for call in main.calls].count("main") == 3
     assert {call[2] for call in main.calls if call[0] == "file"} == {RECORD_FILE}
@@ -4653,14 +4836,10 @@ def test_no_suite_and_owners_ask_do_not_acquire_a_record():
     # Even a conflicting or unreadable record is not looked at: the ask outranks it.
     assert gate_with(Forbidden()).run(owners_ask=True).suite_issued
 
-    for gate in ("developer", "code-integrity"):
-        none = gate_with(Forbidden(), card=card_text("none"))
-        assert none.run(gate=gate, raw=None).suite_issued is False
-        assert none.first_line == f"Environment: none {DASH} no suite"
-    sealed = gate_with(Forbidden(), kind="external")
-    sealed.run(gate="seal", raw=None)
-    assert sealed.first_line == f"Environment: none {DASH} no suite ran"
-    assert sealed.processes.probes == [] and sealed.processes.issued == []
+    none = gate_with(Forbidden(), card=card_text("none"))
+    assert none.run(raw=None).suite_issued is False
+    assert none.first_line == f"Environment: none {DASH} no suite"
+    assert none.processes.probes == [] and none.processes.issued == []
 
 
 def test_a_read_failure_on_main_stops_the_run_before_any_environment():
@@ -4668,7 +4847,8 @@ def test_a_read_failure_on_main_stops_the_run_before_any_environment():
     harness.files.files[CHECK_INPUTS] = json.dumps(raw_input(guest=None))
     status = gate_suite.main(
         ["run", "--worktree", WORKTREE, "--project", PROJECT, "--key", "key1",
-         "--gate", "developer", "--inputs", str(CHECK_INPUTS)], host=harness.host,
+         "--gate", "close", "--step", "close", "--inputs", str(CHECK_INPUTS)],
+        host=harness.host,
         stdout=harness.out, stderr=harness.err)
     assert status == 2
     assert harness.out.getvalue() == "" and harness.processes.issued == []
@@ -4749,491 +4929,6 @@ def test_an_entry_on_main_naming_no_usable_environment_is_refused_in_todays_word
         assert (result.status, result.suite_issued, gate.processes.issued) == (1, False, []), entry
 
 
-# ==================================================================================================
-# The last-run record: what a completed `run` printed, kept for the commit that closes the change
-# ==================================================================================================
-
-OTHER_WORKTREE = "/work/other-instance/.worktrees/key1"
-EXTERNAL_PRODUCT = "/work/product-repo/.worktrees/key1"
-
-
-def recording(harness: Harness, store) -> Harness:
-    """`harness` with the record store handed to its host — the one wiring `build_host` does."""
-    harness.host = dataclasses.replace(harness.host, run_records=store)
-    return harness
-
-
-def run_recorded(harness: Harness, *, gate: str = "developer", key: str = "key1",
-                 worktree: str = WORKTREE, inputs: dict | None = None) -> int:
-    argv = ["run", "--worktree", worktree, "--project", PROJECT, "--key", key, "--gate", gate]
-    if inputs is not None:
-        path = Path("/tmp/inputs.json")
-        harness.files.files[path] = json.dumps(inputs)
-        argv += ["--inputs", str(path)]
-    return gate_suite.main(argv, host=harness.host, stdout=harness.out, stderr=harness.err)
-
-
-def stored_run(harness: Harness, store, *, key: str = "key1", checkout: str = WORKTREE):
-    return store.latest(checkout, key)
-
-
-def record_files(root: Path) -> list[Path]:
-    return [path for path in root.rglob("*") if path.is_file()]
-
-
-@pytest.mark.parametrize("gate", ["developer", "code-integrity", "seal"])
-@pytest.mark.parametrize("suite", [
-    gate_suite.Completed(0, "suite out\n", ""),
-    gate_suite.Completed(3, "FAILED tests/test_a.py::test_one\n", "warn\n"),
-    gate_suite.Completed(0, "no final newline", "nor here"),
-])
-def test_completed_run_records_exact_forwarded_evidence(tmp_path, gate, suite):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-    harness.processes.suite = suite
-
-    status = run_recorded(harness, gate=gate, inputs=mac_raw())
-
-    found = stored_run(harness, store)
-    assert found == gate_suite.GateRun(
-        key="key1", checkout=gate_suite.canonical_checkout(WORKTREE),
-        environment_line=f"Environment: owners-mac {DASH} no CI",
-        stdout=harness.out.getvalue(), stderr=harness.err.getvalue(), status=status)
-    assert status == suite.status
-    assert found.stdout == f"Environment: owners-mac {DASH} no CI\n{suite.stdout}"
-    assert found.stderr == suite.stderr
-
-
-def test_refused_and_no_suite_runs_record_actual_output(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-
-    refused = recording(Harness(), store)
-    assert run_recorded(refused, inputs=raw_input(ci=CI_UNREADABLE)) == gate_suite.REFUSAL_STATUS
-    found = stored_run(refused, store)
-    assert found.status == gate_suite.REFUSAL_STATUS
-    assert found.environment_line.startswith(f"Environment: unresolved {DASH} ")
-    assert (found.stdout, found.stderr) == (refused.out.getvalue(), refused.err.getvalue())
-    assert refused.processes.issued == []
-
-    not_ready = recording(Harness(), store)
-    not_ready.processes.when("podman", "info", result=gate_suite.Completed(1, "", "no machine\n"))
-    status = run_recorded(not_ready, inputs=container_raw())
-    found = stored_run(not_ready, store)
-    assert found.status == status == gate_suite.REFUSAL_STATUS
-    assert (found.stdout, found.stderr) == (not_ready.out.getvalue(), not_ready.err.getvalue())
-    assert found.stderr != ""
-
-    no_suite = recording(Harness(card="**Test command:** none\n"), store)
-    assert run_recorded(no_suite) == 0
-    found = stored_run(no_suite, store)
-    assert found.environment_line == f"Environment: none {DASH} no suite"
-    assert (found.stdout, found.stderr, found.status) == (
-        f"Environment: none {DASH} no suite\n", "", 0)
-
-    seal_no_suite = recording(Harness(kind="external"), store)
-    assert run_recorded(seal_no_suite, gate="seal") == 0
-    assert stored_run(seal_no_suite, store).environment_line == (
-        f"Environment: none {DASH} no suite ran")
-
-
-def test_a_handled_input_error_is_recorded_with_no_environment_line(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(card="**Product path:** .claude\n"), store)
-
-    assert run_recorded(harness, inputs=mac_raw()) == gate_suite.ERROR_STATUS
-
-    found = stored_run(harness, store)
-    assert found.status == gate_suite.ERROR_STATUS
-    assert found.environment_line is None and found.stdout == ""
-    assert found.stderr == harness.err.getvalue() and found.stderr.startswith("gate_suite: ")
-
-
-def test_an_error_before_the_checkout_is_known_records_nothing(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-
-    def refuse(worktree, project, key):
-        raise gate_suite.ContractError("missing-project-doc: no project.md")
-
-    harness.host = dataclasses.replace(harness.host, contract=refuse)
-    assert run_recorded(harness, inputs=mac_raw()) == gate_suite.ERROR_STATUS
-    assert record_files(tmp_path / "runs") == []
-    assert stored_run(harness, store) is None
-
-
-def test_run_record_includes_guest_cleanup_diagnostics(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-    harness.processes.when("tart", "exec", "swift-guest", "sh", "-c", CLEAN,
-                           result=gate_suite.Completed(1, "", "busy\n"))
-
-    assert run_recorded(harness, inputs=guest_raw()) == 0
-
-    found = stored_run(harness, store)
-    cleanup = (f"gate_suite: the copy of this run's checkout at {SCRATCH} in the macOS guest "
-               f"swift-guest could not be removed.")
-    assert cleanup in found.stderr and found.stderr == harness.err.getvalue()
-    assert found.status == 0 and found.stdout == harness.out.getvalue()
-
-
-def test_latest_completed_gate_run_replaces_previous_evidence(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-    outcomes = [("developer", gate_suite.Completed(0, "first\n", "")),
-                ("seal", gate_suite.Completed(4, "second\n", "err\n")),
-                ("code-integrity", gate_suite.Completed(0, "third\n", ""))]
-
-    for gate, suite in outcomes:
-        harness.processes.suite = suite
-        harness.out.seek(0)
-        harness.out.truncate()
-        harness.err.seek(0)
-        harness.err.truncate()
-        status = run_recorded(harness, gate=gate, inputs=mac_raw())
-        found = stored_run(harness, store)
-        assert (found.status, found.stdout, found.stderr) == (
-            status, f"Environment: owners-mac {DASH} no CI\n{suite.stdout}", suite.stderr)
-        assert len(record_files(tmp_path / "runs")) == 1
-
-
-def test_gate_records_are_isolated_by_checkout_and_key(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-
-    first = recording(Harness(), store)
-    first.processes.suite = gate_suite.Completed(0, "key1 here\n", "")
-    run_recorded(first, key="key1", inputs=mac_raw())
-
-    second_key = recording(Harness(), store)
-    second_key.processes.suite = gate_suite.Completed(7, "key2 here\n", "")
-    run_recorded(second_key, key="key2", inputs=mac_raw())
-
-    other = recording(Harness(), store)
-    other.contract = {**contract(), "pipeline_worktree": OTHER_WORKTREE,
-                      "product_worktree": OTHER_WORKTREE}
-    other.files.files[Path(OTHER_WORKTREE) / "system/projects/demo/project.md"] = card_text()
-    other.processes.suite = gate_suite.Completed(9, "other instance\n", "")
-    run_recorded(other, key="key1", worktree=OTHER_WORKTREE, inputs=mac_raw())
-
-    assert "key1 here" in store.latest(WORKTREE, "key1").stdout
-    assert "key2 here" in store.latest(WORKTREE, "key2").stdout
-    assert "other instance" in store.latest(OTHER_WORKTREE, "key1").stdout
-    assert store.latest(OTHER_WORKTREE, "key2") is None
-    assert store.latest("/work/never-ran", "key1") is None
-
-
-def test_interleaved_publications_cannot_read_each_other(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    checkout = "/work/a"
-
-    def run(key: str, text: str, status: int):
-        return gate_suite.GateRun(key=key, checkout=checkout, environment_line=None,
-                                  stdout=text, stderr="", status=status)
-
-    store.publish(run("one", "one-a", 0), [checkout])
-    store.publish(run("two", "two-a", 1), [checkout])
-    store.publish(run("one", "one-b", 2), [checkout])
-
-    assert (store.latest(checkout, "one").stdout, store.latest(checkout, "one").status) == (
-        "one-b", 2)
-    assert (store.latest(checkout, "two").stdout, store.latest(checkout, "two").status) == (
-        "two-a", 1)
-
-
-def test_pipeline_and_code_checkout_aliases_retrieve_the_same_run(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(kind="external"), store)
-    harness.contract = {**contract("external"), "pipeline_worktree": WORKTREE,
-                        "code_worktree": EXTERNAL_PRODUCT}
-    harness.processes.suite = gate_suite.Completed(0, "one run\n", "")
-
-    run_recorded(harness, inputs=mac_raw())
-
-    from_instance = store.latest(WORKTREE, "key1")
-    from_product = store.latest(EXTERNAL_PRODUCT, "key1")
-    assert from_instance is not None and from_product is not None
-    assert (from_instance.stdout, from_instance.status, from_instance.environment_line) == (
-        from_product.stdout, from_product.status, from_product.environment_line)
-    assert from_instance.checkout == gate_suite.canonical_checkout(WORKTREE)
-    assert from_product.checkout == gate_suite.canonical_checkout(EXTERNAL_PRODUCT)
-    assert len(record_files(tmp_path / "runs")) == 2
-
-
-def test_equivalent_path_aliases_agree(tmp_path):
-    real = tmp_path / "real"
-    real.mkdir()
-    link = tmp_path / "link"
-    link.symlink_to(real)
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    store.publish(gate_suite.GateRun(key="k", checkout=str(real), environment_line=None,
-                                     stdout="x", stderr="", status=0), [str(real)])
-
-    assert store.latest(str(link), "k") == store.latest(str(real), "k")
-    assert store.latest(f"{real}/../real", "k") is not None
-    assert gate_suite.canonical_checkout(str(link)) == gate_suite.canonical_checkout(str(real))
-
-
-def test_record_lookup_verifies_embedded_identity(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    assert store.latest("/work/a", "k") is None
-
-    store.publish(gate_suite.GateRun(key="k", checkout="/work/a", environment_line=None,
-                                     stdout="mine", stderr="", status=0), ["/work/a"])
-    mine = store.path_for("/work/a", "k")
-    # A record found at the wrong address — another checkout's, another key's — is not accepted
-    # because its path exists.
-    for wrong_checkout, wrong_key in (("/work/b", "k"), ("/work/a", "other")):
-        target = store.path_for(wrong_checkout, wrong_key)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(mine.read_bytes())
-        assert store.latest(wrong_checkout, wrong_key) is None
-    mine.write_text("{ not json")
-    assert store.latest("/work/a", "k") is None
-
-
-def test_the_record_lives_under_the_temporary_directory_namespace():
-    assert gate_suite.RUN_RECORDS_NAMESPACE == "kensaiapp-gate-runs"
-    store = gate_suite.default_run_records()
-    assert store.root == Path(tempfile.gettempdir()) / "kensaiapp-gate-runs"
-    assert gate_suite.build_host().run_records.root == store.root
-
-
-def test_atomic_publication_never_exposes_partial_evidence(tmp_path):
-    seen: list[object] = []
-    store: gate_suite.FileRunRecords
-
-    def run(text: str):
-        return gate_suite.GateRun(key="k", checkout="/work/a", environment_line=None,
-                                  stdout=text, stderr="", status=0)
-
-    def observing_replace(source, destination):
-        # Mid-publication: the replacement exists only as a temporary file, so a reader still
-        # sees the previous complete record, never half of the new one.
-        seen.append(store.latest("/work/a", "k"))
-        os.replace(source, destination)
-
-    store = gate_suite.FileRunRecords(tmp_path / "runs", replace=observing_replace)
-    store.publish(run("old"), ["/work/a"])
-    store.publish(run("new" * 10_000), ["/work/a"])
-
-    assert seen[0] is None and seen[1].stdout == "old"
-    assert store.latest("/work/a", "k").stdout == "new" * 10_000
-    assert len(record_files(tmp_path / "runs")) == 1
-
-
-def test_overlapping_publications_leave_one_complete_last_published_record(tmp_path):
-    def run(text: str):
-        return gate_suite.GateRun(key="k", checkout="/work/a", environment_line=None,
-                                  stdout=text, stderr="", status=0)
-
-    inner_done: list[bool] = []
-
-    def overlapping_replace(source, destination):
-        if not inner_done:
-            inner_done.append(True)
-            store.publish(run("inner"), ["/work/a"])
-        os.replace(source, destination)
-
-    store = gate_suite.FileRunRecords(tmp_path / "runs", replace=overlapping_replace)
-    store.publish(run("outer"), ["/work/a"])
-
-    # The outer publication's replacement landed last, so it is the last published one, whole.
-    assert store.latest("/work/a", "k") == run("outer")
-    assert len(record_files(tmp_path / "runs")) == 1
-
-
-def test_recording_failure_preserves_gate_observables(tmp_path):
-    def observed(store):
-        harness = Harness()
-        harness.processes.suite = gate_suite.Completed(5, "suite out\n", "suite err\n")
-        if store is not None:
-            recording(harness, store)
-        status = run_recorded(harness, inputs=mac_raw())
-        return status, harness.events.log
-
-    baseline = observed(None)
-
-    def failing_replace(source, destination):
-        raise OSError(errno.ENOSPC, "No space left on device")
-
-    root = tmp_path / "runs"
-    failing = gate_suite.FileRunRecords(root, replace=failing_replace)
-    assert observed(failing) == baseline
-    assert record_files(root) == []
-    assert failing.latest(WORKTREE, "key1") is None
-
-    class UnwritableStore:
-        def publish(self, run, checkouts):
-            raise PermissionError(errno.EACCES, "Permission denied")
-
-    assert observed(UnwritableStore()) == baseline
-
-
-def test_recording_failure_keeps_the_previous_complete_record(tmp_path):
-    root = tmp_path / "runs"
-    store = gate_suite.FileRunRecords(root)
-    harness = recording(Harness(), store)
-    harness.processes.suite = gate_suite.Completed(0, "first\n", "")
-    run_recorded(harness, inputs=mac_raw())
-    before = stored_run(harness, store)
-
-    def failing_replace(source, destination):
-        raise OSError(errno.EIO, "I/O error")
-
-    broken = recording(Harness(), gate_suite.FileRunRecords(root, replace=failing_replace))
-    broken.processes.suite = gate_suite.Completed(1, "second\n", "")
-    assert run_recorded(broken, inputs=mac_raw()) == 1
-
-    assert stored_run(harness, store) == before
-
-
-def test_recording_uses_a_separate_storage_port(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-
-    run_recorded(harness, inputs=guest_raw())
-
-    # The guest-token port still writes and removes only its own file; the record never uses it.
-    assert harness.files.written == [TOKEN_PATH]
-    assert harness.files.removed == [TOKEN_PATH]
-    assert stored_run(harness, store) is not None
-
-    # An existing Host is built without the port, and a direct run_gate call records nothing.
-    plain = Harness()
-    assert plain.host.run_records is None
-    direct = recording(Harness(), gate_suite.FileRunRecords(tmp_path / "direct"))
-    direct.run(raw=mac_raw())
-    assert record_files(tmp_path / "direct") == []
-
-
-def test_check_and_record_commands_do_not_publish_run_evidence(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    held = recording(Harness(), store).host
-
-    checked = CheckHarness()
-    checked.stage(raw_input(guest=None))
-    status = gate_suite.main(
-        ["check", "--worktree", WORKTREE, "--project", PROJECT, "--key", "key1",
-         "--inputs", str(CHECK_INPUTS), "--paths", str(CHECK_PATHS),
-         "--tracked-files", str(CHECK_TRACKED)],
-        host=held, check_host=checked.host, host_factory=forbidden_host,
-        stdout=checked.out, stderr=checked.err)
-    plain = CheckHarness()
-    plain.stage(raw_input(guest=None))
-    assert plain.invoke() == status
-    assert (checked.out.getvalue(), checked.err.getvalue()) == (
-        plain.out.getvalue(), plain.err.getvalue())
-
-    recorded = RecordHarness(FakeRecordReader("text\n"))
-    out = io.StringIO()
-    gate_suite.main(
-        ["record", "--worktree", WORKTREE, "--project", PROJECT, "--key", "key1",
-         "--paths", str(CHECK_PATHS)],
-        host=held, record_host=gate_suite.RecordHost(files=ReadOnlyFiles(recorded.files),
-                                                     reader=recorded.reader),
-        host_factory=forbidden_host, stdout=out, stderr=io.StringIO())
-    assert json.loads(out.getvalue())["text"] == "text\n"
-    assert record_files(tmp_path / "runs") == []
-
-
-# --- the declarations a run made, kept as events rather than read back from its output ----------
-
-
-def three_declarations() -> list[str]:
-    return [f"Environment: container {DASH} python:{tag}, arm64"
-            for tag in ("3.11", "3.12", "3.13")]
-
-
-def test_record_keeps_only_declared_environment_events(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    declared = three_declarations()
-    out, err = io.StringIO(), io.StringIO()
-    gathering = gate_suite._RunRecording(out, err)
-    gathering.checkouts = (WORKTREE,)
-
-    for line in declared:
-        gate_suite._declare(gathering.out, line)
-    # A suite's own output: a line that begins like a declaration right after the real ones, one on
-    # the error stream, and a last one after output with no trailing newline.
-    gathering.out.write(f"Environment: container {DASH} spoofed:1, arm64\nsuite out")
-    gathering.out.write("\nEnvironment: owners-mac — spoofed again")
-    gathering.err.write("Environment: container — spoofed on the error stream")
-    gathering.publish(store, "key1", 4)
-
-    found = store.latest(WORKTREE, "key1")
-    assert found.environment_lines == tuple(declared)
-    assert found.environment_line == declared[0]
-    assert found.stdout == out.getvalue() and "spoofed:1" in found.stdout
-    assert found.stderr == err.getvalue() and found.status == 4
-
-
-def test_plural_run_record_round_trips_for_both_checkouts(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    declared = tuple(three_declarations())
-    run = gate_suite.GateRun(key="key1", checkout="", environment_line=None, stdout="o", stderr="e",
-                             status=5, environment_lines=declared)
-
-    store.publish(run, [WORKTREE, EXTERNAL_PRODUCT])
-
-    from_instance, from_product = (store.latest(path, "key1") for path in (WORKTREE,
-                                                                           EXTERNAL_PRODUCT))
-    assert from_instance.environment_lines == from_product.environment_lines == declared
-    assert from_instance.checkout == gate_suite.canonical_checkout(WORKTREE)
-    assert from_product.checkout == gate_suite.canonical_checkout(EXTERNAL_PRODUCT)
-    assert (from_instance.stdout, from_instance.stderr, from_instance.status) == ("o", "e", 5)
-    assert len(record_files(tmp_path / "runs")) == 2
-
-
-def test_legacy_run_record_normalizes_without_scanning_output(tmp_path):
-    line = f"Environment: owners-mac {DASH} no CI"
-    legacy = gate_suite.GateRun("key1", "/work/a", line, "out", "err", 0)
-    assert legacy.environment_lines == (line,) and legacy.environment_line == line
-    assert gate_suite.GateRun("key1", "/work/a", None, "out", "err", 0).environment_lines == ()
-    # The singular construction keeps its meaning: equal to a plural one with the same line.
-    assert legacy == gate_suite.GateRun("key1", "/work/a", line, "out", "err", 0,
-                                        environment_lines=(line,))
-
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    scanned = f"{line}\nEnvironment: container {DASH} python:3.12, arm64\n"
-    address = store.path_for("/work/a", "key1")
-    address.parent.mkdir(parents=True)
-    address.write_text(json.dumps({"key": "key1", "checkout": "/work/a", "environment_line": line,
-                                   "stdout": scanned, "stderr": "", "status": 0}))
-    assert store.latest("/work/a", "key1").environment_lines == (line,)
-    address.write_text(json.dumps({"key": "key1", "checkout": "/work/a", "environment_line": None,
-                                   "stdout": scanned, "stderr": "", "status": 0}))
-    assert store.latest("/work/a", "key1").environment_lines == ()
-    # An explicit array is authoritative, an empty one included: no fall back to the singular
-    # string or to the stored output.
-    address.write_text(json.dumps({"key": "key1", "checkout": "/work/a", "environment_line": line,
-                                   "environment_lines": [], "stdout": scanned, "stderr": "",
-                                   "status": 0}))
-    assert store.latest("/work/a", "key1").environment_lines == ()
-    address.write_text(json.dumps({"key": "key1", "checkout": "/work/a", "environment_line": None,
-                                   "environment_lines": "not an array", "stdout": "",
-                                   "stderr": "", "status": 0}))
-    assert store.latest("/work/a", "key1") is None
-
-
-class RefusedLock:
-    def hold(self):
-        raise gate_suite.GateError("the lock cannot be taken")
-
-
-def test_recording_survives_handled_run_errors(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    # The line is declared, then the run fails before a normal result exists.
-    declared = recording(Harness(guest_lock=RefusedLock()), store)
-    assert run_recorded(declared, inputs=guest_raw()) == gate_suite.ERROR_STATUS
-    found = stored_run(declared, store)
-    assert found.environment_lines == (f"Environment: macos-guest {DASH} swift-guest",)
-    assert found.status == gate_suite.ERROR_STATUS and found.stderr.startswith("gate_suite: ")
-
-    # Malformed input that declared nothing records no declaration.
-    malformed = recording(Harness(card="**Product path:** .claude\n"), store)
-    assert run_recorded(malformed, key="key2", inputs=mac_raw()) == gate_suite.ERROR_STATUS
-    assert stored_run(malformed, store, key="key2").environment_lines == ()
-
-
 # --- a matrix of containers: every cell run at once, each in a copy of its own --------------------
 
 CELL_TAGS = ("3.11", "3.12", "3.13")
@@ -5287,11 +4982,12 @@ class MatrixProcesses(FakeProcesses):
     """Suites that cannot finish until every suite has started, and that finish in the reverse of
     their cell order: a run that issues them one by one never gets past the first."""
 
-    def __init__(self, events: Events, results: dict[str, gate_suite.Completed] | None = None):
+    def __init__(self, events: Events, results: dict[str, gate_suite.Completed] | None = None,
+                 *, scheduler: MatrixScheduler):
         super().__init__(events)
         self.results = results or {}
-        self.started = threading.Barrier(len(CELL_REFS), timeout=3)
-        self.finished = {ref: threading.Event() for ref in CELL_REFS}
+        self.started = scheduler.gate(len(CELL_REFS))
+        self.finished = {ref: scheduler.signal() for ref in CELL_REFS}
 
     def issue(self, argv: list[str], *, cwd: str):
         reference = argv[argv.index("sh") - 1]
@@ -5300,21 +4996,20 @@ class MatrixProcesses(FakeProcesses):
         self.started.wait()
         later = CELL_REFS.index(reference) + 1
         if later < len(CELL_REFS):
-            assert self.finished[CELL_REFS[later]].wait(3)
+            self.finished[CELL_REFS[later]].wait()
         self.events.log.append(("process", "end", reference))
         self.finished[reference].set()
         return self.results.get(reference, gate_suite.Completed(0, f"{reference} ok\n", ""))
 
 
-def matrix_harness(results=None, store=None) -> Harness:
+def matrix_harness(results=None, *, one_at_a_time: bool = False) -> Harness:
     harness = Harness()
     harness.files.files[Path(WORKTREE) / CI_FILE] = MATRIX_CI_TEXT
     harness.workspaces = FakeWorkspaces(harness.events)
-    harness.processes = MatrixProcesses(harness.events, results)
+    harness.pools = MatrixScheduler(one_at_a_time=one_at_a_time)
+    harness.processes = MatrixProcesses(harness.events, results, scheduler=harness.pools)
     harness.host = dataclasses.replace(harness.host, processes=harness.processes,
-                                       workspaces=harness.workspaces)
-    if store is not None:
-        recording(harness, store)
+                                       workspaces=harness.workspaces, pools=harness.pools)
     return harness
 
 
@@ -5323,28 +5018,38 @@ def positions(harness: Harness, kind: str, name: str) -> list[int]:
             if event[0] == kind and event[1] == name]
 
 
-def test_three_cell_gate_proves_sources_overlap_status_and_record(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
+def test_three_cell_gate_proves_sources_overlap_and_status():
     for statuses, expected in (((0, 0, 0), 0), ((0, 1, 0), 1)):
         harness = matrix_harness(
             {ref: gate_suite.Completed(status, f"{ref} out\n", "")
-             for ref, status in zip(CELL_REFS, statuses)}, store)
+             for ref, status in zip(CELL_REFS, statuses)})
         resolved = gate_suite.cells_of(resolve(matrix_inputs(), files=matrix_files()))
         assert [cell.sources[0].anchor for cell in resolved] == [
             f'python-version: "{tag}"' for tag in CELL_TAGS]
 
-        assert run_recorded(harness, inputs=matrix_inputs()) == expected
+        result = harness.run(raw=matrix_inputs())
 
         log = harness.events.log
         issues, ends = positions(harness, "process", "issue"), positions(harness, "process", "end")
         assert len(issues) == len(ends) == 3 and max(issues) < min(ends)
         assert [event[2][-4] for event in log if event[:2] == ("process", "issue")] == list(
             CELL_REFS)
-        found = stored_run(harness, store)
-        assert found.environment_lines == tuple(CELL_DECLARATIONS) and found.status == expected
+        assert result.environment_lines == tuple(CELL_DECLARATIONS) and result.status == expected
         results = [passed_line(text) if status == 0 else failed_line(text, status)
                    for text, status in zip(CELL_CONTAINERS, statuses)]
-        assert found.stdout.splitlines()[-3:] == results
+        assert harness.out.getvalue().splitlines()[-3:] == results
+
+
+def test_a_matrix_issued_one_at_a_time_fails_and_does_not_hang():
+    # CP-1846, CP-1849: one worker is the fault as the processes see it.
+    harness = matrix_harness(one_at_a_time=True)
+
+    with pytest.raises(IssuedOneAtATime):
+        harness.run(raw=matrix_inputs())
+
+    assert positions(harness, "process", "issue")
+    assert positions(harness, "process", "end") == []
+    assert sorted(harness.workspaces.released) == sorted(harness.workspaces.made)
 
 
 def test_matrix_replays_streams_and_results_in_cell_order():
@@ -5520,8 +5225,7 @@ def test_matrix_waits_for_all_cells_and_returns_first_failure_in_cell_order():
         assert outcome.environment_lines == tuple(CELL_DECLARATIONS)
 
 
-def test_matrix_not_ready_declares_every_cell_and_probes_once(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
+def test_matrix_not_ready_declares_every_cell_and_probes_once():
     scenarios = [
         (lambda p: p.when("podman", "info", result=gate_suite.ExecutableMissing("podman")),
          "gate_suite: podman was not found on PATH."),
@@ -5532,34 +5236,33 @@ def test_matrix_not_ready_declares_every_cell_and_probes_once(tmp_path):
          "gate_suite: Podman cannot be reached."),
     ]
     for script, message in scenarios:
-        harness = matrix_harness(store=store)
+        harness = matrix_harness()
         script(harness.processes)
-        assert run_recorded(harness, inputs=matrix_inputs()) == gate_suite.REFUSAL_STATUS
+        result = harness.run(raw=matrix_inputs())
+        assert result.status == gate_suite.REFUSAL_STATUS
         assert harness.out.getvalue() == "\n".join(CELL_DECLARATIONS) + "\n"
         assert harness.err.getvalue().count(message) == 1
         assert harness.err.getvalue().endswith(f"{gate_suite.CLOSING_LINE}\n")
         assert harness.processes.issued == [] and harness.workspaces.made == []
         assert len([p for p in harness.processes.probes if p[:2] == ["podman", "info"]]) == 1
-        assert stored_run(harness, store).environment_lines == tuple(CELL_DECLARATIONS)
+        assert result.environment_lines == tuple(CELL_DECLARATIONS)
 
 
-def test_matrix_record_excludes_suite_environment_spoofs(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
+def test_matrix_declarations_exclude_suite_environment_spoofs():
     spoof = f"Environment: container {DASH} python:9.9, arm64"
     harness = matrix_harness({
         CELL_REFS[0]: gate_suite.Completed(0, f"{spoof}\nreal output\n", f"{spoof}\n"),
         CELL_REFS[1]: gate_suite.Completed(4, spoof, ""),
-        CELL_REFS[2]: gate_suite.Completed(0, "fine\n", "")}, store)
+        CELL_REFS[2]: gate_suite.Completed(0, "fine\n", "")})
 
-    assert run_recorded(harness, inputs=matrix_inputs()) == 4
+    result = harness.run(raw=matrix_inputs())
 
-    found = stored_run(harness, store)
-    assert found.environment_lines == tuple(CELL_DECLARATIONS)
-    assert found.stdout == harness.out.getvalue() and found.stderr == harness.err.getvalue()
-    assert found.stdout.count(spoof) == 2 and found.status == 4
+    assert result.status == 4
+    assert result.environment_lines == tuple(CELL_DECLARATIONS)
+    assert harness.out.getvalue().count(spoof) == 2
     # The result lines follow the output, each on a line of its own, though the last cell's
     # output ended without a newline.
-    assert found.stdout.splitlines()[-3:] == [
+    assert harness.out.getvalue().splitlines()[-3:] == [
         passed_line(CELL_CONTAINERS[0]), failed_line(CELL_CONTAINERS[1], 4),
         passed_line(CELL_CONTAINERS[2])]
 
@@ -5579,6 +5282,142 @@ def test_singleton_execution_keeps_its_output_and_collaborator_calls():
     assert harness.workspaces.made == [] and len(harness.processes.issued) == 1
     assert harness.processes.issued[0][1] == WORKTREE
     assert [p for p in harness.processes.probes] == [["podman", "info"]]
+
+
+# --- the pools a run is handed, and the scheduler that stands in for them (CP-1846 to CP-1850) ---
+
+
+def test_the_scheduler_breaks_a_gate_no_one_else_can_reach():
+    scheduler = MatrixScheduler()
+    gate = scheduler.gate(2)
+    refused: list[str] = []
+
+    def enter(name: str) -> None:
+        try:
+            gate.wait()
+        except IssuedOneAtATime:
+            refused.append(name)
+            raise
+
+    # Leaving the broken pool raises too, once both calls have ended.
+    with pytest.raises(IssuedOneAtATime):
+        with scheduler.pool(1) as pool:
+            running, queued = pool.submit(enter, "running"), pool.submit(enter, "queued")
+            with pytest.raises(IssuedOneAtATime):
+                running.result()
+    assert sorted(refused) == ["queued", "running"]
+    assert running.done and queued.done
+    # Broken stays broken: even a wait whose condition holds raises.
+    already_set = scheduler.signal()
+    already_set.set()
+    with pytest.raises(IssuedOneAtATime):
+        already_set.wait()
+
+    # Two workers can fill a gate of two, which then serves a second pair; a set signal stays set.
+    scheduler = MatrixScheduler()
+    gate, signal_ = scheduler.gate(2), scheduler.signal()
+    with scheduler.pool(2) as pool:
+        for _pair in range(2):
+            first, second = pool.submit(gate.wait), pool.submit(gate.wait)
+            assert (first.result(), second.result()) == (None, None)
+        signal_.set()
+        assert pool.submit(signal_.wait).result() is None
+    signal_.wait()
+
+    # The only running call waits for a signal while the caller waits for that call.
+    scheduler = MatrixScheduler()
+    signal_ = scheduler.signal()
+    with pytest.raises(IssuedOneAtATime):
+        with scheduler.pool(1) as pool:
+            waiting = pool.submit(signal_.wait)
+            with pytest.raises(IssuedOneAtATime):
+                waiting.result()
+    assert waiting.done
+
+
+def test_the_scheduler_breaks_a_stall_a_finished_call_leaves():
+    # Whichever order the threads run in, the last of them to act, the call that returns included,
+    # leaves two calls at a gate of three and the caller waiting on one of them.
+    scheduler = MatrixScheduler()
+    gate = scheduler.gate(3)
+    with pytest.raises(IssuedOneAtATime):
+        with scheduler.pool(3) as pool:
+            first, second = pool.submit(gate.wait), pool.submit(gate.wait)
+            third = pool.submit(lambda: "left without waiting")
+            with pytest.raises(IssuedOneAtATime):
+                first.result()
+    assert first.done and second.done and third.done
+
+
+def test_the_scheduler_breaks_a_wait_no_pool_could_end():
+    # CP-1846: a tool that issues the suites itself, outside the pool it was handed, waits in its
+    # first suite for the others, which nothing is left to issue.
+    with pytest.raises(IssuedOneAtATime):
+        MatrixScheduler().gate(2).wait()
+
+
+class PoolsContract:
+    """What `Host.pools` promises, run against the real adapter and the fake. It leaves overlap
+    out, so neither run can hang."""
+
+    def make_pool(self, workers: int):
+        raise NotImplementedError
+
+    def test_result_returns_the_calls_value(self):
+        with self.make_pool(2) as pool:
+            assert pool.submit(lambda: "value").result() == "value"
+
+    def test_positional_and_keyword_arguments_reach_the_call(self):
+        def call(*args, **kwargs):
+            return args, kwargs
+
+        with self.make_pool(1) as pool:
+            work = pool.submit(call, 1, 2, call="named like submit's own", cwd="/w")
+            assert work.result() == ((1, 2), {"call": "named like submit's own", "cwd": "/w"})
+
+    def test_a_calls_exception_is_raised_again_at_result(self):
+        failure = OSError("the call failed")
+
+        def call():
+            raise failure
+
+        with self.make_pool(1) as pool:
+            work = pool.submit(call)
+            with pytest.raises(OSError) as raised:
+                work.result()
+        assert raised.value is failure
+
+    def test_leaving_the_pool_has_run_every_submitted_call(self):
+        ran: list[int] = []
+        with self.make_pool(2) as pool:
+            for number in range(5):
+                pool.submit(ran.append, number)
+        assert sorted(ran) == list(range(5))
+
+    def test_leaving_raises_nothing_for_a_failed_call_nobody_asked_about(self):
+        ran: list[str] = []
+
+        def call():
+            ran.append("ran")
+            raise OSError("nobody asks")
+
+        with self.make_pool(1) as pool:
+            pool.submit(call)
+        assert ran == ["ran"]
+
+
+class TestFakePools(PoolsContract):
+    def make_pool(self, workers: int):
+        return MatrixScheduler().pool(workers)
+
+
+class TestRealPools(PoolsContract):
+    def make_pool(self, workers: int):
+        return gate_suite.ThreadPools().pool(workers)
+
+
+def test_the_real_host_takes_its_pools_from_the_thread_pool_adapter():
+    assert isinstance(gate_suite.build_host().pools, gate_suite.ThreadPools)
 
 
 # --- mixed cells: running containers and the macOS guest in one matrix (CP-793 to CP-801) --------
@@ -5613,12 +5452,13 @@ class MixedProcesses(FakeProcesses):
     finish in the reverse of their cell order; whose guest answers `--version` from `reports`; and
     which records where each suite ran, so what one cell writes can be traced to its folder."""
 
-    def __init__(self, events: Events, *, reports=None, results=None, linux_cells: int = 2):
+    def __init__(self, events: Events, *, scheduler: MatrixScheduler, reports=None, results=None,
+                 linux_cells: int = 2):
         super().__init__(events)
         self.reports = {"python3": PYTHON_3_11, **(reports or {})}
         self.results = results or {}
-        self.started = threading.Barrier(linux_cells, timeout=3)
-        self.finished = {ref: threading.Event() for ref in LINUX_REFS}
+        self.started = scheduler.gate(linux_cells)
+        self.finished = {ref: scheduler.signal() for ref in LINUX_REFS}
         self.guest_suites = 0
         self.locations: list[str] = []
         self.suite_pythons: list[str] = []
@@ -5668,7 +5508,7 @@ class MixedProcesses(FakeProcesses):
             self.started.wait()
             later = LINUX_REFS.index(reference) + 1 if reference in LINUX_REFS else len(LINUX_REFS)
             if later < len(LINUX_REFS):
-                assert self.finished[LINUX_REFS[later]].wait(3)
+                self.finished[LINUX_REFS[later]].wait()
             self.events.log.append(("process", "end", reference))
             if reference in self.finished:
                 self.finished[reference].set()
@@ -5707,19 +5547,19 @@ class NumberedLock(FakeGuestLock):
             yield
 
 
-def mixed_harness(*, results=None, reports=None, store=None, lock=None, linux_cells: int = 2,
-                  ci_text: str = MIXED_CI_TEXT, card: str | None = None) -> Harness:
+def mixed_harness(*, results=None, reports=None, lock=None, linux_cells: int = 2,
+                  ci_text: str = MIXED_CI_TEXT, card: str | None = None,
+                  one_at_a_time: bool = False) -> Harness:
     harness = Harness(guest_lock=lock, card=card)
     harness.files.files[Path(WORKTREE) / CI_FILE] = ci_text
     harness.workspaces = FakeWorkspaces(harness.events)
-    harness.processes = MixedProcesses(harness.events, reports=reports, results=results,
-                                       linux_cells=linux_cells)
+    harness.pools = MatrixScheduler(one_at_a_time=one_at_a_time)
+    harness.processes = MixedProcesses(harness.events, scheduler=harness.pools, reports=reports,
+                                       results=results, linux_cells=linux_cells)
     tokens = (f"tok{number}" for number in itertools.count(1))
     harness.host = dataclasses.replace(
         harness.host, processes=harness.processes, workspaces=harness.workspaces,
-        new_token=lambda: next(tokens))
-    if store is not None:
-        recording(harness, store)
+        new_token=lambda: next(tokens), pools=harness.pools)
     return harness
 
 
@@ -6334,6 +6174,20 @@ def test_mixed_linux_suites_overlap_with_guest_first_order_too(platforms):
     assert len(starts) == len(ends) == 2 and max(starts) < min(ends)
 
 
+@pytest.mark.parametrize("platforms", [("linux", "macos"), ("macos", "linux")])
+def test_a_mixed_run_issued_one_at_a_time_fails_and_does_not_hang(platforms):
+    # CP-1846, CP-1849, with the guest cell between the checks and the containers' results.
+    harness = mixed_harness(one_at_a_time=True)
+
+    with pytest.raises(IssuedOneAtATime):
+        mixed_run(harness, *platforms)
+
+    assert event_indexes(harness, "process", "issue")
+    assert not any(event_indexes(harness, "process", "end", ref) for ref in LINUX_REFS)
+    assert harness.workspaces.made
+    assert sorted(harness.workspaces.released) == sorted(harness.workspaces.made)
+
+
 def test_the_one_guest_cell_has_one_serial_host_wide_hold():
     # CP-796, design T9: exactly acquire, release; everything guest-side lies inside that hold, and
     # the one guest suite runs and ends inside it.
@@ -6440,7 +6294,7 @@ def test_guest_lock_failure_returns_two_after_peer_cleanup():
     issued = 0
     harness = mixed_harness(lock=NumberedLock(Events(), 1))
     harness.lock.events = harness.events
-    status = run_cli(harness, "--gate", "developer", inputs=mixed_raw(versions=MIXED_VERSIONS))
+    status = run_cli(harness, "--gate", "close", inputs=mixed_raw(versions=MIXED_VERSIONS))
 
     assert status == 2
     assert harness.err.getvalue() == "gate_suite: the lock cannot be taken at /tmp/lock: busy\n"
@@ -6499,32 +6353,29 @@ def test_mixed_results_replay_whole_streams_in_target_order(platforms, statuses,
                    for line in harness.out.getvalue().splitlines()[len(declarations):])
 
 
-def test_completed_mixed_run_records_all_declared_lines(tmp_path):
-    # CP-801, design T13: the real record layer keeps every declared line, in order, for a passed
-    # run and a completed failed one; suite output that looks like a declaration stays output.
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
+def test_completed_mixed_run_keeps_all_declared_lines():
+    # CP-801, design T13: the result keeps every declared line, in order, for a passed run and a
+    # completed failed one; suite output that looks like a declaration stays output.
     declared = tuple([*LINUX_LINES, *GUEST_LINES])
     spoof = f"Environment: macos-guest {DASH} {GUEST_NAME}, toolchain 9.9"
 
-    harness = mixed_harness(store=store)
-    assert run_recorded(harness, inputs=mixed_raw(versions=MIXED_VERSIONS)) == 0
-    assert stored_run(harness, store).environment_lines == declared
+    passed = mixed_harness().run(raw=mixed_raw(versions=MIXED_VERSIONS))
+    assert (passed.status, passed.environment_lines) == (0, declared)
 
-    harness = mixed_harness(store=store, results={
+    harness = mixed_harness(results={
         "guest-0": gate_suite.Completed(3, f"{spoof}\n", f"{spoof}\n")})
-    assert run_recorded(harness, inputs=mixed_raw(versions=MIXED_VERSIONS)) == 3
-    found = stored_run(harness, store)
-    assert found.environment_lines == declared and found.status == 3
-    assert found.stdout.count(spoof) == 1
-    assert found.stdout.splitlines()[-1] == guest_failed("3.11", 3)
+    failed = harness.run(raw=mixed_raw(versions=MIXED_VERSIONS))
+    assert (failed.status, failed.environment_lines) == (3, declared)
+    assert harness.out.getvalue().count(spoof) == 1
+    assert harness.out.getvalue().splitlines()[-1] == guest_failed("3.11", 3)
 
     # A refusal before any suite keeps the declarations and has no result tail.
-    harness = mixed_harness(store=store)
+    harness = mixed_harness()
     harness.processes.when("tart", "list", result=gate_suite.Completed(0, "[]", ""))
-    assert run_recorded(harness, inputs=mixed_raw(versions=MIXED_VERSIONS)) == 1
-    found = stored_run(harness, store)
-    assert found.environment_lines == declared
-    assert not any(l.startswith("gate_suite: the run in") for l in found.stdout.splitlines())
+    refused = harness.run(raw=mixed_raw(versions=MIXED_VERSIONS))
+    assert (refused.status, refused.environment_lines) == (1, declared)
+    assert not any(line.startswith("gate_suite: the run in")
+                   for line in harness.out.getvalue().splitlines())
 
 
 def test_single_guest_and_linux_matrix_keep_existing_calls_and_output():
@@ -6598,7 +6449,7 @@ def test_mixed_run_says_the_real_locks_message_when_it_cannot_be_taken(tmp_path)
     # real host-wide lock, and exit status 2; no suite is issued and every container copy goes.
     missing = tmp_path / "no-such-folder" / "guest.lock"
     harness = mixed_harness(lock=gate_suite.FileGuestLock(missing))
-    status = run_cli(harness, "--gate", "developer", inputs=mixed_raw(versions=MIXED_VERSIONS))
+    status = run_cli(harness, "--gate", "close", inputs=mixed_raw(versions=MIXED_VERSIONS))
 
     assert status == 2
     assert harness.err.getvalue() == (
@@ -6955,17 +6806,6 @@ def test_a_stage_line_with_another_runs_token_is_not_read():
     assert harness.err.getvalue() == "other install python\n"
 
 
-def test_not_ready_line_is_in_the_run_record(tmp_path):
-    store = gate_suite.FileRunRecords(tmp_path / "runs")
-    harness = recording(Harness(), store)
-    harness.processes.suite = SUITE_127
-    assert run_recorded(harness, inputs=container_raw()) == 1
-    assert stored_run(harness, store).environment_lines == (
-        f"Environment: container {DASH} python:3.12, arm64",
-        f"Environment: not-ready {DASH} python:3.12, arm64 {DASH} "
-        "the test command exited 127, the status the shell gives a command it cannot find")
-
-
 # ==================================================================================================
 # The install and the not-ready outcome in matrix cells (CP-835, CP-840)
 # ==================================================================================================
@@ -7118,9 +6958,10 @@ import empty_home  # noqa: E402
 class FakeHomes:
     """Hands out one made-up empty home and records that the run entered and left it."""
 
-    def __init__(self, events: Events) -> None:
+    def __init__(self, events: Events, git: str | None = None) -> None:
         self.real = Path("/made-up/real-home")
         self.events = events
+        self.git = git
 
     @contextlib.contextmanager
     def made(self):
@@ -7128,10 +6969,17 @@ class FakeHomes:
         yield "/made-up/empty-home"
         self.events.log.append(("home removed",))
 
+    @contextlib.contextmanager
+    def real_git(self):
+        self.events.log.append(("git made",))
+        yield None if self.git is None else Path(self.git)
+        self.events.log.append(("git removed",))
 
-def _mac_with_homes(environ: dict[str, str]) -> Harness:
+
+def _mac_with_homes(environ: dict[str, str], git: str | None = None) -> Harness:
     harness = Harness()
-    harness.host = dataclasses.replace(harness.host, homes=FakeHomes(harness.events), environ=environ)
+    harness.host = dataclasses.replace(harness.host, homes=FakeHomes(harness.events, git),
+                                       environ=environ)
     return harness
 
 
@@ -7162,6 +7010,41 @@ def test_a_caller_toolchain_setting_wins():
     harness.run(raw=mac_raw())
     [(argv, _)] = harness.processes.issued
     assert "CARGO_HOME=/opt/cargo" in argv
+
+
+def test_a_suite_on_the_owners_mac_finds_the_real_git_first():
+    harness = _mac_with_homes({"PATH": "/usr/bin:/bin"}, git="/made-up/real-git")
+    harness.run(raw=mac_raw())
+    [(argv, _)] = harness.processes.issued
+    assert "PATH=/made-up/real-git:/usr/bin:/bin" in argv
+
+
+def test_a_suite_with_no_real_git_folder_keeps_its_path():
+    harness = _mac_with_homes({"PATH": "/usr/bin:/bin"})
+    harness.run(raw=mac_raw())
+    [(argv, _)] = harness.processes.issued
+    assert not [arg for arg in argv if arg.startswith("PATH=")]
+
+
+def test_the_real_git_folder_is_removed_after_the_suite():
+    harness = _mac_with_homes({}, git="/made-up/real-git")
+    harness.run(raw=mac_raw())
+    log = harness.events.log
+    made, removed = log.index(("git made",)), log.index(("git removed",))
+    issued = next(i for i, event in enumerate(log) if event[:2] == ("process", "issue"))
+    assert made < issued < removed
+
+
+@pytest.mark.skipif(sys.platform != "darwin" or not Path("/usr/bin/git").exists(),
+                    reason="only a Mac with Apple's /usr/bin/git wrapper")
+def test_the_real_homes_give_a_real_git_folder_that_goes_away(tmp_path):
+    # The PATH names the wrapper and not guard 7's own folder, which the suite's PATH puts first.
+    homes = gate_suite.EmptyHomes(tmp_path, {"PATH": "/usr/bin:/bin"})
+    with homes.real_git() as git:
+        assert git is not None
+        assert [entry.name for entry in git.iterdir()] == ["git"]
+        assert (git / "git").resolve() != Path("/usr/bin/git")
+    assert not git.exists()
 
 
 def test_a_container_run_takes_no_empty_home():
@@ -7224,7 +7107,9 @@ def test_a_missing_executable_names_the_one_the_tool_asked_for(tmp_path):
 # --- What a suite left running in the guest is stopped before its copy goes --------------------
 
 
-_ANNOUNCE_LIMIT = 30  # seconds a stand-in's child has to say it is running, or the test fails
+# Every wait in this section is on an event and has no deadline of its own: the suite's per-test
+# timeout bounds it. A loaded run can hold a child's start, its handler or its exit past any
+# window this file could choose (a seal went red on such a window, 2026-11-23).
 
 
 def _stand_ins(root, names, *, child_ignores_term=False, term_mark=None):
@@ -7232,8 +7117,9 @@ def _stand_ins(root, names, *, child_ignores_term=False, term_mark=None):
     line, as an app launched from a bundle does. The helper goes on only once each script's child
     has said it is running: the child's own line is what a `pgrep -f` must not match, and a child
     forked but not yet started still carries its parent's. So the child speaks, not the script.
-    A child that dies first, or says nothing within `_ANNOUNCE_LIMIT`, fails the test loudly, and
-    every stand-in started so far is stopped, so a test starts all of its stand-ins in one call.
+    A child that dies first fails the test loudly, and every stand-in started so far is stopped,
+    so a test starts all of its stand-ins in one call. One that never speaks is the suite's
+    per-test timeout's to end.
     With `child_ignores_term`, the child ignores TERM before it speaks, so only a KILL stops it.
     With `term_mark`, the child writes `term` to that file when TERM reaches it, and ends."""
     on_term = ""
@@ -7243,25 +7129,25 @@ def _stand_ins(root, names, *, child_ignores_term=False, term_mark=None):
         on_term = (f"signal.signal(signal.SIGTERM, lambda *_: (pathlib.Path({str(term_mark)!r})"
                    ".write_text('term'), sys.exit(0))); ")
     child = ("import pathlib, signal, sys, time; " + on_term
-             + "print('running', flush=True); time.sleep(300)")
+             + "print('running', flush=True)\nwhile True: signal.pause()")  # ends only on a signal
     started = []
-    for name in names:
-        folder = root / name
-        folder.mkdir()
-        app = folder / "app"
-        app.write_text(f"#!/bin/sh\n{shlex.quote(sys.executable)} -c {shlex.quote(child)}\n")
-        app.chmod(0o755)
-        process = subprocess.Popen([str(app)], stdout=subprocess.PIPE,
-                                   stderr=subprocess.DEVNULL, start_new_session=True)
-        started.append(process)
-        ready, _, _ = select.select([process.stdout], [], [], _ANNOUNCE_LIMIT)
-        said = process.stdout.readline() if ready else b""
-        process.stdout.close()
-        if said != b"running\n":
-            _stop_groups(*started)
-            pytest.fail(f"stand-in {name}: its child " + (
-                "ended before it said it was running" if ready
-                else f"said nothing in {_ANNOUNCE_LIMIT}s"))
+    try:
+        for name in names:
+            folder = root / name
+            folder.mkdir()
+            app = folder / "app"
+            app.write_text(f"#!/bin/sh\n{shlex.quote(sys.executable)} -c {shlex.quote(child)}\n")
+            app.chmod(0o755)
+            process = subprocess.Popen([str(app)], stdout=subprocess.PIPE,
+                                       stderr=subprocess.DEVNULL, start_new_session=True)
+            started.append(process)
+            said = process.stdout.readline()  # b"" once the child ends without speaking
+            process.stdout.close()
+            if said != b"running\n":
+                pytest.fail(f"stand-in {name}: its child ended before it said it was running")
+    except BaseException:  # a failure or the suite's timeout: nothing started is left running
+        _stop_groups(*started)
+        raise
     return started
 
 
@@ -7280,6 +7166,14 @@ def _running(pid: int) -> bool:
     return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
 
 
+def _until_stopped(pids) -> None:
+    """Wait until none of `pids` is running. A KILL is delivered once sent, but the process ends
+    when the kernel gets to it, so a read taken straight after the cleanup returns can still see
+    it running."""
+    while any(_running(pid) for pid in pids):
+        time.sleep(0.05)
+
+
 def _stop_groups(*processes) -> None:
     """Each stand-in started its own session, so its group holds its child too. Every group is
     stopped, whatever an earlier one did: a group already gone, or holding only zombies (which
@@ -7287,7 +7181,7 @@ def _stop_groups(*processes) -> None:
     for process in processes:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(process.pid, signal.SIGKILL)
-        process.wait(timeout=10)
+        process.wait()
 
 
 def test_the_cleanup_stops_what_runs_from_one_copy_and_never_itself(tmp_path):
@@ -7297,27 +7191,28 @@ def test_the_cleanup_stops_what_runs_from_one_copy_and_never_itself(tmp_path):
         assert kids  # the stand-in's child, whose own command line names no copy
         done = subprocess.run(
             ["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_copy(str(tmp_path / "copy-a")))
-             + "; echo survived"], capture_output=True, text=True, timeout=30)
+             + "; echo survived"], capture_output=True, text=True)
 
         assert done.stdout == "stopped 1\nsurvived\n"
-        a.wait(timeout=10)
-        assert not _alive(a) and _alive(b)
-        assert not any(_running(pid) for pid in kids)  # the child went with its parent
+        a.wait()
+        assert _alive(b)
+        _until_stopped(kids)  # the child went with its parent
     finally:
         _stop_groups(a, b)
 
 
-def test_the_start_of_a_run_stops_what_runs_from_any_older_copy(tmp_path, monkeypatch):
-    monkeypatch.setattr(gate_suite, "GUEST_SCRATCH_PREFIX", f"{tmp_path}/kensaiapp-gate-suite-")
+def test_the_start_of_a_run_stops_what_runs_from_any_older_copy(tmp_path):
+    prefix = f"{tmp_path}/kensaiapp-gate-suite-"
     a, b, other = _stand_ins(tmp_path, ["kensaiapp-gate-suite-tok1", "kensaiapp-gate-suite-tok2",
                                         "not-a-copy"])
     try:
-        done = subprocess.run(["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_any_copy())
-                               + "; echo survived"], capture_output=True, text=True, timeout=30)
+        done = subprocess.run(
+            ["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_any_copy(prefix))
+             + "; echo survived"], capture_output=True, text=True)
 
         assert done.stdout == "stopped 2\nsurvived\n"
-        a.wait(timeout=10)
-        b.wait(timeout=10)
+        a.wait()
+        b.wait()
         assert _alive(other)
     finally:
         _stop_groups(a, b, other)
@@ -7330,26 +7225,37 @@ def test_the_cleanup_stops_a_child_that_ignores_term(tmp_path):
         assert kids
         done = subprocess.run(
             ["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_copy(str(tmp_path / "copy-a")))],
-            capture_output=True, text=True, timeout=30)
+            capture_output=True, text=True)
 
         assert done.stdout == "stopped 1\n"
-        assert not any(_running(pid) for pid in kids)  # TERM was not enough; KILL was
+        _until_stopped(kids)  # TERM was not enough; KILL was
     finally:
         _stop_groups(a)
 
 
 def test_the_cleanup_asks_a_child_to_stop_before_it_makes_it(tmp_path):
+    # The settle is handed in, and it waits on the child having handled TERM: a loaded run can
+    # hold the child's handler past the default second (red at a seal on 2026-11-23,
+    # `'' == 'term'`), and the order asked-then-made is what this test holds, not that second.
     mark = tmp_path / "term-reached"
     a = _stand_ins(tmp_path, ["copy-a"], term_mark=mark)[0]
+    settle = f"until [ -s {shlex.quote(str(mark))} ]; do sleep 0.05; done"
     try:
         done = subprocess.run(
-            ["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_copy(str(tmp_path / "copy-a")))],
-            capture_output=True, text=True, timeout=30)
+            ["sh", "-c", gate_suite.stop_leftovers(gate_suite.from_copy(str(tmp_path / "copy-a")),
+                                                   settle=settle)],
+            capture_output=True, text=True)
 
         assert done.stdout == "stopped 1\n"
         assert mark.read_text() == "term"  # a child that can end on TERM is let end on it
     finally:
         _stop_groups(a)
+
+
+def test_the_cleanup_gives_a_child_one_second_between_the_ask_and_the_make_by_default():
+    shell = gate_suite.stop_leftovers(gate_suite.from_any_copy())
+
+    assert "kill -TERM $p $k 2>/dev/null; sleep 1; kill -KILL $p $k 2>/dev/null" in shell
 
 
 @pytest.mark.parametrize("pattern", [gate_suite.from_copy("/tmp/kensaiapp-gate-suite-tok"),
@@ -7363,7 +7269,7 @@ def test_the_cleanup_shell_names_no_copy_itself(pattern):
 def test_the_cleanup_finding_nothing_stops_nothing_and_says_so(tmp_path):
     done = subprocess.run(["sh", "-c", gate_suite.stop_leftovers(
         gate_suite.from_copy(str(tmp_path / "no-copy"))) + "; echo survived"],
-        capture_output=True, text=True, timeout=30)
+        capture_output=True, text=True)
 
     assert done.stdout == "stopped 0\nsurvived\n"
 
@@ -7508,3 +7414,515 @@ def test_a_failed_copys_report_writes_the_home_as_the_placeholder():
         err, gate_suite._CopyFailed(target, "[Errno 13] Permission denied: '/h/w/x'"), "/h")
     assert err.getvalue().splitlines()[1] == (
         "The copy reported: [Errno 13] Permission denied: '<home>/w/x'")
+
+
+# ==================================================================================================
+# The card's unit-tier command: the reader, the `unit-tier` command (CP-1830)
+# ==================================================================================================
+
+UNIT_TIER = "pytest tests/unit"
+
+
+def unit_tier_card(unit: str = UNIT_TIER, command: str = CARD_COMMAND) -> str:
+    return card_text(command) + f"**Unit-tier command:** {unit}\n"
+
+
+def test_unit_tier_reader_cuts_the_trailing_comment():
+    card = unit_tier_card('uv run --locked pytest -m "not slow"   <!-- unit tier -->')
+    assert gate_suite.read_card_unit_tier(card) == 'uv run --locked pytest -m "not slow"'
+
+
+@pytest.mark.parametrize("line, command", [
+    ("**Unit-tier command:** `pytest tests/unit`", "pytest tests/unit"),
+    ("Unit-tier command: pytest tests/unit", "pytest tests/unit"),
+    ("**Unit-tier command:** `a` && `b`", "`a` && `b`"),
+])
+def test_unit_tier_reader_reads_bold_and_plain_labels_and_unwraps_one_backtick_pair(line, command):
+    assert gate_suite.read_card_unit_tier(card_text() + line + "\n") == command
+
+
+@pytest.mark.parametrize("card", [
+    unit_tier_card("None"), unit_tier_card("NONE"), unit_tier_card("`none`"), unit_tier_card(""),
+    unit_tier_card("   <!-- nothing named -->"), card_text(),
+], ids=["None", "NONE", "backticked", "empty", "comment-only", "no-line"])
+def test_unit_tier_reader_names_none(card):
+    assert gate_suite.read_card_unit_tier(card) is None
+
+
+@pytest.mark.parametrize("command", ["none", "None", "NONE", "`none`"])
+def test_unit_tier_reader_ignores_the_field_on_a_card_with_no_command(command):
+    assert gate_suite.read_card_unit_tier(unit_tier_card(command=command)) is None
+
+
+def test_unit_tier_reader_names_the_command_on_a_card_with_no_test_command_line():
+    card = f"**Product path:** .claude\n**Unit-tier command:** {UNIT_TIER}\n"
+    assert gate_suite.read_card_unit_tier(card) == UNIT_TIER
+
+
+def unit_tier_call(card: str | None):
+    """`unit-tier` through the CLI over a read-only files collaborator, with a run host that must
+    never be built. Returns (status, standard output, standard error)."""
+    files = FakeFiles({} if card is None
+                      else {Path(WORKTREE) / "system/projects/demo/project.md": card})
+    out, err = io.StringIO(), io.StringIO()
+    status = gate_suite.main(
+        ["unit-tier", "--worktree", WORKTREE, "--project", PROJECT],
+        unit_tier_host=gate_suite.UnitTierHost(files=ReadOnlyFiles(files)),
+        host_factory=forbidden_host, stdout=out, stderr=err)
+    return status, out.getvalue(), err.getvalue()
+
+
+def test_unit_tier_command_prints_the_named_command_alone():
+    assert unit_tier_call(unit_tier_card(f"`{UNIT_TIER}`")) == (0, f"{UNIT_TIER}\n", "")
+
+
+@pytest.mark.parametrize("card", [card_text(), unit_tier_card("none"),
+                                  unit_tier_card(command="none")],
+                         ids=["no-line", "none", "no-test-command"])
+def test_unit_tier_command_exits_1_when_the_card_names_none(card):
+    assert unit_tier_call(card) == (
+        1, "", f"gate_suite: project {PROJECT} names no unit-tier command on its card.\n")
+
+
+def test_unit_tier_command_exits_2_without_a_readable_card():
+    assert unit_tier_call(None) == (
+        2, "", f"gate_suite: project {PROJECT} has no readable card in {WORKTREE}\n")
+
+
+def test_unit_tier_command_builds_no_run_host():
+    # `forbidden_host` raises if the command asks for the host that holds processes and the path
+    # contract, and the command is given no change key.
+    assert unit_tier_call(unit_tier_card())[0] == 0
+
+
+def test_the_real_unit_tier_host_can_only_read():
+    assert type(gate_suite.build_unit_tier_host().files) is gate_suite.ReadOnlyFiles
+
+
+# ==================================================================================================
+# The step a run names and the whole-suite line (CP-1835, CP-1836, CP-1838)
+# ==================================================================================================
+
+
+def whole_suite(step: str = "close", command: str = CARD_COMMAND) -> str:
+    return f"Whole-suite run: {step} {DASH} {command}"
+
+
+def assert_one_whole_suite_line(harness: Harness, step: str = "close") -> None:
+    err = harness.err.getvalue()
+    assert err.count("Whole-suite run:") == 1
+    assert err.splitlines()[-1] == whole_suite(step) and err.endswith("\n")
+    assert "Whole-suite run:" not in harness.out.getvalue()
+
+
+def assert_no_whole_suite_line(harness: Harness) -> None:
+    assert "Whole-suite run:" not in harness.out.getvalue() + harness.err.getvalue()
+
+
+def carding(harness: Harness, card: str) -> Harness:
+    harness.files.files[Path(WORKTREE) / "system/projects/demo/project.md"] = card
+    return harness
+
+
+@pytest.mark.parametrize("step", [None, "sealing", ""], ids=["missing", "unknown", "empty"])
+def test_run_refuses_a_missing_or_unknown_step(step):
+    harness = Harness(card=unit_tier_card())
+
+    with pytest.raises(SystemExit) as refused:
+        run_cli(harness, "--gate", "close", "--owners-mac", step=step)
+
+    assert refused.value.code == 2
+    assert harness.processes.issued == [] and harness.out.getvalue() == ""
+
+
+def test_run_gate_refuses_a_step_it_does_not_know():
+    harness = Harness(card=unit_tier_card())
+    with pytest.raises(ValueError):
+        harness.run(raw=mac_raw(), step="sealing")
+    assert harness.processes.issued == []
+
+
+@pytest.mark.parametrize("status", [0, 1], ids=["green", "red"])
+def test_whole_suite_line_ends_stderr_on_a_green_and_a_red_run(status):
+    harness = Harness(card=unit_tier_card())
+    harness.processes.suite = gate_suite.Completed(status, "suite out\n", "warn\n")
+
+    result = harness.run(raw=mac_raw())
+
+    assert result.status == status
+    assert harness.err.getvalue() == f"warn\n{whole_suite()}\n"
+    assert_one_whole_suite_line(harness)
+
+
+def test_whole_suite_line_starts_its_own_line():
+    harness = Harness(card=unit_tier_card())
+    harness.processes.suite = gate_suite.Completed(0, "", "no final newline")
+    harness.run(raw=mac_raw())
+    assert harness.err.getvalue() == f"no final newline\n{whole_suite()}\n"
+
+
+@pytest.mark.parametrize("raw", [mac_raw, container_raw, guest_raw],
+                         ids=["mac", "container", "guest"])
+def test_a_run_on_a_unit_tier_card_issues_the_test_command(raw):
+    harness = Harness(card=unit_tier_card())
+
+    result = harness.run(raw=raw())
+
+    [(argv, _cwd)] = harness.processes.issued
+    assert CARD_COMMAND in argv[-1] and UNIT_TIER not in " ".join(argv)
+    assert result.command == CARD_COMMAND
+    assert_one_whole_suite_line(harness)
+
+
+def _failed_stage(harness: Harness, stage: str) -> None:
+    harness.processes.suite = gate_suite.Completed(97, "", f"{TOKEN} {stage}\n")
+
+
+def _unissued_run(case: str) -> Harness:
+    card = unit_tier_card()
+    if case == "no-test-command":
+        harness = Harness(card=unit_tier_card(command="none"))
+        harness.run(raw=mac_raw())
+    elif case == "refused":
+        harness = Harness(card=card)
+        harness.run(raw=raw_input(ci=CI_UNREADABLE))
+    elif case == "unreachable":
+        harness = Harness(card=card)
+        harness.processes.when("tart", "list", result=gate_suite.ExecutableMissing("tart"))
+        harness.run(raw=guest_raw())
+    elif case == "guest-copy-failed":
+        harness = Harness(card=card)
+        harness.processes.pipe_result = gate_suite.Completed(1, "", "tar: broke\n")
+        harness.run(raw=guest_raw())
+    elif case == "no-install":
+        harness = Harness(card=card)
+        stating_no_install(harness, "python", "Container")
+        harness.run(raw=container_raw())
+    elif case == "failed-install":
+        harness = Harness(card=card)
+        with_installs(harness, "python", container="`i-py`")
+        _failed_stage(harness, "install python")
+        harness.run(raw=container_raw())
+    else:
+        harness = Harness(card=card + "**Dependencies command:** dep\n")
+        _failed_stage(harness, "dependencies")
+        harness.run(raw=container_raw())
+    return harness
+
+
+@pytest.mark.parametrize("case", [
+    "no-test-command", "refused", "unreachable", "guest-copy-failed",
+    "no-install", "failed-install", "failed-dependencies"])
+def test_no_whole_suite_line_when_nothing_was_issued(case):
+    harness = _unissued_run(case)
+
+    assert_no_whole_suite_line(harness)
+    said = harness.out.getvalue() + harness.err.getvalue()
+    assert CLOSING_LINE in said or "Environment: none" in said
+
+
+def test_a_not_ready_run_that_exited_127_writes_the_line():
+    harness = Harness(card=unit_tier_card())
+    harness.processes.suite = SUITE_127
+
+    result = harness.run(raw=container_raw())
+
+    assert result.not_ready.cause is gate_suite.NotReadyCause.TEST_TOOL_NOT_FOUND
+    assert_one_whole_suite_line(harness)
+
+
+def test_an_owners_ask_run_writes_the_line():
+    harness = Harness(card=unit_tier_card())
+    harness.run(owners_ask=True)
+    assert_one_whole_suite_line(harness)
+
+
+def test_a_matrix_run_writes_one_line_for_the_whole_call():
+    every_cell = carding(matrix_harness(), unit_tier_card())
+    every_cell.run(raw=matrix_inputs())
+    assert len(every_cell.processes.issued) == 3
+    assert_one_whole_suite_line(every_cell)
+
+    one_not_ready = cell_harness(container="`c-py`", results={
+        "python:3.11": gate_suite.Completed(97, "", f"{TOKEN} install python\n")})
+    result = run_cells(carding(one_not_ready, unit_tier_card()))
+    assert [cell.not_ready is not None for cell in result.cells] == [True, False, False]
+    assert_one_whole_suite_line(one_not_ready)
+
+
+@pytest.mark.parametrize("side", ["Container", "Guest"])
+def test_a_matrix_whose_one_kind_of_cell_issued_writes_the_line(side):
+    # The other kind states no install, so only this kind's cells ran the command.
+    other = "Guest" if side == "Container" else "Container"
+    harness = carding(cell_harness(), unit_tier_card())
+    stating_no_install(harness, "python", other)
+
+    run_cells(harness)
+
+    assert_one_whole_suite_line(harness)
+
+
+def test_a_matrix_run_that_issued_nowhere_writes_no_line():
+    failed = f"{TOKEN} install python\n"
+    every_install_failed = cell_harness(container="`c-py`", guest="`g-py`", results={
+        name: gate_suite.Completed(97, "", failed)
+        for name in ("python:3.11", "python:3.12", "guest-0")})
+    run_cells(carding(every_install_failed, unit_tier_card()))
+    assert len(every_install_failed.processes.issued) == 3
+    assert_no_whole_suite_line(every_install_failed)
+
+    no_install = carding(cell_harness(), unit_tier_card())
+    for side in ("Container", "Guest"):
+        stating_no_install(no_install, "python", side)
+    run_cells(no_install)
+    assert no_install.processes.issued == []
+    assert_no_whole_suite_line(no_install)
+
+    # The containers are submitted (none states an install) and the macOS cell then stops.
+    stopped_after = carding(cell_harness(), unit_tier_card())
+    stating_no_install(stopped_after, "python", "Container")
+    stopped_after.processes.pipe_result = gate_suite.Completed(1, "", "tar: broke\n")
+    result = run_cells(stopped_after)
+    assert stopped_after.processes.pipes and stopped_after.processes.issued == []
+    assert result.status == 1
+    assert_no_whole_suite_line(stopped_after)
+
+    refused_before = carding(matrix_harness(), unit_tier_card())
+    refused_before.processes.when("podman", "info",
+                                  result=gate_suite.ExecutableMissing("podman"))
+    refused_before.run(raw=matrix_inputs())
+    assert_no_whole_suite_line(refused_before)
+
+
+@pytest.mark.parametrize("card", [card_text(), unit_tier_card("none")],
+                         ids=["no-line", "none"])
+@pytest.mark.parametrize("suite", [
+    gate_suite.Completed(0, "suite out\n", "warn\n"),
+    gate_suite.Completed(1, "suite out\n", "no final newline"),
+], ids=["green", "red"])
+def test_a_card_naming_no_unit_tier_prints_no_new_line(card, suite):
+    harness = Harness(card=card)
+    harness.processes.suite = suite
+
+    harness.run(raw=mac_raw())
+
+    assert harness.err.getvalue() == suite.stderr
+    assert_no_whole_suite_line(harness)
+
+
+def test_a_127_run_and_a_matrix_on_a_card_naming_no_unit_tier_print_no_new_line():
+    not_found = Harness()
+    not_found.processes.suite = SUITE_127
+    not_found.run(raw=container_raw())
+    assert not_found.err.getvalue() == (
+        "sh: 1: pytest: not found\n"
+        "gate_suite: the environment was not ready for the suite in python:3.12, arm64, because "
+        "the test command exited 127, the status the shell gives a command it cannot find.\n")
+    assert_no_whole_suite_line(not_found)
+
+    matrix = matrix_harness()
+    matrix.run(raw=matrix_inputs())
+    assert matrix.err.getvalue() == ""
+    assert_no_whole_suite_line(matrix)
+
+
+# ==================================================================================================
+# The close is the one gate and the one step (CP-2225)
+# ==================================================================================================
+
+REMOVED_NAMES = ("developer", "code-integrity", "seal", "implementation", "security", "repair")
+
+
+def test_run_accepts_only_the_close_gate_and_step():
+    harness = Harness()
+    harness.processes.suite = gate_suite.Completed(5, "", "")
+
+    assert run_cli(harness, "--gate", "close", inputs=mac_raw(), step="close") == 5
+
+    for name in REMOVED_NAMES:
+        for gate, step in ((name, "close"), ("close", name)):
+            refused_harness = Harness()
+            with pytest.raises(SystemExit) as refused:
+                run_cli(refused_harness, "--gate", gate, "--owners-mac", step=step)
+            assert refused.value.code == 2
+            assert refused_harness.processes.issued == []
+
+
+@pytest.mark.parametrize("step", ["close", "member"])
+def test_whole_suite_line_names_the_step_and_command(step):
+    named = gate_suite.WholeSuiteStep.CLOSE if step == "member" else step
+
+    line = gate_suite.whole_suite_line(named, "pytest tests/")
+
+    assert line == f"Whole-suite run: close {DASH} pytest tests/"
+
+
+def test_run_gate_writes_the_close_line_only_on_a_unit_tier_card():
+    unit_tier = Harness(card=unit_tier_card())
+    unit_tier.run(gate="close", step="close", raw=mac_raw())
+    plain = Harness()
+    plain.run(gate="close", step="close", raw=mac_raw())
+
+    assert_one_whole_suite_line(unit_tier, "close")
+    assert_no_whole_suite_line(plain)
+
+
+def test_issued_the_command():
+    def ran(harness: Harness, raw: dict):
+        return harness.run(gate="close", step="close", raw=raw)
+
+    not_found = Harness()
+    not_found.processes.suite = SUITE_127
+    failed_install = Harness()
+    with_installs(failed_install, "python", container="`i-py`")
+    _failed_stage(failed_install, "install python")
+
+    assert gate_suite.issued_the_command(ran(Harness(), mac_raw())) is True
+    assert gate_suite.issued_the_command(ran(not_found, container_raw())) is True
+    refused = ran(Harness(), raw_input(ci=CI_UNREADABLE))
+    assert gate_suite.issued_the_command(refused) is False
+    assert gate_suite.issued_the_command(ran(failed_install, container_raw())) is False
+
+
+# ==================================================================================================
+# The run on a card handed in as text (CP-2227, CP-2229)
+# ==================================================================================================
+
+HANDED_COMMAND = "uv run --locked pytest core/tools/ core/launchers/"
+CARD_PATH = Path(WORKTREE) / "system/projects/demo/project.md"
+RAW_BY_KIND = {"container": container_raw, "guest": guest_raw}
+
+
+def run_handed(harness: Harness, card: str, raw: dict, **replaced):
+    """`run_gate_on_card` over the harness's own host and streams, handed `card`."""
+    arguments = {"gate": "close", "step": "close", "card": card, "worktree": WORKTREE,
+                 "project": PROJECT, "key": "key1", "inputs": raw, "owners_ask": False,
+                 "host": harness.host, "out": harness.out, "err": harness.err, **replaced}
+    return gate_suite.run_gate_on_card(**arguments)
+
+
+def test_run_gate_on_card_issues_the_handed_cards_command():
+    harness = Harness(card=card_text("echo picked-by-the-worktree"))
+
+    result = run_handed(harness, card_text(HANDED_COMMAND), mac_raw())
+
+    assert harness.processes.issued == [(gate_suite.mac_argv(HANDED_COMMAND), WORKTREE)]
+    assert result.command == HANDED_COMMAND
+
+
+def test_run_gate_on_card_needs_no_card_in_the_worktree():
+    harness = Harness()
+    del harness.files.files[CARD_PATH]
+
+    result = run_handed(harness, card_text(HANDED_COMMAND), mac_raw())
+
+    assert harness.processes.issued == [(gate_suite.mac_argv(HANDED_COMMAND), WORKTREE)]
+    assert (result.command, result.suite_issued) == (HANDED_COMMAND, True)
+
+
+def test_run_gate_on_card_hands_the_path_contract_its_worktree_project_and_key():
+    harness = Harness()
+    contract = create_autospec(gate_suite._real_contract, spec_set=True,
+                               return_value=harness.contract)
+    harness.host = dataclasses.replace(harness.host, contract=contract)
+
+    run_handed(harness, card_text(HANDED_COMMAND), mac_raw())
+
+    assert contract.mock_calls == [call(WORKTREE, PROJECT, "key1")]
+
+
+def test_run_gate_on_card_issues_nothing_for_a_handed_none_card():
+    harness = Harness()
+
+    result = run_handed(harness, card_text("none"), mac_raw())
+
+    assert harness.processes.issued == [] and result.suite_issued is False
+    assert harness.out.getvalue().startswith(f"Environment: none {DASH} ")
+
+
+@pytest.mark.parametrize("kind", ["container", "guest"])
+def test_run_gate_on_card_runs_the_handed_cards_dependencies_command(kind):
+    harness = Harness(card=with_dependencies("dep-of-the-worktree"))
+
+    run_handed(harness, with_dependencies("dep-handed"), RAW_BY_KIND[kind]())
+
+    [(argv, _cwd)] = harness.processes.issued
+    assert composed(("dependencies", "dep-handed")) in argv[-1]
+    assert "dep-of-the-worktree" not in argv[-1]
+
+
+@pytest.mark.parametrize("line", [
+    "**Dependencies command:** none\n", "**Dependencies command:**\n", "",
+], ids=["none", "empty", "no-line"])
+@pytest.mark.parametrize("kind", ["container", "guest"])
+def test_run_gate_on_card_runs_no_dependencies_command_the_handed_card_does_not_name(kind, line):
+    harness = Harness(card=with_dependencies("dep-of-the-worktree"))
+
+    run_handed(harness, card_text() + line, RAW_BY_KIND[kind]())
+
+    [(argv, _cwd)] = harness.processes.issued
+    assert argv[-1].endswith(CARD_COMMAND)
+    assert "dep-of-the-worktree" not in argv[-1] and "dependencies" not in argv[-1]
+
+
+def test_run_gate_on_card_runs_the_handed_cards_dependencies_command_in_every_matrix_cell():
+    harness = cell_harness(dependencies="dep-of-the-worktree")
+    handed = with_dependencies("dep-handed")
+
+    def handed_run(*, raw, **_ignored):
+        return run_handed(harness, handed, raw)
+
+    harness.run = handed_run
+    run_cells(harness)
+
+    argvs = [argv for argv, _cwd in harness.processes.issued]
+    assert {argv[0] for argv in argvs} == {"podman", "tart"}
+    assert all("dep-handed" in argv[-1] and "dep-of-the-worktree" not in argv[-1]
+               for argv in argvs)
+
+
+@pytest.mark.parametrize("worktree_card, handed, writes", [
+    (card_text(), unit_tier_card(), True),
+    (unit_tier_card(), card_text(), False),
+], ids=["only-the-handed-card-names-one", "only-the-worktrees-card-names-one"])
+def test_run_gate_on_card_writes_the_whole_suite_line_by_the_handed_card(
+        worktree_card, handed, writes):
+    harness = Harness(card=worktree_card)
+
+    run_handed(harness, handed, mac_raw())
+
+    if writes:
+        assert_one_whole_suite_line(harness)
+    else:
+        assert_no_whole_suite_line(harness)
+
+
+@pytest.mark.parametrize("card", [
+    "**Product path:** .claude\n", "**Test command:**\n",
+    "**Test command:**   <!-- only a comment -->\n",
+], ids=["no-line", "empty", "comment-only"])
+def test_run_gate_on_card_refuses_a_card_with_no_test_command(card):
+    harness = Harness()
+
+    with pytest.raises(gate_suite.GateError) as refused:
+        run_handed(harness, card, mac_raw())
+
+    assert str(refused.value) == (
+        f"project {PROJECT}: the card it was handed has no readable `Test command:`")
+    assert harness.processes.issued == [] and harness.out.getvalue() == ""
+
+
+def test_run_gate_refuses_a_missing_card_before_asking_for_the_paths():
+    harness = Harness()
+    del harness.files.files[CARD_PATH]
+
+    contract = create_autospec(gate_suite._real_contract, spec_set=True,
+                               side_effect=gate_suite.ContractError("no paths"))
+    harness.host = dataclasses.replace(harness.host, contract=contract)
+
+    with pytest.raises(gate_suite.GateError) as refused:
+        harness.run(raw=mac_raw())
+
+    assert str(refused.value) == (
+        f"project {PROJECT} has no readable `Test command:` on its card in {WORKTREE}")
+    assert contract.mock_calls == []

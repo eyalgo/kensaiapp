@@ -487,7 +487,7 @@ OLD_LAYOUT_PHRASES = (
     "no `features` at its root",
     "anything named `features` at the root",
     "Its four files",
-    "names three dependencies, each a test tool",
+    "its plugin `pytest-xdist`, and Behave",
 )
 # This one is matched whatever its case; the others are matched as written.
 CASE_INSENSITIVE_PHRASES = {"the check commits nothing"}

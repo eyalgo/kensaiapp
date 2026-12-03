@@ -4,8 +4,8 @@ description: |
   Walk an open-issues companion with the owner, one item at a time, in plain language, and write their
   answers into it. A document authored non-interactively parks whatever its run could not settle in a
   `*_open_issues.md` companion beside it. This skill finds that file, learns from its own header which
-  document it belongs to and which skill re-runs it, puts each unanswered item as a question a person can
-  answer — offering an opinion and the grounds for it where it has one — writes the answer into that
+  document it belongs to and which skill re-runs it, puts each unanswered item that is the owner's to
+  decide as a question a person can answer — offering an opinion and the grounds for it where it has one — writes the answer into that
   item's slot, commits it, and names the launchers to re-run. An item belonging to another document
   opens that document's companion. Then it stops.
   Use when the owner wants to go through an open-issues file, answer a companion's questions, settle what
@@ -20,7 +20,7 @@ description: |
   Nemawashi seed / Shukuba station (the journey skills).
 license: MIT
 metadata:
-  version: "2.6.0"
+  version: "2.8.0"
   category: companion-loop
   risk: safe
   created: "2026-08-21"
@@ -192,21 +192,48 @@ Read the `## ` headings **present in this file**, never a remembered set — the
 and a section you expect and do not find is normal. Under each heading, the `### ` entries are the items.
 
 An item is **yours to walk** when it carries at least one slot from Step 2's labels *and* that slot is
-still at its placeholder — an angle-bracketed stub like `<the owner fills this in>`. Anything else is not:
+still at its placeholder — an angle-bracketed stub like `<the owner fills this in>` — *and* it is not one
+the last entry below sets aside. Anything else is not:
 
-- **A filled slot is an answer already given.** Leave it exactly as it is. Count them and say how many
-  you skipped, so the owner can see the run picked up where the last one stopped.
+- **A filled slot is an answer already given** — unless it ends with `(stand-in answer, not the owner's)`,
+  which the next bullet covers. Leave it exactly as it is. Count them and say how many you skipped, so the
+  owner can see the run picked up where the last one stopped.
+- **A slot that ends with `(stand-in answer, not the owner's)` is a stand-in's answer, not the owner's.**
+  Count such slots apart from the owner's filled slots, and tell the owner how many there are and that a
+  stand-in gave them, naming each one. It is not walked as an open item, and nothing is written into it
+  unless the owner chooses to answer it. A slot still at its placeholder stays the one walked.
 - **An item with no owner slot is addressed to someone else.** Some sections carry items for the
   *producing* skill to resolve on its next pass, with a slot that skill fills. Never write in one. List
   them at the end as "not yours to answer", with whose they are as the file states it, so the owner knows
   they were seen and left.
+- **An item of three kinds is not the owner's to decide, and is set aside, not walked.** The three are:
+  **file housekeeping**, such as a card path that does not resolve or a status line the file's template
+  does not have; **kensaiapp's own rules**; and **a technical choice another step owns**. No other kind
+  of item is set aside. This applies to an item whose owner slot is still at its placeholder. Such an
+  item is not the owner's to decide, so you do not
+  put it to them as a question, Step 4 does not walk it, and nothing is written into its slot. A question
+  about what the product does for its user is still put to the owner and walked, even where the item also
+  touches one of the three kinds: set aside no item that asks that.
+  After the walk and before Step 5, name the set-aside items as a list of their own, after the other lists
+  this step asks for: each by its number and heading as the file gives them, and which of the three kinds
+  it is. Close the list with one line saying the owner may answer any of them, then wait for the owner's
+  next reply, and put no question about any one item. A reply that answers a set-aside item is written
+  into its slot as Step 4 writes every owner's answer, ending `(owner's answer)`, before Step 5, which
+  commits it with the rest. A reply that answers none leaves their slots at their placeholders, and the
+  run goes on to Step 5. With no set-aside item there is no list, no heading for one and no closing line,
+  and you do not wait. Where nothing is left to walk and set-aside items remain, say that no item is left
+  to walk, then name them with the closing line and wait the same way.
 
-If nothing is left to walk, say so — the file is answered and only Step 5 remains.
+If nothing is left to walk and nothing is set aside, say so — the file is answered and only Step 5
+remains.
 
 ### Step 4 — Walk them, one at a time
 
 **One item per turn, and then wait.** The whole point of the skill is that a person can answer a question
 without reading a document first; a batch of six defeats that as thoroughly as handing them the file.
+
+This step walks only the items Step 3 left to walk. An item Step 3 set aside is not put to the owner as a
+question during the walk; Step 3's last entry says how it is named.
 
 For each item, in this shape:
 
@@ -220,12 +247,18 @@ For each item, in this shape:
   seem useful is worse than an honest "I have no basis to lean here": the owner answers on your reasoning,
   and reasoning you do not have will not survive their reading it back.
 - **Say which section the item is in and what the answer will read as** — a confirm-or-override slot takes
-  `confirm` or `override: <what instead>`; an open-issue slot takes the answer itself. The slot's own
-  placeholder states its form; follow that, not this list.
+  `confirm` or `override: <what instead>`; an open-issue slot takes the answer itself; and each ends
+  `(owner's answer)`, as the paragraph below says. The slot's own placeholder states its form; follow
+  that, not this list.
 
 Then write what the owner said into that item's slot, in their meaning and as close to their words as the
 slot's form allows. Write it as you go, item by item — not in one pass at the end, where a stopped session
 loses everything answered.
+
+Every answer the owner gives is written ending `(owner's answer)`, in each slot form: an open-issue answer
+ends with it, a confirm reads `confirm (owner's answer)`, and an override reads
+`override: <what instead> (owner's answer)`. Where the owner answers a slot that reads the stand-in mark,
+their answer replaces the whole slot, so no stand-in mark remains in it.
 
 **Nothing else in the file changes.** Not the header, not the numbering, not the item's other fields, not
 a section's presence. If an item's supporting text is wrong, say so out loud — it is the producing skill's
@@ -367,7 +400,7 @@ Then stop. Running it is the owner's move.
 | The companion, answered in place, one commit | The owner answered at least one item (Steps 4–5) |
 | A companion opened on another document, carrying one item and its provenance, in its own commit | An item belonged to that document and the owner said to open it (Step 4) |
 | The launcher command (or the skill + posture), named to the owner | Every run that committed — one per document a round is now owed on |
-| A list of items left for another actor, and of items already answered | Step 3 found either |
+| A list of items left for another actor, of items already answered, of slots a stand-in answered, and of items set aside as not the owner's to decide | Step 3 found any |
 | No change; the homes searched, the candidate count, and how many were rejected as copies | No live companion found (Step 1) |
 | No change; the candidates listed, and a question | Several companions found (Step 1) |
 | The commit as usual, and in place of a launcher a question about who moves next | The header names no skill to re-run (Step 2) |
@@ -387,7 +420,8 @@ deleted. No producing skill is run and no agent is spawned, on any path.
   trees and extracted layers, and they read identically. The header's pointer is the test, and an answer
   written into a copy is silently lost — nothing will ever fold it in.
 - **Slots only.** The companion is the only file this skill writes, and inside it only an owner slot at
-  its placeholder. Never the document, never the header, never another actor's slot, never a filled one.
+  its placeholder, or one that reads the stand-in mark when the owner chooses to answer it. Never the
+  document, never the header, never another actor's slot, never an owner's filled one.
 - **Never create the companion you are walking, and never delete any companion.** A companion's presence
   is its document's open state and its absence is the done signal. On the document being walked, both of
   those transitions are the producing skill's.

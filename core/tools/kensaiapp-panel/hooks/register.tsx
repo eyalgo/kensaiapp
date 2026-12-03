@@ -26,7 +26,7 @@ const WALK_INDENT = 4
 
 // Every string a person reads that is not a row's own text. Each is `change_text.md`'s, verbatim,
 // but the seed, station and skill labels, the scroll markers, the route's marks, the fix
-// line, the ages and the task, which came after it: a running walk reads `running total 33m` and
+// line, the ages, the task and the lane, which came after it: a running walk reads `running total 33m` and
 // its step `implementation for 2m (Task 3 of 7)`, a waiting walk `started 3h ago`, where
 // `change_text.md` had one `{n}m ago` at the line's end.
 const TEXT = {
@@ -55,6 +55,7 @@ const TEXT = {
   parked: 'parked',
   walkMark: { sealed: '✓', dropped: '✗', open: '●' },
   walkState: { sealed: 'sealed', dropped: 'dropped', open: '' },
+  lane: { small: 'small', full: 'full', relabelled: 'small → full', '': '' },
   nextWalk: '○ next change — not opened yet',
   nextStation: '○ next station — not opened yet',
 } as const
@@ -122,7 +123,9 @@ function boardLines(board: Board, now: number): Line[] {
     const place = [
       hasRoute ? '' : one.seed && TEXT.seed(one.seed),
       routeNamesStation ? '' : one.station && TEXT.station(one.station),
-      one.walk && (isSkill(one) ? TEXT.skill(one.walk) : TEXT.walk(one.walk)),
+      one.walk && (isSkill(one)
+        ? TEXT.skill(one.walk)
+        : [TEXT.walk(one.walk), TEXT.lane[one.lane] ?? ''].filter(Boolean).join(DETAIL_SEPARATOR)),
     ].filter(Boolean)
     const detail = doing(one, !isSkill(one)).join(DETAIL_SEPARATOR)
     return [
@@ -132,17 +135,17 @@ function boardLines(board: Board, now: number): Line[] {
     ]
   }
 
-  // The seed, its checklist, and under the current station its walks; under any other station only
-  // a walk a row is still on, as after its station has closed. A walk a row is on, open or already
-  // sealed or dropped, reads on one line with what that row is doing, the launcher named when it
-  // is halted; a second row on it follows beneath. Without an open walk the current station
-  // shows that the next change is owed, and with no station open the route shows, before its first
-  // unreached item, that the next station is.
+  // The seed, its checklist, and under each station every walk opened for it, sealed and dropped
+  // ones too, each naming its lane where its request labels one — the owner's call, 2026-11-20. A
+  // walk a row is on, open or already sealed or dropped, reads on one line with what that row is
+  // doing, the launcher named when it is halted; a second row on it follows beneath. Without an
+  // open walk the current station shows that the next change is owed, and with no station open the
+  // route shows, before its first unreached item, that the next station is.
   const routeLines = (route: Route, rows: readonly BoardRow[]): Line[] => {
     const walkLines = (walk: RouteWalk, indent: number): Line[] => {
       const [first, ...more] = rows.filter(one => one.key === walk.key)
       const head = [`${TEXT.walkMark[walk.state]} ${walk.name}`, TEXT.walkState[walk.state],
-        ...(first ? doing(first, halted(first)) : [])]
+        TEXT.lane[walk.lane] ?? '', ...(first ? doing(first, halted(first)) : [])]
       return [
         { text: head.filter(Boolean).join(DETAIL_SEPARATOR), dimColor: walk.state !== 'open' && !first, indent },
         ...(first ? waitLines(first, indent + ROW_INDENT) : []),
@@ -161,9 +164,7 @@ function boardLines(board: Board, now: number): Line[] {
         .join(DETAIL_SEPARATOR)
       return [
         { text, bold: isCurrent, dimColor: stop.state === 'ahead' || stop.state === 'parked', indent },
-        ...stop.walks
-          .filter(walk => isCurrent || rows.some(one => one.key === walk.key))
-          .flatMap(walk => walkLines(walk, indent + WALK_INDENT)),
+        ...stop.walks.flatMap(walk => walkLines(walk, indent + WALK_INDENT)),
         ...(isCurrent && !hasOpenWalk ? [{ text: TEXT.nextWalk, dimColor: true, indent: indent + WALK_INDENT }] : []),
       ]
     }

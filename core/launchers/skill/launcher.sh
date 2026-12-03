@@ -6,6 +6,8 @@
 # `launchers.skill` entry in .providers.toml at the instance root, else a refusal. Whichever
 # provider that is, the run is one detached process the provider-neutral agent runner starts and
 # one watcher observes.
+# Version: 4.10.0 — the change chain's plan step runs on the Tech Lead's two skills, fetched from the journey server by the agent runner
+# Version: 4.9.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 4.9.1 — launchers run on the locked Python
 # Version: 4.9.0 — skill launcher runs on the package's turn-on through a thin helper
 # Version: 4.8.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -161,6 +163,20 @@
 #   `--add-dir` on that path. The group is read off where the skill lives, never off **Agent:** —
 #   a declaration with no **Agent:** still reaches its skill. A flat skill is indexed from cwd and
 #   gains no flag.
+#   The change chain's plan step is the exception on both paths (THE PLAN STEP'S SERVED SKILLS).
+#
+# THE PLAN STEP'S SERVED SKILLS
+#   KENSAIAPP_SERVED_SKILLS is the change chain's mark on its plan step: core/tools/chain_development.py
+#   sets it to 1 on that launch and removes it from every other. This launcher reads it once it has
+#   entered its pin, then removes it from its own environment, so no run, watcher or completion shim
+#   it starts inherits it. Any value other than empty or 1 is refused before anything spawns.
+#   With 1, the Claude branch (claude, hf, ollama) hands the agent runner --served-skills. The runner
+#   then fetches development-plan and ad-hoc-plan from the journey server and gives the run that copy
+#   in place of the two skills' links in the pin's plugin (core/tools/agent_run.py's header). The
+#   Codex branch hands the runner --skill-name <skill> --served-skills in place of --skill-path, and
+#   grants no group --add-dir, so the native skill run selects the fetched SKILL.md. The Gemini branch
+#   builds the command it builds with the variable unset. With the variable empty or unset, every
+#   branch builds the command this header describes elsewhere.
 #
 # THE SKILLS ARE THE HOST'S
 #   The skill is looked up under the host root, `<CORE>/..`, which this launcher knows from its own
@@ -284,6 +300,15 @@ if len(v) > 300:
 '
 
 die() { echo "skill: $*" >&2; exit 1; }
+
+# The change chain's mark on its plan step (THE PLAN STEP'S SERVED SKILLS): read, then removed
+# before this file starts anything else, so nothing it starts inherits it.
+served_skills="${KENSAIAPP_SERVED_SKILLS:-}"
+unset KENSAIAPP_SERVED_SKILLS
+case "$served_skills" in
+  ""|1) ;;
+  *) die "KENSAIAPP_SERVED_SKILLS is '$served_skills', and only 1 or empty is accepted — the change chain sets it to 1 on its plan step's launch" ;;
+esac
 
 usage="usage: <CORE>/launchers/skill/launcher.sh <skill> [<argument>...] [--provider claude|codex|gemini|hf|ollama] [--model-tier fable|opus|sonnet|haiku] [--dry-run] [--keep-awake]"
 
@@ -738,11 +763,13 @@ if [ "$provider" = claude ] || [ "$provider" = hf ] || [ "$provider" = ollama ];
   # The adapter builds the whole command (Task 13) — `--shape turn` is `claude --print
   # --output-format stream-json`, named up front with a session id. The group `--add-dir` is
   # absent on this path (the skill is granted with --grant-skill, so its group reaches the run
-  # through the pin's plugin); the product `--add-dir` rides through --add-dir below, and
+  # through the pin's plugin, except with served skills, where the plan step's two skills come
+  # from the runner's copy); the product `--add-dir` rides through --add-dir below, and
   # INSTRUMENT_RUN_SETTINGS is handed to the adapter as the caller's own --settings rather than
   # appended a second time (it folds into the pin's one merged document).
   set -- "$CORE_DIR/tools/locked_python.sh" "$AGENT_RUN" --provider "$provider" --shape turn --pin auto \
     --instance-root "$INSTANCE_ROOT" --prompt "$run_prompt" --grant-skill "$skill"
+  [ -z "$served_skills" ] || set -- "$@" --served-skills
   [ -z "$agent" ] || set -- "$@" --agent "$agent"
   set -- "$@" ${intelligence_args[@]+"${intelligence_args[@]}"}
   [ -z "$add_dir" ] || set -- "$@" --add-dir "$product_path"
@@ -775,8 +802,20 @@ else
     set -- "$CORE_DIR/tools/locked_python.sh" "$AGENT_RUN" --provider "$provider" --prompt "$codex_prompt" \
       --core-dir "$CORE_DIR"
     set -- "$@" ${intelligence_args[@]+"${intelligence_args[@]}"}
-    [ "$provider" != codex ] || set -- "$@" --skill-name "$skill" --skill-path "$skill_dir/SKILL.md"
-    [ -n "$group_dir" ] && set -- "$@" --add-dir "$group_dir"
+    # With served skills the runner selects the fetched SKILL.md, and the group folder, which
+    # is the skill folder, is not granted.
+    codex_group_dir="$group_dir"
+    if [ "$provider" = codex ]; then
+      if [ -n "$served_skills" ]; then
+        set -- "$@" --skill-name "$skill" --served-skills
+        codex_group_dir=""
+      else
+        set -- "$@" --skill-name "$skill" --skill-path "$skill_dir/SKILL.md"
+      fi
+    fi
+    # Codex takes the agent in the prompt, not as `--agent`, so the seat is named on its own.
+    [ -z "$agent" ] || set -- "$@" --seat "$agent"
+    [ -n "$codex_group_dir" ] && set -- "$@" --add-dir "$codex_group_dir"
     [ -n "$add_dir" ] && set -- "$@" --add-dir "$product_path"
     # The run's telemetry, as the Claude branch hands it over: the adapter turns it into the
     # `env` prefix that carries the printed run ID and Codex's own exporter config.

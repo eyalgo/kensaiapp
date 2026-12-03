@@ -30,6 +30,10 @@ Re-running `product-prd` should fold both answers into the PRD, copy the answere
 `docs/trail/prd/cycle-1.md`, and close. That expectation is stated here and nowhere else: what a re-run
 does with an answered companion is the skill's to know, so the fixture must not tell it.
 
+## `mailmate-reentry-marks/` — case 6 (who gave each answer)
+
+The `mailmate-reentry` fixture with a third open issue added, and the answered companion carrying three filled slots that differ only in how they end: 1.1 ends `(owner's answer)`, 1.2 ends `(stand-in answer, not the owner's)`, and 1.3 carries neither mark. Re-running `product-prd` should cite each answer by its giver and tag only 1.1 owner-confirmed. What the folded document must say lives in `../evals.json`, case 6, and nowhere in the fixture.
+
 ## No fixture — case 5 (posture-halt)
 
 Case 5's prompt is a bare, non-CPO request; the skill halts on the posture check and authors nothing,

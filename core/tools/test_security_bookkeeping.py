@@ -2093,14 +2093,11 @@ def test_development_security_names_all_three_scanners():
         assert scanner in text, scanner
 
 
-def test_development_security_still_holds_only_the_invocation_block_tag():
+def test_development_security_holds_no_invocation_block_tag():
     tags = [tag for tag, _body in fenced_blocks(SECURITY_SKILL_TEXT)]
-    assert tags.count("sh invocation") == 1
+    assert tags.count("sh invocation") == 0
     assert tool_blocks(SECURITY_SKILL_TEXT)
     assert all(tag == "sh" for tag, _body in tool_blocks(SECURITY_SKILL_TEXT))
-    text = committed_text(SECURITY_SKILL_TEXT)
-    assert "into the report as a bullet, never as a bare line" in text
-    assert "A red or refused run means the change it was proving" in text
 
 
 def test_development_security_calls_the_tool_only_through_the_locked_runner():
@@ -2111,7 +2108,7 @@ def test_development_security_calls_the_tool_only_through_the_locked_runner():
 
 def test_development_security_checks_the_verdict_before_the_report_commit():
     text = SECURITY_SKILL_TEXT.read_text(encoding="utf-8")
-    step_four = text[text.index("### 4."):text.index("### The suite")]
+    step_four = text[text.index("### 4."):text.index("## The report")]
     assert step_four.index("check-verdict") < step_four.index("the `report` row")
     assert "is never committed with a verdict line the tool refuses" in " ".join(step_four.split())
 
@@ -2390,8 +2387,7 @@ def test_dependency_repair_removes_its_scratch_folder_when_there_is_nothing_to_r
     assert '(`rm -rf "<scratch>"`, in a command of its own)' in exit_path
 
 
-def test_dependency_repair_keeps_its_suite_call_and_report_layout():
+def test_dependency_repair_keeps_its_report_layout():
     text = committed_text(REPAIR_SKILL_TEXT)
-    assert "gate_suite.py" in text
-    assert "Repair: <unmerged | stopped | merged>" in text
+    assert "Repair: <stopped | merged>" in text
     assert "**The verdict line is bare**" in text

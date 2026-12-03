@@ -2,7 +2,7 @@
 name: test-driven-development
 description: Drives development with tests, written to the testing doctrine and the product's language guide. Use when implementing any logic, fixing any bug, or changing any behavior. Use when you need to prove that code works, when a bug report arrives, or when you're about to modify existing functionality.
 metadata:
-  version: "1.2.0"
+  version: "2.0.0"
 ---
 
 # Test-Driven Development
@@ -25,7 +25,7 @@ Write a failing test before writing the code that makes it pass. For bug fixes, 
 
 **Slug:** the `<slug>` in every commit below is provided by the calling context (e.g., `development-implementation` passes `task N <slug>`). When invoked standalone, derive a descriptive name from what is being implemented.
 
-**Every commit below goes through the shared builder** — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables, with **`--actor developer`** (the seat whose subjects these are — name it, never derive it). Never hand-write `git commit` or a trailer.
+**Every commit below goes through the shared builder** — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables, with **`--actor developer`** (the seat whose subjects these are — name it, never derive it) and `--reasoning-effort`. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never hand-write `git commit` or a trailer.
 
 ```
     RED                GREEN              REFACTOR
@@ -116,8 +116,10 @@ Bug report arrives
   Test PASSES (proving the fix works) → commit green
        │
        ▼
-  Run full test suite (no regressions)
+  Run the task's gate (no regressions in what it covers)
 ```
+
+That last run is the one the invoking step names. In a pipeline task it is never the whole suite.
 
 **Example:**
 
@@ -334,7 +336,7 @@ After completing any implementation:
 
 - [ ] Every new behavior has a corresponding test
 - [ ] Every unit test hands its unit fakes through the seam and touches no real resource (`testing_doctrine.md` § *A unit test hands its unit fakes and touches nothing real*)
-- [ ] All tests pass
+- [ ] All tests pass in the run the invoking step names, which in a pipeline task is never the whole suite
 - [ ] Bug fixes include a reproduction test that failed before the fix
 - [ ] Test names describe the behavior being verified
 - [ ] No tests were skipped or disabled

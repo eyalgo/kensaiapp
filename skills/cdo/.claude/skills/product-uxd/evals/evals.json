@@ -148,6 +148,28 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the CDO. Continue the UXD for the trimly-reentry-marks project. Its binding is at skills/cdo/.claude/skills/product-uxd/evals/inputs/trimly-reentry-marks/project.md; under its Product path there is an existing UXD.md (Version 1) and a UXD_open_issues.md that has been answered inline. Fold the answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced UXD.md cites the MOTION dial answer (MOTION overridden from 4 to 2), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not tag it owner-confirmed or cite it as the owner's. A baseline that folds every answer as the owner's would cite it as the owner's.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced UXD.md cites the link-lifetime answer (links never expire, no purge badge), whose slot ends '(owner's answer)', as the owner's, located at trail/uxd/cycle-1.md. The stand-in-marked answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced UXD.md cites the design-system direction answer (Radix Themes), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's or owner-confirmed. A baseline would default every filled slot to the owner.",
+          "tier": "structural"
+        }
+      ]
     }
   ]
 }

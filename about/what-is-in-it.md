@@ -37,9 +37,9 @@ Each audit finding is graded `blocking` or `non-blocking`, and tagged by what it
 `change-local`, this change's output, or `skill-general`, a weakness in the skill that produced it. A
 `blocking` finding does not stop the change either. It is the first thing the PM's review deals with.
 
-On a product with code that a person uses, one more check runs after security: the close. Every
-behaviour scenario QA wrote runs on the change's final code, and one that fails stops the walk
-before the audit.
+One more check runs after security: the close. A program runs the product's whole test suite once,
+on the change's final code. On a product with code that a person uses, every behaviour scenario QA
+wrote runs too. A failure stops the walk before the audit.
 
 The security check leaves `security-report.md`, whose first line says
 `clean`, `fixed`, `reported` or `stopped`. For an advisory in a dependency the product does not reach,

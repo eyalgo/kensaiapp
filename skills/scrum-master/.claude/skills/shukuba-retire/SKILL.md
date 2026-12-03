@@ -21,7 +21,7 @@ description: |
   Trigger phrases: "close this shukuba", "retire this station", "the station is reached", "shukuba-retire".
 license: MIT
 metadata:
-  version: "2.16.0"
+  version: "2.18.0"
   category: journey
   risk: safe
   created: "2026-07-30"
@@ -67,6 +67,14 @@ built — lives in `<CORE>/docs/journey_move.md`. Read it; this file names the s
 leaning on at each step rather than restating any of it. The tick in Step 4 is this skill's own.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" scrum-master pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself; `pm` is named for the one exception below, and passes only
+when this run is `shukuba-park` closing a station it finds reached; a PM run reaching this skill any
+other way halts as below. Only exit 2, no launcher stamp on the run, leaves the posture
+to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Scrum Master only.** Run in a `scrum-master:` session or as the `scrum-master` subagent. Invoked from
 anywhere else, halt at once, say the posture is wrong, and name the way in. The seat's contract is
@@ -195,6 +203,9 @@ The two declarations differ:
 **When the seed has no checklist there is no `--add` and no second path** — the commit carries the
 rename alone, and the subject drops the tick clause. Step 4 sends you here directly.
 
+Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the
+bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
   --staged "<shukuba>/<YYYY-MM-DD>_<slug>.md" "<shukuba>/trail/<YYYY-MM-DD>_<slug>.md" \
@@ -202,7 +213,8 @@ rename alone, and the subject drops the tick clause. Step 4 sends you here direc
   --subject "close shukuba: <YYYY-MM-DD>_<slug> → trail/, item <n> ticked" \
   --actor scrum-master \
   --directional "Shukuba: <YYYY-MM-DD>_<slug> — progress: reached, closed to trail" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 When `shukuba-park` runs this skill from the PM seat (§ Posture), the identity flag is that

@@ -34,101 +34,29 @@ def test_a_dressed_line_reads_undressed_and_keeps_its_raw_form():
 
 
 def test_a_mention_inside_a_line_is_not_a_declaration():
-    assert rd.parse("see Environment: x").read(rd.ENVIRONMENT) == ()
+    assert rd.parse("see Deferred: x").read(rd.DEFERRED) == ()
 
 
 def test_an_asterisk_bullet_counts_and_a_dash_or_quote_does_not():
-    assert texts(rd.parse("* Environment: a").read(rd.ENVIRONMENT)) == ["Environment: a"]
-    assert rd.parse("- Environment: a").read(rd.ENVIRONMENT) == ()
-    assert rd.parse("> Environment: a").read(rd.ENVIRONMENT) == ()
+    assert texts(rd.parse("* Deferred: a").read(rd.DEFERRED)) == ["Deferred: a"]
+    assert rd.parse("- Deferred: a").read(rd.DEFERRED) == ()
+    assert rd.parse("> Deferred: a").read(rd.DEFERRED) == ()
 
 
 def test_a_wrapped_prose_line_opening_with_a_quoted_prefix_is_read():
-    # The rule's limit (change_spec.md, Out of Scope): a wrapped line that is the record's first
-    # match still starts the run, because the reading is not quote-aware. The producing skills put
-    # the block at the top, so no real record has this shape.
-    record = rd.parse("`Environment:` lines below")
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment:` lines below"]
-
-
-def test_a_wrapped_quoted_prefix_after_the_block_is_not_read():
-    # The real report's shape: the verdict, the block of five lines, then prose whose wrapped
-    # line opens with a quoted prefix. Only the five are read.
-    body = (
-        "Integrity: pass\n"
-        "Environment: container — a-image, amd64\n"
-        "Environment: container — a-image, arm64\n"
-        "Environment: container — b-image, amd64\n"
-        "Environment: container — b-image, arm64\n"
-        "Environment: macos-guest — a-guest\n"
-        "\n"
-        "The report's head is read by the chain; the\n"
-        "`Environment:` lines are the bare lines at the top of this report.\n"
-    )
-    read = rd.parse(body).read(rd.ENVIRONMENT)
-    assert [line.text.split(" — ")[0] for line in read] == [
-        "Environment: container", "Environment: container", "Environment: container",
-        "Environment: container", "Environment: macos-guest"]
-
-
-def test_a_first_run_field_reads_its_consecutive_lines():
-    record = rd.parse("Environment: a\nEnvironment: b\n")
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: a", "Environment: b"]
-    record = rd.parse("Failing: a\nFailing: b\n")
-    assert texts(record.read(rd.FAILING)) == ["Failing: a", "Failing: b"]
-
-
-def test_a_blank_line_ends_the_first_run():
-    record = rd.parse("Environment: a\n\nEnvironment: b\n")
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: a"]
-    record = rd.parse("Failing: a\n\nFailing: b\n")
-    assert texts(record.read(rd.FAILING)) == ["Failing: a"]
-
-
-def test_a_prose_line_ends_the_first_run_and_a_later_match_is_not_read():
-    record = rd.parse("Environment: a\nsome prose\nEnvironment: b\n")
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: a"]
-    record = rd.parse("Failing: a\n# A heading\nFailing: b\n")
-    assert texts(record.read(rd.FAILING)) == ["Failing: a"]
-
-
-def test_a_run_starts_at_the_first_matching_line_not_the_first_line():
-    record = rd.parse("Suite: red\n\nEnvironment: a\nEnvironment: b\nprose\nEnvironment: c\n")
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: a", "Environment: b"]
-
-
-def test_a_dressed_line_inside_the_run_belongs_to_it():
-    record = rd.parse("Environment: a\n**Environment: b**\nEnvironment: c\n")
-    assert texts(record.read(rd.ENVIRONMENT)) == [
-        "Environment: a", "Environment: b", "Environment: c"]
-
-
-def test_a_bullet_or_quote_ends_the_run():
-    for ender in ("- Environment: x", "> Environment: x"):
-        record = rd.parse(f"Environment: a\n{ender}\nEnvironment: b\n")
-        assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: a"], ender
-
-
-def test_a_mid_line_mention_ends_the_run():
-    # CP-856: a line that mentions the prefix after its start does not declare, so it ends the run.
-    for field, prefix in ((rd.ENVIRONMENT, "Environment:"), (rd.FAILING, "Failing:")):
-        record = rd.parse(f"{prefix} a\nThe {prefix} line above\n{prefix} b\n")
-        assert texts(record.read(field)) == [f"{prefix} a"], prefix
-
-
-def test_anywhere_rows_still_read_every_match():
-    record = rd.parse("Deferred: a\nprose\n\nDeferred: b\n- Task 1 x\nsome\n- Task 2 y\n")
-    assert texts(record.read(rd.DEFERRED)) == ["Deferred: a", "Deferred: b"]
-    assert texts(record.read(rd.RELANE_NOTE)) == ["- Task 1 x", "- Task 2 y"]
+    # The reading's limit: it is not quote-aware, so a wrapped line that opens with a quoted
+    # prefix is read as that field's line.
+    record = rd.parse("`Deferred:` lines below")
+    assert texts(record.read(rd.DEFERRED)) == ["Deferred:` lines below"]
 
 
 def test_crlf_line_endings_read_like_lf():
-    # `\r\n` splits like `\n`, so no line keeps a `\r` in the form the builder quotes back, and
-    # a closing line ending makes no empty line.
-    record = rd.parse("x\r\nSuite: green\r\n")
-    assert record.lines == rd.parse("x\nSuite: green\n").lines
+    # `\r\n` splits like `\n`, so no line keeps a `\r`, and a closing line ending makes no empty
+    # line.
+    record = rd.parse("x\r\nIntegrity: pass\r\n")
+    assert record.lines == rd.parse("x\nIntegrity: pass\n").lines
     assert record.lines == (rd.Line(raw="x", text="x"),
-                            rd.Line(raw="Suite: green", text="Suite: green"))
+                            rd.Line(raw="Integrity: pass", text="Integrity: pass"))
 
 
 def test_an_empty_body_has_no_lines():
@@ -136,30 +64,27 @@ def test_an_empty_body_has_no_lines():
     assert record.lines == ()
     for field in rd.FIELDS:
         assert record.read(field) == ()
-    assert record.one(rd.SUITE) is None
+    assert record.one(rd.INTEGRITY) is None
 
 
 def test_a_first_row_reads_only_the_first_match():
-    record = rd.parse("Suite: green\nnote\nSuite: red\n")
-    assert texts(record.read(rd.SUITE)) == ["Suite: green"]
-    assert record.one(rd.SUITE) == rd.Line(raw="Suite: green", text="Suite: green")
+    record = rd.parse("Integrity: pass\nnote\nIntegrity: stopped\n")
+    assert texts(record.read(rd.INTEGRITY)) == ["Integrity: pass"]
+    assert record.one(rd.INTEGRITY) == rd.Line(raw="Integrity: pass", text="Integrity: pass")
 
 
 def test_an_all_row_reads_every_match_in_body_order():
-    record = rd.parse("Environment: one\nDeferred: task 1\nEnvironment: two\nDeferred: task 2\n")
-    # The `Environment:` lines are not consecutive, so `ENVIRONMENT` (a first-run field) reads only
-    # the first; `DEFERRED` is read from anywhere and still reads both.
-    assert texts(record.read(rd.ENVIRONMENT)) == ["Environment: one"]
+    record = rd.parse("Deferred: task 1\nprose\n\nDeferred: task 2\n")
     assert texts(record.read(rd.DEFERRED)) == ["Deferred: task 1", "Deferred: task 2"]
 
 
 def test_one_on_an_all_row_is_refused():
     with pytest.raises(ValueError):
-        rd.parse("Environment: one\n").one(rd.ENVIRONMENT)
+        rd.parse("Deferred: one\n").one(rd.DEFERRED)
 
 
 def test_the_parsed_record_is_immutable():
-    record = rd.parse("Suite: green\nEnvironment: a\nEnvironment: b\n")
+    record = rd.parse("Integrity: pass\nDeferred: a\nDeferred: b\n")
     with pytest.raises(dataclasses.FrozenInstanceError):
         record.lines = ()
     with pytest.raises(dataclasses.FrozenInstanceError):
@@ -172,33 +97,51 @@ def test_the_parsed_record_is_immutable():
 
 def test_the_table_states_todays_reading():
     expected = [
-        ("SUITE", "Suite:", rd.Place.ANYWHERE, rd.Count.FIRST),
-        ("LANGUAGE_RESOLUTION", "Language resolution", rd.Place.ANYWHERE, rd.Count.ALL),
-        ("ENVIRONMENT", "Environment:", rd.Place.FIRST_RUN, rd.Count.ALL),
-        ("DEFERRED", "Deferred:", rd.Place.ANYWHERE, rd.Count.ALL),
-        ("FAILING", "Failing:", rd.Place.FIRST_RUN, rd.Count.ALL),
-        ("RELANE_NOTE", "- Task ", rd.Place.ANYWHERE, rd.Count.ALL),
-        ("INTEGRITY", "Integrity:", rd.Place.ANYWHERE, rd.Count.FIRST),
-        ("SECURITY", "Security:", rd.Place.ANYWHERE, rd.Count.FIRST),
-        ("PUBLISHES_TEXT", "Publishes text:", rd.Place.ANYWHERE, rd.Count.FIRST),
-        ("PLANNED_BY", "Planned by:", rd.Place.ANYWHERE, rd.Count.FIRST),
-        ("REPAIR", "Repair:", rd.Place.ANYWHERE, rd.Count.FIRST),
+        ("LANGUAGE_RESOLUTION", "Language resolution", rd.Count.ALL),
+        ("DEFERRED", "Deferred:", rd.Count.ALL),
+        ("RELANE_NOTE", "- Task ", rd.Count.ALL),
+        ("INTEGRITY", "Integrity:", rd.Count.FIRST),
+        ("SECURITY", "Security:", rd.Count.FIRST),
+        ("PUBLISHES_TEXT", "Publishes text:", rd.Count.FIRST),
+        ("PLANNED_BY", "Planned by:", rd.Count.FIRST),
+        ("REPAIR", "Repair:", rd.Count.FIRST),
+        ("LANE_CHECK", "Lane check:", rd.Count.ALL),
+        ("NEEDS_A_PLAN", "Needs a plan:", rd.Count.FIRST),
     ]
-    # QA's seven rows follow these eleven; the next tests pin them.
-    assert [(f.name, f.prefix, f.place, f.count) for f in rd.FIELDS][:len(expected)] == expected
-    for name, _prefix, _place, _count in expected:
+    # QA's seven rows follow these ten; the next tests pin them.
+    assert [(f.name, f.prefix, f.count) for f in rd.FIELDS][:len(expected)] == expected
+    for name, _prefix, _count in expected:
         assert getattr(rd, name) is next(f for f in rd.FIELDS if f.name == name)
 
 
-def test_by_prefix_holds_eighteen_rows_each_its_own_prefixs():
+def test_table_holds_no_suite_environment_or_failing_prefix():
     prefixes = [field.prefix for field in rd.FIELDS]
-    assert len(set(prefixes)) == len(prefixes) == 18
-    assert len(rd.BY_PREFIX) == 18
+    assert not {"Suite:", "Environment:", "Failing:"} & set(prefixes)
+    assert not any(hasattr(rd, name) for name in ("SUITE", "ENVIRONMENT", "FAILING"))
+    assert len(set(prefixes)) == len(prefixes) == 17
+    # The first-run placement went with the two fields that alone used it, so every field's lines
+    # are read from anywhere in a record.
+    assert not hasattr(rd, "Place")
+    record = rd.parse("Deferred: a\nprose\n\nDeferred: b\n- Task 1 x\nsome\n- Task 2 y\n")
+    assert texts(record.read(rd.DEFERRED)) == ["Deferred: a", "Deferred: b"]
+    assert texts(record.read(rd.RELANE_NOTE)) == ["- Task 1 x", "- Task 2 y"]
+
+
+def test_by_prefix_holds_seventeen_rows_each_its_own_prefixs():
+    prefixes = [field.prefix for field in rd.FIELDS]
+    assert len(set(prefixes)) == len(prefixes) == 17
+    assert len(rd.BY_PREFIX) == 17
     assert all(rd.BY_PREFIX[field.prefix] is field for field in rd.FIELDS)
     with pytest.raises(TypeError):
-        rd.BY_PREFIX["Suite:"] = rd.SECURITY
+        rd.BY_PREFIX["Integrity:"] = rd.SECURITY
     with pytest.raises(TypeError):
-        del rd.BY_PREFIX["Suite:"]
+        del rd.BY_PREFIX["Integrity:"]
+
+
+def test_needs_a_plan_reads_through_its_emphasis():
+    for body in ("**Needs a plan:** no \u2014 x\n", "Needs a plan: **no**\n"):
+        assert len(rd.parse(body).read(rd.NEEDS_A_PLAN)) == 1
+    assert rd.BY_PREFIX["Needs a plan:"] is rd.NEEDS_A_PLAN
 
 
 QA_BODY = (
@@ -235,7 +178,6 @@ def test_qa_record_slots_are_the_seven_fields_in_the_records_order():
     assert [field.prefix for field in rd.QA_RECORD_SLOTS] == [
         "Change:", "Way in:", "Base commit:", "Red commit:", "Scenario:", "No reach:",
         "Review notes:"]
-    assert all(field.place is rd.Place.ANYWHERE for field in rd.QA_RECORD_SLOTS)
     assert [field.count for field in rd.QA_RECORD_SLOTS] == [
         rd.Count.FIRST, rd.Count.FIRST, rd.Count.FIRST, rd.Count.FIRST, rd.Count.ALL,
         rd.Count.FIRST, rd.Count.FIRST]
@@ -260,13 +202,12 @@ def test_a_no_reach_line_reads_through_its_emphasis():
 
 
 def test_a_qa_prefix_never_reads_another_fields_line():
-    body = ("Suite: red\nEnvironment: a\nFailing: x::y \u2014 task 1\n"
-            "Deferred: task 1 \u2014 blocked\n")
+    body = "Integrity: pass\nDeferred: task 1 \u2014 blocked\n"
     record = rd.parse(body)
     for field in rd.QA_RECORD_SLOTS:
         assert record.read(field) == ()
-    assert texts(record.read(rd.SUITE)) == ["Suite: red"]
-    assert texts(record.read(rd.FAILING)) == ["Failing: x::y \u2014 task 1"]
+    assert texts(record.read(rd.INTEGRITY)) == ["Integrity: pass"]
+    assert texts(record.read(rd.DEFERRED)) == ["Deferred: task 1 \u2014 blocked"]
 
 
 def test_every_prefix_the_chain_names_is_a_row():
@@ -275,6 +216,24 @@ def test_every_prefix_the_chain_names_is_a_row():
     named |= {step.runs_when.prefix for step in steps if step.runs_when is not None}
     assert named, "the chain names no prefix, so this test would pass over nothing"
     assert named <= set(rd.BY_PREFIX)
+
+
+def test_lane_check_reads_every_line_undressed():
+    one = rd.parse("Integrity: pass\n**Lane check: small**\n")
+    assert texts(one.read(rd.LANE_CHECK)) == ["Lane check: small"]
+    two = rd.parse(
+        "`Lane check: small`\nprose\nLane check: full \u2014 clause 3: a premise fails\n")
+    assert texts(two.read(rd.LANE_CHECK)) == [
+        "Lane check: small", "Lane check: full \u2014 clause 3: a premise fails"]
+
+
+def test_a_line_that_only_mentions_lane_check_is_not_one():
+    assert rd.parse("see the Lane check: line above\n").read(rd.LANE_CHECK) == ()
+
+
+def test_lane_check_is_in_the_by_prefix_table():
+    assert rd.BY_PREFIX["Lane check:"] is rd.LANE_CHECK
+    assert rd.LANE_CHECK.count is rd.Count.ALL
 
 
 def _imported_modules(path: Path) -> set[str]:
@@ -298,7 +257,7 @@ def test_the_parser_imports_no_engine_and_the_builder_no_chain():
     # change_design.md §3: "The module imports no other tool."
     assert not parser & (_tool_modules() - {"record_declarations"})
     builder = _imported_modules(TOOLS / "commit_builder.py")
-    assert "record_declarations" in builder
+    assert "record_declarations" not in builder
     assert "chain_development" not in builder
 
 
@@ -310,7 +269,7 @@ def test_no_reader_writes_a_rows_prefix_of_its_own():
     readers = [path for path in sorted(TOOLS.glob("*.py"))
                if not path.name.startswith("test_") and path.stem != "record_declarations"
                and "record_declarations" in _imported_modules(path)]
-    assert {"chain_development", "commit_builder", "record_readings"} <= {p.stem for p in readers}
+    assert "chain_development" in {path.stem for path in readers}
     written = [
         f"{path.name}:{node.lineno}: {node.value!r}"
         for path in readers

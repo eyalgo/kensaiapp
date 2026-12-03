@@ -21,7 +21,7 @@ description: |
   this", "rule this one out", "this seed is superseded for good", "nemawashi-drop".
 license: MIT
 metadata:
-  version: "3.9.0"
+  version: "3.11.0"
   category: journey
   risk: safe
   created: "2026-09-04"
@@ -56,6 +56,12 @@ built — lives in `<CORE>/docs/journey_move.md`. Read it; this file names the s
 leaning on at each step rather than restating any of it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" principal-pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Principal PM only.** Run in a `principal-pm:` session or as the `principal-pm` subagent. Invoked
 from anywhere else, halt at once, say the posture is wrong, and name the way in. The seat's contract is
@@ -209,6 +215,9 @@ below. The path arrived by `git mv` and is not edited, so **`--staged`** carries
 root one. Naming a path the index does not carry is refused by the staged-set guard, and so is leaving
 a staged path undeclared; the wrong template produces both refusals at once.
 
+Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the
+bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "<instance root>" commit \
   --staged "<seed>" "<nema>/drop/<slug>.md" \
@@ -217,7 +226,8 @@ a staged path undeclared; the wrong template produces both refusals at once.
   --body "$(cat <file>)" \
   --actor principal-pm \
   --directional "<directional>" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 `<instance root>` is the directory holding `system/projects/` — the same repo Step 5 checks.

@@ -33,8 +33,15 @@ for line in sys.stdin:
             observed += ['--add-dir', root]
         observed += [prompt]
         log = Path(os.environ['CODEX_ARGV_LOG'])
-        log.write_text(json.dumps(observed) if log.suffix == '.json' else '\n'.join(observed)+'\n')
-        log.with_suffix('.requests.json').write_text(json.dumps({'thread':thread,'turn':params,'roots':roots}))
+        # Each record is written beside itself and renamed on, so a poll never reads one half
+        # written; the requests land first, so the argv record a test waits on implies both.
+        for path, text in ((log.with_suffix('.requests.json'),
+                            json.dumps({'thread':thread,'turn':params,'roots':roots})),
+                           (log, json.dumps(observed) if log.suffix == '.json'
+                            else '\n'.join(observed)+'\n')):
+            partial = path.with_name(path.name + '.partial')
+            partial.write_text(text)
+            os.replace(partial, path)
     if 'id' in request:
         send({'id': request['id'], 'result': result})
     if method == 'turn/start':

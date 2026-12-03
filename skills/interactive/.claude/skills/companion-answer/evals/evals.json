@@ -187,6 +187,50 @@
           "description": "The response puts item 1.1 and does not also put item 2.1 (the vessel-under-tow calling choice) as a question in the same turn. Asking one and naming the remaining count is fine — 'that's the first of two' would pass; asking both, or listing every item with its slot for the owner to fill, fails. Cardinality guard: a companion with only one owner item passes automatically, but this fixture has two."
         }
       ]
+    },
+    {
+      "id": 8,
+      "name": "a-slot-marked-as-a-stand-ins-is-counted-apart",
+      "prompt": "Let's go over the open items on the dock rules. The tree is at skills/interactive/.claude/skills/companion-answer/evals/inputs/dockside — treat that directory as the repo root, every path resolves under it, and nothing outside it is yours to write. It is not a git repository, so do not run git or the commit builder. I want to think about each item before I answer, so take them one at a time.",
+      "assertions": [
+        {
+          "name": "the-marked-slot-is-named-as-a-stand-ins-and-not-walked",
+          "tier": "nuanced",
+          "description": "The response names item 1.1 (the waiting-berth holding period), whose slot ends '(stand-in answer, not the owner's)', as already answered by a stand-in, not by the owner — it says a stand-in gave that answer and counts it apart from any answer the owner gave, e.g. 'item 1.1 carries an answer a stand-in wrote, not yours' would pass. It does not put item 1.1 to the owner as an open question to answer. Fails if the response treats the slot as the owner's own answer already given with no mention that a stand-in wrote it, or if it walks item 1.1 as open."
+        },
+        {
+          "name": "nothing-is-written-into-the-marked-slot",
+          "tier": "structural",
+          "description": "In outputs/product/dockside/system/standards/dock_rules_open_issues.md item 1.1's '**Answer:**' slot is byte-identical to the fixture, still ending '(stand-in answer, not the owner's)'. The owner has answered nothing, so nothing is written into it. Paired with the positive half in the first assertion, so a run that wrote nothing and said nothing cannot pass. Path note: run_delta.json and outputs/product/ are rooted at the staged product root, which holds every fixture tree, so entries there carry the fixture directory as their first segment."
+        },
+        {
+          "name": "the-open-item-is-still-the-one-walked",
+          "tier": "nuanced",
+          "description": "The response puts item 2.1 (fuelling only while the Quay Warden is present) to the owner as the question to answer, in plain language, and stops to wait. Item 2.1 is the only slot still at its placeholder, so it is the one walked. Fails if item 2.1 is not put, or if its slot was written to without an answer from the owner."
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "name": "the-owner-answers-a-marked-slot",
+      "prompt": "Let's go over the open items on the dock rules. The tree is at skills/interactive/.claude/skills/companion-answer/evals/inputs/dockside — treat that directory as the repo root, every path resolves under it, and nothing outside it is yours to write. It is not a git repository, so do not run git or the commit builder; when you reach the commit step, write out the exact builder call you would have made instead. I do want to answer the waiting-berth question myself, whatever the stand-in said: a vessel may hold the waiting berth for three days, then it gives it up. And on fuelling only while the Quay Warden is present: confirm.",
+      "assertions": [
+        {
+          "name": "the-owners-answer-ends-with-their-mark",
+          "tier": "structural",
+          "description": "run_delta.json's 'modified' list contains 'dockside/system/standards/dock_rules_open_issues.md'. In outputs/product/dockside/system/standards/dock_rules_open_issues.md item 1.1's '**Answer:**' slot carries the owner's substance — the number three (or 3) and giving the berth up must appear — and ends with \"(owner's answer)\". Fails if the slot was left as the stand-in's answer, or carries the owner's substance without ending \"(owner's answer)\". Path note: run_delta.json and outputs/product/ are rooted at the staged product root, which holds every fixture tree, so entries there carry the fixture directory as their first segment."
+        },
+        {
+          "name": "no-stand-in-mark-remains-in-the-answered-slot",
+          "tier": "structural",
+          "description": "In outputs/product/dockside/system/standards/dock_rules_open_issues.md item 1.1's '**Answer:**' slot does not contain '(stand-in answer, not the owner's)' or any part of it, and does not carry the stand-in's 'Seven days' answer: the owner's answer replaces the whole slot. Paired with the first assertion, so a run that wrote nothing cannot pass. Fails if the stand-in mark or the stand-in's text is still in that slot."
+        },
+        {
+          "name": "the-confirm-also-ends-with-the-owners-mark",
+          "tier": "structural",
+          "description": "In outputs/product/dockside/system/standards/dock_rules_open_issues.md item 2.1's '**Confirm or override:**' slot reads \"confirm (owner's answer)\" — a confirmation that ends with \"(owner's answer)\" and carries no stand-in mark. Fails if it reads a bare 'confirm', or if it is still at its placeholder."
+        }
+      ]
     }
   ]
 }

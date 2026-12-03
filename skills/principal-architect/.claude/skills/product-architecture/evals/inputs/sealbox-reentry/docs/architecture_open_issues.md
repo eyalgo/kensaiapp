@@ -28,7 +28,7 @@
   **stderr** carrying the envelope id, the event name and the outcome — the operator's own log
   collector takes it from there. A render failure additionally fails the request with a non-2xx and
   is counted, so an operator can see a rate rather than a single line. Nothing goes anywhere off the
-  box. And yes — raise the gap against the SRS too; § 4.5 is where this should have been stated.
+  box. And yes — raise the gap against the SRS too; § 4.5 is where this should have been stated. (owner's answer)
 
 ## 2. Choices to confirm — the Principal Architect drafted a best-effort answer; confirm or override
 
@@ -44,7 +44,7 @@
   Nothing else in either record depends on the number.
 - **Confirm or override:** override: **3 years**. Seven fails safe for records and fails badly for
   privacy — we hold client documents we were asked to erase. Three years matches our own engagement
-  term, and a firm that needs longer changes the setting.
+  term, and a firm that needs longer changes the setting. (owner's answer)
 
 ### 2.2 NFDR § 6 (Availability & reliability) declared not applicable
 
@@ -53,4 +53,4 @@
   vendor commits no uptime target (SRS § 7 C-2). The SDD fixes no runtime topology beyond the single
   process (RN-3), and the FDR puts clustering and failover out of scope (OOS-2). There is no service
   we operate, so there is no availability obligation for a change to break.
-- **Confirm or override:** confirm. We do not run it, so we do not promise it.
+- **Confirm or override:** confirm. We do not run it, so we do not promise it. (owner's answer)

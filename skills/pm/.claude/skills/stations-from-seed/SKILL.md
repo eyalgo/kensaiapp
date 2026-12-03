@@ -5,8 +5,10 @@ description: >-
   that will actually be walked, rewriting that seed's own station checklist in place. The checklist a
   seed arrives with is the cutter's proposal, written by a seat that never walked the product; this is
   where it becomes the route. Requires PM posture and halts outside a pm session or the pm subagent. In
-  the seed it writes only the checklist section and the divergence lines that go with it — no station file, no
-  change_request.md — so the next moves stay the PM's own. When the product has an SDD, each station
+  the seed it writes only the checklist section, the Route line that marks it cut (and, once a blind
+  review is folded, says so), and the divergence lines that go with it — no station file, no
+  change_request.md — so the next moves stay the PM's own. The walk runs it before a station opens,
+  and again to fold a blind review that raised findings. When the product has an SDD, each station
   takes a whole slice of it, and a station taking only part of one is cut only with a split item raised
   on the SDD's companion. Use when a seed has just been picked and its
   route has to be settled, or when a seed reached the root with no checklist at all. After a change unit
@@ -23,7 +25,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.11.0"
+  version: "1.15.0"
   created: "2026-09-05"
   category: journey
   tags: nemawashi, shukuba, stations, split, pm, journey
@@ -55,6 +57,12 @@ nor the prompt restates it.
 
 ## Posture
 
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
+
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 say the posture is wrong, and name the way in. The seat's contract is
 `<CORE>/roles/loaders/pm_global.md`, and the gate is what makes this skill that seat's — its
@@ -76,6 +84,8 @@ whole-slice rule and no split item.
 
 **The seed's blind review, when one still describes the route.** `stations-blind-review` writes it, and
 the prompt's § *Inputs you work from*, item 6, says when it is read and what is owed to each finding.
+When the run's prompt names a review, that file is the seed's blind review. The run reads that file, checks it, and folds it, and looks for no other. When the prompt names none, the run finds the review as the prompt's item 6 says.
+A run that folds it says so on the seed's `**Route:**` line (Step 3).
 
 The run works in the instance it was started in. It opens no worktree and cuts no branch, so the
 re-cut checklist is in the seed the moment the run ends.
@@ -140,24 +150,45 @@ Two rules bound the edit, and both are about what you do **not** touch:
   proposal is logged in the seed* requires. Those go in the seed's own prose, one line per departure —
   never a new section, never a table, never appended to a checklist line.
 
+**Mark the route cut — after every other edit to the seed.** Run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seed_route.py" mark <the seed file>`. It writes the
+`**Route:**` line directly under the route's heading, with today's date and the digest of the route's
+station items as they now stand, and replaces any `**Route:**` line already there. When this run read
+the seed's blind review and fixed or answered every finding in it (the prompt's § *Inputs you work
+from*, item 6), run it with `--folded <the review file>` instead, where the review file is the one the run's prompt names, when it names one: the mark then names that review, and
+the command refuses a review that carries no `**Route digest:**` line. Never write or edit the line by
+hand.
+
+A proposal never carries the line, so it is what tells a cut route from the checklist a seed arrives
+with. Its digest is what tells this route from a later edit of it: a route whose stations change
+after the mark reads as uncut again. The walk reads it, `shukuba-open` refuses a station without it,
+and `<CORE>/tools/seed_route.py` is its one writer and reader. Pass `--folded` only for a review
+this run read in full and answered; a review you did not read is not folded. When the mark command
+refuses, stop and report it, as for any stop: a route without its mark is not cut.
+
 Write no station file and no `change_request.md`. Both are later moves, and the prompt's § *What you do
 not write* says why.
 
 ### Step 4 — Commit
 
 Per `<CORE>/doctrine/governance/commit_via_builder.md`, staging the seed and nothing else, with
-`--skill stations-from-seed` and `--prompt stations-from-seed/rich` as this run's producing pair, and
-`--role PM`. The directional is the project's — `Finish-line: <project> — progress: <what the route now
-says>` — since settling a route advances the seed toward its terminus.
+`--skill stations-from-seed` and `--prompt stations-from-seed/rich` as this run's producing pair,
+`--role PM`, and `--reasoning-effort`. Pass `--reasoning-effort` exactly as the run's bootstrap names
+the level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The directional is the project's —
+`Finish-line: <project> — progress: <what the route now says>` — since settling a route advances the seed
+toward its terminus.
 
 ### Step 5 — Close, or stop
 
 On a clean close, report: how many stations the seed now carries, how many it arrived with, every
-divergence and its reason, and the next move — **a blind review of the route** —
-`stations-blind-review`, started as a fresh run — then, once its findings are fixed, **open the first
-unticked station** — `shukuba-open` — and then `tobiishi-open` for the change units that reach it.
-This run does not review its own route: a cutting run keeps the stations it was handed, and only a
-reader that did not cut them finds what they miss.
+divergence and its reason, and the next move. After a cut that did not fold a review, that is **a blind
+review of the route** — `stations-blind-review`, started as a fresh run. After one that folded it, it is
+**open the first unticked station** — `shukuba-open` — and then `tobiishi-open` for the change units
+that reach it. The walk (`core/launchers/walk/launcher.sh`) makes the same moves in the same order on
+its own: the cut, the blind review, this skill again to fold a review that raised findings, then the
+station. This run does not review its own route: a cutting run keeps the stations it was handed, and
+only a reader that did not cut them finds what they miss.
 
 On a stop, report the case from the prompt's § *When you stop*, commit nothing, and halt. A partial
 checklist is worse than none: it reads as a settled route.
@@ -169,6 +200,7 @@ checklist is worse than none: it reads as a settled route.
 | File / effect | Produced when |
 |---|---|
 | The picked seed's `## Stations — dynamic checklist` rewritten, one commit | Success (Step 3) |
+| The seed's `**Route:** cut <date>` line, or `… — review folded`, same commit | Success (Step 3) |
 | Divergence lines in the seed's prose, same commit | The re-cut departed from the proposal |
 | A split item raised on the SDD's companion, asking for a slice and its *Reached when* checks to be split | A station delivering only part of an SDD slice is cut (Step 2) |
 | No change; the pick named as the move that comes first | The seedbed root holds no seed (Gate A) |
@@ -186,6 +218,9 @@ in this file.
 - **The seed is the only file that changes, apart from a split item on the SDD's companion** — `seed.md` alone, for a
   folder-seed. No station file, no `change_request.md`, no seed of your own in `unpicked/` — stocking the pool is the
   **Principal PM**'s. A split item is raised only for a station that delivers part of an SDD slice.
+- **A cut route carries its mark.** The `**Route:**` line is written on every clean close, and
+  `review folded` only after a review read in full and answered. Without the line the walk cuts again
+  and `shukuba-open` refuses.
 - **A ticked item is history.** Never re-order, re-word or un-tick an `[x]`; its station's record is in
   `shukuba/trail/` and would contradict you.
 - **Never split a seed being walked.** Gate B stops the run. The fix is an order — the open work seals

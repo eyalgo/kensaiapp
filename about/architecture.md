@@ -133,8 +133,9 @@ walked past without a run. `walk` runs the project's documents chain before each
 document with open questions is dealt with before the next change starts.
 
 When the documents have settled, you run one launcher yourself. A model run writes the card's fields
-for the product's languages and test command, and the product's README. The launcher then copies a
-code skeleton for each unit the software design names, with no model involved. It runs in the
+for the product's languages, its test command and its unit-tier command, and the product's README.
+The launcher then copies a code skeleton for each unit the software design names, or, with no
+software design, one for each language the card names, with no model involved. It runs in the
 foreground and waits for both halves, and it sends no message:
 
 ```bash
@@ -199,6 +200,7 @@ launchers.
 | `context_cap.py` | Tells a developer run past its context cap to finish its task, commit, and hand over to a fresh run. It reads the run's context through ka-telemetry; without the package, it caps nothing and says so |
 | `task_map_salience.py`, `manifest_salience.py`, `standing_rules_salience.py` | Inject, at every session and subagent start, the task-to-rule map, the map of where files live, and the rules that bind without being looked up |
 | `commit-msg` check | Refuses a commit or merge that lacks its required trailers, such as `Role:` and `Surface:` |
+| `pre-commit` check | Refuses a commit that narrates a file's own state into a scoped document, a test that reads the machine it runs on, and a record that names the machine |
 | Permission mode | A launched Claude run uses Claude Code's auto permission mode, and no launcher bypasses permissions. A run started in the background, the default, can still stop on a prompt and wait; a print run takes none, so an action it would have to ask about is denied and the run carries on |
 | Product checkout | A run that leaves new uncommitted changes in the product's checkout halts the walk, with nothing relaunched over them |
 | Pins | A launched run reads a frozen copy of the shared core, so an edit made after the launch cannot reach it. `build-idea` takes a new pin when the host has changed |

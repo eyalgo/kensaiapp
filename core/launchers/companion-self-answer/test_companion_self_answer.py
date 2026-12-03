@@ -80,8 +80,12 @@ if "--list-ids" in sys.argv:
 else:
     print("watcher-stub: stdout line")
     print("watcher-stub: stderr line", file=sys.stderr)
-    with open(__import__("os").environ["WATCHER_ARGV_LOG"], "w") as fh:
+    # Written beside the record and renamed onto it, so the record exists only once it is whole:
+    # a reader that saw it the moment `open` made it read an empty file under a loaded run.
+    record = __import__("os").environ["WATCHER_ARGV_LOG"]
+    with open(record + ".partial", "w") as fh:
         fh.write("\\n".join(sys.argv[1:]))
+    __import__("os").replace(record + ".partial", record)
     # Held only for a case that asserts keep-awake PRESENCE. The watcher's exit is what releases
     # caffeinate, so a watcher that exits before the caffeinate stub has recorded makes that record
     # depend on a race. The hold ends on the record or at the case's teardown, never on a clock.
@@ -110,9 +114,9 @@ printf '%s\\n' "$@" >> "$NOTIFIER_ARGV_LOG"
 # loaded parallel run (`-n 32`, `core/pytest.ini`) the stub's first exec queues behind every other
 # first exec on the machine — `warm_executables` (`core/launchers/conftest.py`) takes that out of
 # the window — and a presence case also holds its watcher until the record exists. A presence
-# check waits this long; an absence check passes `wait=2.5`, since it always waits its whole
-# budget out.
-_KEEPAWAKE_WAIT = 10.0
+# check waits for the record with no deadline of this file's own — the suite's per-test timeout
+# bounds it, since a loaded run can queue the exec for longer than any fixed budget. An absence
+# check passes `wait=2.5`, a short settle.
 
 CAFFEINATE_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$@" >> "$CAFFEINATE_ARGV_LOG"
@@ -120,11 +124,21 @@ printf '%s\\n' "$@" >> "$CAFFEINATE_ARGV_LOG"
 
 
 # The run is a detached process: its stub records after the launcher returns, and under the
-# suite's parallel load its first exec can queue behind other workers — the same ten-second budget
-# the Codex cases use. A launch that was refused, or only dry-run, spawned nothing and never will,
-# so its absence is read after a short settle rather than the whole budget.
-_DETACHED_WAIT = 10.0
+# suite's parallel load its first exec can queue behind other workers for longer than any fixed
+# budget. So a presence check waits with no deadline of this file's own, and the suite's per-test
+# timeout bounds it. A launch that was refused, or only dry-run, spawned nothing and never will, so
+# its absence is read after `_ABSENT_WAIT`, a short settle.
 _ABSENT_WAIT = 0.5
+
+
+def _await_hook_result(hook_log):
+    # The completion hook runs inside the detached watcher, after the launcher returns, and under
+    # the suite's parallel load it can land later than any fixed budget. So, like every presence
+    # check above, this waits with no deadline of this file's own — the suite's per-test timeout
+    # bounds it. The shell makes the file before printf writes into it, so an empty file is not
+    # yet the hook's result.
+    while not (hook_log.exists() and hook_log.read_text()):
+        time.sleep(0.05)
 
 
 @pytest.fixture
@@ -266,26 +280,34 @@ def run(tmp_path, warm_executables):
     def _hold_watcher_until_kept_awake():
         env["WATCHER_STUB_HOLD_UNTIL"] = str(caffeinate_log)
 
-    def _launched_argv(wait=_DETACHED_WAIT):
+    def _launched_argv(wait=None):
         # The run is a detached process, so what its stub recorded lands after the launcher returns.
-        for _ in range(int(wait / 0.05)):
+        # `wait=None` waits until the record exists; a number is an absence check's settle.
+        while wait is None or wait > 0:
             if argv_log.exists() and argv_log.read_text():
                 return argv_log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
-    def _watcher_argv():
-        for _ in range(50):
+    def _watcher_argv(wait=None):
+        # A watcher that was started records once it runs, so its record is waited for with no
+        # deadline of this file's own — the suite's per-test timeout bounds it. A launch that
+        # started no watcher never will, so its absence is read after `wait`, a short settle.
+        while wait is None or wait > 0:
             if watcher_log.exists():
                 return watcher_log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
-    def _caffeinate_calls(wait=_KEEPAWAKE_WAIT):
-        for _ in range(int(wait / 0.05)):
+    def _caffeinate_calls(wait=None):
+        # `wait=None` waits until the record exists; a number is an absence check's settle.
+        while wait is None or wait > 0:
             if caffeinate_log.exists() and caffeinate_log.read_text():
                 return len([l for l in caffeinate_log.read_text().splitlines() if l == "-i"])
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return 0
 
     def _no_notifier():
@@ -1429,7 +1451,7 @@ def test_a_missing_detach_watcher_is_reported_distinctly_and_does_not_block_the_
     # `isolated` carries its own pin.json, so `pin_enter` treats this tree as already its own
     # pin (rule 1) — no `pin.py` call there — but the Claude branch still shells out to
     # `agent_run.py` (Task 19) for its argv, which imports `model_assignment` / `task_context` / `env_file`.
-    for tool in ("pin_run.sh", "locked_python.sh", "pin.py", "agent_run.py", "model_assignment.py", "task_context.py",
+    for tool in ("pin_run.sh", "locked_python.sh", "pin.py", "agent_run.py", "model_assignment.py", "task_context.py", "seat.py",
                  "hook_wiring.py",
                  "env_file.py", "detached_run.sh", "intelligence.py", "run_intelligence.py",
                  "providers.py"):
@@ -1444,7 +1466,7 @@ def test_a_missing_detach_watcher_is_reported_distinctly_and_does_not_block_the_
 
     assert result.returncode == 0
     assert run.launched_argv() != []          # the primary launch still happened
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
     assert "no completion-watch library at" in result.stdout
 
 
@@ -1532,7 +1554,7 @@ def test_dry_run_spawns_no_watcher(run):
 
     run("example-product", "fdr", "--dry-run")
 
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_dry_run_prints_the_exact_command_the_real_launch_runs(run):
@@ -1627,12 +1649,11 @@ def _codex_fixture(run):
 def _codex_args(path):
     import json
 
-    deadline = time.monotonic() + 10
-    while time.monotonic() < deadline:
-        if path.exists() and path.read_text():
-            return json.loads(path.read_text())
+    # The recording executable runs detached, so its record waits with no deadline of this
+    # file's own — the suite's per-test timeout bounds it.
+    while not (path.exists() and path.read_text()):
         time.sleep(0.05)
-    pytest.fail("Codex recording executable did not run")
+    return json.loads(path.read_text())
 
 
 @pytest.mark.parametrize("flags", [(), ("--provider", "codex"), ("--provider=codex",)])
@@ -1931,10 +1952,7 @@ def test_codex_completion_reaches_real_chain_hook_with_provider(run, failed):
     result = run("example-product", "PRD")
 
     assert result.returncode == 0, result.stderr
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not hook_log.exists():
-        time.sleep(0.05)
-    assert hook_log.exists(), result.stdout
+    _await_hook_result(hook_log)
     assert hook_log.read_text() == ("codex:failed" if failed else "codex:completed")
     assert run.launched_argv(wait=_ABSENT_WAIT) == []
 
@@ -1955,10 +1973,7 @@ def test_claude_completion_reaches_real_chain_hook_with_provider(run):
     result = run("example-product", "PRD")
 
     assert result.returncode == 0, result.stderr
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not hook_log.exists():
-        time.sleep(0.05)
-    assert hook_log.exists(), result.stdout
+    _await_hook_result(hook_log)
     assert hook_log.read_text() == "claude:completed"
 
 
@@ -2580,7 +2595,7 @@ _MAIN_UNTAGGED_DRY_RUN_HEAD = (
     "<ROOT>/products/thing/docs/fdr_open_issues.md. Pass `--reasoning-effort \"high\"` to the "
     "builder; the launch already resolved this value.' --setting-sources user --plugin-dir "
     "<PIN>/instances/<HASH>/plugins/c989edf18246e9c8 --settings "
-    "<PIN>/instances/<HASH>/settings.json"
+    "<PIN>/instances/<HASH>/settings-<DIGEST>.json"
 )
 
 
@@ -2601,6 +2616,7 @@ def test_untagged_dry_run_matches_main_output(run):
     out = out.replace(pin, "<PIN>")
     out = re.sub(r"--session-id \S+", "--session-id <SESSION>", out)
     out = re.sub(r"instances/[0-9a-f]+/", "instances/<HASH>/", out)
+    out = re.sub(r"settings-[0-9a-f]{16}\.json", "settings-<DIGEST>.json", out)
     head, agents, tail = out.partition(" --agents '")
     assert head == _MAIN_UNTAGGED_DRY_RUN_HEAD, out
     assert agents and tail.endswith("}}' --add-dir=<PIN>\n"), tail[-80:]
@@ -2854,14 +2870,14 @@ def _records(records):
     return {p.stem: json.loads(p.read_text()) for p in records.glob("*.json")}
 
 
-def _wait_for(predicate, timeout=60.0):
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
+def _wait_for(predicate):
+    # Every caller waits for something that will happen, so there is no deadline of this file's
+    # own — the suite's per-test timeout bounds it.
+    while True:
         value = predicate()
         if value:
             return value
         time.sleep(0.05)
-    return predicate()
 
 
 def _all_ended(records, count):
@@ -3009,7 +3025,7 @@ def test_identity_records_sequence_run_and_single_watcher(run):
             except ProcessLookupError:
                 return True
             return False
-        assert _wait_for(provider_gone, timeout=30), "a stop did not reach the active provider run"
+        assert _wait_for(provider_gone), "a stop did not reach the active provider run"
         time.sleep(3.0)
         assert set(_records(records)) == {"cto"}, "a stopped sequence started a successor"
     finally:
@@ -3035,7 +3051,7 @@ def test_any_refused_group_command_prevents_entire_launch(run):
     assert "nothing launched" in result.stderr
     assert _records(records) == {}
     assert not (run.root / "system" / "logs").exists(), "a refused launch wrote a plan or a log"
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_reader_failure_reports_grouping_skipped_and_launches_once(run):
@@ -3222,7 +3238,7 @@ def test_hf_with_no_token_is_refused_before_anything_spawns(run, mode, token):
     assert result.returncode != 0
     assert "HF_TOKEN" in result.stderr
     assert run.launched_argv(wait=_ABSENT_WAIT) == []
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_the_hf_token_leaks_nowhere(run):
@@ -3261,10 +3277,7 @@ def test_hf_completion_reaches_real_chain_hook_with_provider(run):
     result = run("example-product", "PRD", "--provider", "hf")
 
     assert result.returncode == 0, result.stderr
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not hook_log.exists():
-        time.sleep(0.05)
-    assert hook_log.exists(), result.stdout
+    _await_hook_result(hook_log)
     assert hook_log.read_text() == "hf:completed"
 
 
@@ -3336,10 +3349,7 @@ def test_hf_failure_reaches_real_chain_hook_with_provider(run):
     result = run("example-product", "PRD", "--provider", "hf")
 
     assert result.returncode == 0, result.stderr
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not hook_log.exists():
-        time.sleep(0.05)
-    assert hook_log.exists(), result.stdout
+    _await_hook_result(hook_log)
     assert hook_log.read_text() == "hf:failed"
 
 
@@ -3471,7 +3481,7 @@ def test_ollama_with_no_server_is_refused_before_anything_spawns(run, mode):
     assert result.returncode != 0
     assert _NO_SERVER.format(address=run.env["KENSAIAPP_OLLAMA_URL"]) in result.stderr
     assert run.launched_argv(wait=_ABSENT_WAIT) == []
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=_ABSENT_WAIT) == []
 
 
 def test_ollama_completion_reaches_real_chain_hook_with_provider(run, ollama_server):
@@ -3489,10 +3499,7 @@ def test_ollama_completion_reaches_real_chain_hook_with_provider(run, ollama_ser
     result = run("example-product", "PRD", "--provider", "ollama")
 
     assert result.returncode == 0, result.stderr
-    deadline = time.monotonic() + 15
-    while time.monotonic() < deadline and not hook_log.exists():
-        time.sleep(0.05)
-    assert hook_log.exists(), result.stdout
+    _await_hook_result(hook_log)
     assert hook_log.read_text() == "ollama:completed"
 
 

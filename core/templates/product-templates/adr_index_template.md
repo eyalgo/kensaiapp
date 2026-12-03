@@ -1,5 +1,5 @@
 ---
-version: "1.0.1"
+version: "1.1.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -34,7 +34,14 @@ version: "1.0.1"
 > This index is a **projection** of those records and is rewritten as they land. Where a row here and
 > the record it names disagree, **the record is right and the row is stale**.
 >
-> Written by the Principal Architect from the settled SRS and SDD. What each record contains is
+> Written by the Principal Architect from the FDR, the PRD and the documents the project card's
+> `Source material:` line names, and from the SRS and the SDD where the product has them, within the
+> scope the project's finish line sets. Where the product is missing the SRS, the SDD or both, a
+> decision none of its documents states is written into the decisions document,
+> `architecture_decisions.md`. Where the product has an SDD, every such decision is a choice to
+> confirm. Where it has none, the Principal Architect decides how the product is built inside and
+> puts to the owner only the choices that set its shape or carry a cost, a risk or a limit the owner
+> would feel. What each record contains is
 > `<CORE>/templates/product-templates/adr_record_template.md`.
 
 | # | Title | Status | Date |

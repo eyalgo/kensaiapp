@@ -18,7 +18,13 @@ WHAT IT DECIDES
     whose report sits in a seed the project has since dropped is in neither list either: what
     the report owed went to `nemawashi/drop/` with the seed. So is an ended one whose seed was
     retired to `nemawashi/trail/` by another run and has its refine report written; a queue that
-    retired its own seed walks on, and is judged as any other walk. A change walk
+    retired its own seed walks on, and is judged as any other walk. A build-idea walk that ended
+    on any end but a quiet one is in neither list once a commit touching its project's `journey/`
+    folder was made after it ended: the owner handled the stop by hand — did the move, re-cut the
+    route, set the seed down — and resuming is theirs to start, not the board's to ask for. When it
+    ended is the `ended_at` the engine records with its end; a walk that ended before the engine
+    kept it is read by its state file's last write. The newest journey commit is the fifth
+    collaborator the reader is handed. A change walk
     that ended on any end but a quiet one is in neither list once its change unit is sealed or
     dropped (its folder is in `journey/tobiishi/trail/` or `drop/`), or once a change walk
     started after it over the same project and change key: `change` resumes a halted
@@ -53,14 +59,20 @@ WHAT IT DECIDES
     other row carries `0` for both, as does a walk whose plan cannot be read or whose run is past
     its last task.
 
+    Every change unit on a route, and every row naming a unit by its key, also carries its
+    lane: `small` or `full` as the PM labelled the unit at open, read by
+    `chain_development.lane_reading` off the copy the walk reads (the branch's while the unit is
+    open, by `ChangeLayout`'s paths), `relabelled` once its integrity step put a small unit on
+    the full lane, and `""` for a unit opened before units were labelled, or for any other row.
+
     The quiet ends are built from the engines' own enums, so a renamed value fails at import
     rather than leaking a walk into the wrong list.
 
     Each project a row names, with one seed at its seedbed root, also gets its route: the seed's
     checklist as it reads now, each item reached, current, parked (its station sits in
     `shukuba/parked/`) or ahead, and under each the walks opened for it — sealed, dropped or open.
-    Which of them a person sees is the pane's call; the reader hands it every one, because a run
-    can still be on a walk after its station has closed. The current item is the one the project's
+    Which of them a person sees is the pane's call; the reader hands it every one, with its lane,
+    and the pane draws them all under their stations. The current item is the one the project's
     open station is named for. A walk belongs to the station whose name its opening commit carries on
     its `Shukuba:` line, the only place the record links the two; that history is the second
     collaborator the reader is handed. An open unit whose opening commit names no station — one
@@ -80,6 +92,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -94,7 +107,7 @@ import chain_development
 import journey_status
 import walk_stop
 
-__version__ = "1.19.0"
+__version__ = "1.21.0"
 
 QUIET_ENDS = frozenset(end.value for end in (
     chain_development.Ended.SEALED, chain_development.Ended.STOPPED,
@@ -113,6 +126,12 @@ STATION_FOLDERS = ("", "parked", "trail")
 CHANGE_FOLDERS = (("", "open"), ("trail", "sealed"), ("drop", "dropped"))
 SEED_FOLDERS = ("", "trail", "drop")
 CLOSED_CHANGE_FOLDERS = ("trail", "drop")
+CHANGE_REQUEST = "change_request.md"
+# The lane a change unit walks, as the reader names it: what the PM labelled it at open, read the
+# way the chain reads it, or `relabelled` once the integrity step put a small unit on the full lane.
+LANE_SMALL = "small"
+LANE_FULL = "full"
+LANE_RELABELLED = "relabelled"
 HEADING_PREFIX = "# "
 HEADING_SEPARATOR = " — "
 NO_START_TIME = float("-inf")
@@ -126,11 +145,15 @@ _MARKDOWN_PATH = re.compile(r"[^\s`'\"(),;]+\.md\b")
 # Where a path may start in a reason: at its start, or after a space, a quote or a bracket.
 _PATH_START = r"(?<![^\s`'\"(])"
 _DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}_")
-_ON_END_BUILD_IDEA = re.compile(r"core/launchers/build-idea/launcher\.sh\s+([\w.-]+)")
+# The build-idea launcher as a walk's end hook names it: the hook's first word ends with this, and
+# its second word is the project. The hook is read the way the engine reads it, with
+# `shlex.split`, so a hook written word by word in quotes reads the same as a bare one.
+_BUILD_IDEA_LAUNCHER_PATH = "core/launchers/build-idea/launcher.sh"
 # A seed's checklist item: its indent, its tick, and its text up to the ` — ` that opens the
 # description. The tick is read the way `journey_status` counts it.
 _CHECKLIST_ITEM = re.compile(r"^([ \t]*)- \[([ x])\] (.+?)(?: — |$)", re.MULTILINE)
 _ITEM_NUMBER = re.compile(r"^[\d↳]+\.\s*")
+_NO_LANE_LINE = chain_development.lane_reading("").read
 _SHUKUBA_TRAILER = re.compile(r"^Shukuba: (\S+)", re.MULTILINE)
 RECORD_SEPARATOR = "\x1e"
 INDENT_PER_DEPTH = 2
@@ -141,6 +164,9 @@ LaunchState = Callable[[str], walk_stop.LaunchState]
 LaunchStart = Callable[[str], str]
 # Per change key, the station its opening commit names, for one project of one instance.
 OpenedStations = Callable[[Path, str], dict[str, str]]
+# The instance root and a project in; when the newest commit touching that project's `journey/`
+# folder was made (seconds since the epoch), or `NO_START_TIME` where the history names none.
+JourneyMoved = Callable[[Path, str], float]
 # The instance root, a project, a change key and the walk's product path in; the developer run's
 # `(place, count)` among its plan's tasks out, or `None` where none is read.
 TaskProgress = Callable[[Path, str, str, str], tuple[int, int] | None]
@@ -173,6 +199,7 @@ class Row:
     step_started_at: str
     task: int
     tasks: int
+    lane: str
 
 
 class StopState(str, Enum):
@@ -187,6 +214,7 @@ class Walk:
     name: str
     key: str
     state: str
+    lane: str
 
 
 @dataclass(frozen=True)
@@ -234,21 +262,25 @@ def find_instance_root(start: Path) -> Path | None:
 
 
 def read_board(root: Path, launch_state: LaunchState, opened_stations: OpenedStations,
-               launch_start: LaunchStart, task_progress: TaskProgress) -> Board:
+               launch_start: LaunchStart, task_progress: TaskProgress,
+               journey_moved: JourneyMoved) -> Board:
     waiting: list[Row] = []
     running: list[Row] = []
-    walks = []
+    found = []
     for path in sorted((root / "system" / "logs").glob(STATE_FILE_PATTERN)):
         state = _read_state(path)
         kind = _walk_kind(state)
         if state is not None and kind is not None:
-            walks.append((kind, state))
+            found.append((kind, state, path))
+    walks = [(kind, state) for kind, state, _ in found]
     handed_back = _handed_back_to_build_idea(walks)
     resumed = _development_starts(walks)
     project_starts = _project_starts(walks)
-    for kind, state in walks:
+    for kind, state, path in found:
         if kind is WalkKind.BUILD_IDEA and (_is_superseded(state, handed_back)
-                                            or _is_in_a_set_down_seed(root, state)):
+                                            or _is_in_a_set_down_seed(root, state)
+                                            or _is_handled_since(root, state, path,
+                                                                 journey_moved)):
             continue
         if kind is WalkKind.CHAIN_DEVELOPMENT and _is_taken_up(root, state, resumed,
                                                                project_starts):
@@ -268,7 +300,7 @@ def read_board(root: Path, launch_state: LaunchState, opened_stations: OpenedSta
                   step=_step(kind, state), status=verdict.status,
                   reason=verdict.reason, started_at=str(state.get("started_at") or ""),
                   step_started_at="" if verdict.waiting else _step_start(state, launch_start),
-                  task=task, tasks=tasks)
+                  task=task, tasks=tasks, lane=_row_lane(root, state))
         (waiting if verdict.waiting else running).append(row)
     running.extend(_live_skill_runs(root, launch_state))
     waiting.sort(key=_newest_first, reverse=True)
@@ -285,10 +317,48 @@ def _handed_back_to_build_idea(walks: list[tuple[WalkKind, dict]]) -> dict[str, 
     for kind, state in walks:
         if kind is WalkKind.BUILD_IDEA:
             continue
-        resumed = _ON_END_BUILD_IDEA.search(str(state.get("on_end") or ""))
-        if resumed:
-            handed_back.setdefault(resumed.group(1), []).append(_start_time(state))
+        project = _resumed_project(str(state.get("on_end") or ""))
+        if project:
+            handed_back.setdefault(project, []).append(_start_time(state))
     return handed_back
+
+
+def _resumed_project(on_end: str) -> str:
+    """The project a walk's end hook resumes build-idea for, or "" where the hook resumes none.
+    The hook is split as the engine splits it before it runs it."""
+    try:
+        words = shlex.split(on_end)
+    except ValueError:
+        return ""
+    for at, word in enumerate(words[:-1]):
+        if word.endswith(_BUILD_IDEA_LAUNCHER_PATH):
+            return words[at + 1]
+    return ""
+
+
+def _is_handled_since(root: Path, state: dict, path: Path, journey_moved: JourneyMoved) -> bool:
+    """A build-idea walk that ended on any end but a quiet one, and a commit touching its
+    project's journey after it ended: the owner has handled the stop by hand, and this walk waits
+    on nobody."""
+    ended = state.get("ended")
+    project = str(state.get("project") or "")
+    if ended is None or ended in QUIET_ENDS or not project:
+        return False
+    ended_at = _ended_at(state, path)
+    return ended_at != NO_START_TIME and journey_moved(root, project) > ended_at
+
+
+def _ended_at(state: dict, path: Path) -> float:
+    """When the walk ended: the `ended_at` its engine recorded with the end. A walk that ended
+    before the engine kept it falls back to its state file's last write, which is the end unless
+    the file was saved again after it."""
+    recorded = str(state.get("ended_at") or "")
+    if recorded:
+        return _timestamp(recorded)
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return NO_START_TIME
 
 
 def _is_superseded(state: dict, handed_back: dict[str, list[float]]) -> bool:
@@ -398,7 +468,7 @@ def _live_skill_runs(root: Path, launch_state: LaunchState) -> list[Row]:
                         station=_station(root, project, ""), walk=str(record["skill"]), key="",
                         step="",
                         status="", reason="", started_at=str(record.get("started_at") or ""),
-                        step_started_at="", task=0, tasks=0))
+                        step_started_at="", task=0, tasks=0, lane=""))
     return rows
 
 
@@ -553,7 +623,7 @@ def _route(root: Path, project: str, opened_stations: OpenedStations) -> Route |
     current_at = next((at for at, stop in enumerate(stops) if stop.state is StopState.CURRENT), None)
     openings = opened_stations(root, project)
     walks_at: dict[int, list[Walk]] = {at: [] for at in range(len(stops))}
-    for walk in _units(journey / "tobiishi"):
+    for walk in _units(root, project, journey / "tobiishi"):
         at = _item_opened_for(walk, openings.get(walk.key), slugs, current_at, current)
         if at is not None:
             walks_at[at].append(walk)
@@ -561,7 +631,7 @@ def _route(root: Path, project: str, opened_stations: OpenedStations) -> Route |
     return Route(project=project, seed=_heading(seed_path) or "", stations=stops)
 
 
-def _units(tobiishi: Path) -> list[Walk]:
+def _units(root: Path, project: str, tobiishi: Path) -> list[Walk]:
     """Every change unit of the project, open, sealed or dropped, in the order of its key."""
     walks = []
     for folder, state in CHANGE_FOLDERS:
@@ -571,8 +641,52 @@ def _units(tobiishi: Path) -> list[Walk]:
         for unit in where.iterdir():
             if unit.is_dir() and unit.name not in CLOSED_CHANGE_FOLDERS:
                 walks.append(Walk(name=_DATE_PREFIX.sub("", unit.name), key=unit.name,
-                                  state=state))
+                                  state=state, lane=_lane(root, project, unit, folder == "")))
     return sorted(walks, key=lambda walk: walk.key)
+
+
+def _row_lane(root: Path, state: dict) -> str:
+    """The lane of the change unit the walk names by its key, wherever the unit's folder now
+    sits — a change walk's own unit, or the one a build-idea queue is on; `""` for a walk that
+    names no unit, and for one whose unit has no folder."""
+    key = str(state.get("key") or "")
+    project = str(state.get("project") or "")
+    if not key or not project:
+        return ""
+    tobiishi = _journey(root, project) / "tobiishi"
+    for folder, _ in CHANGE_FOLDERS:
+        unit = tobiishi / folder / key
+        if unit.is_dir():
+            return _lane(root, project, unit, folder == "")
+    return ""
+
+
+def _lane(root: Path, project: str, unit: Path, is_open: bool) -> str:
+    """The lane a unit's request names, read by the chain's own `lane_reading`, so the pane and
+    the walk never disagree. An open unit is read off its branch first, where a relabel is
+    committed — in the change folder, or under `trail/` once a seal halted after its move — and
+    `main`'s copy only before the branch has one, the order `DiskReader.lane` reads them in, by
+    the chain's own `ChangeLayout` paths. A closed unit is read where it now sits, never off a
+    branch left behind. A unit the integrity step relabelled keeps the small run's reports under
+    the small-lane folder, which is how `relabelled` is told from a unit labelled full at open. A
+    unit with no request, or one whose request has no `**Lane:**` line — opened before the PM
+    labelled lanes — names none."""
+    folders = [unit]
+    if is_open:
+        change = chain_development.ChangeLayout(str(root), project, unit.name)
+        folders = [Path(change.branch_change_folder), Path(change.branch_trail_folder), unit]
+    for folder in folders:
+        try:
+            request = (folder / CHANGE_REQUEST).read_text()
+        except (OSError, UnicodeDecodeError):
+            continue
+        reading = chain_development.lane_reading(request)
+        if reading.small:
+            return LANE_SMALL
+        if (folder / chain_development.SMALL_LANE_FOLDER).is_dir():
+            return LANE_RELABELLED
+        return "" if reading.read == _NO_LANE_LINE else LANE_FULL
+    return ""
 
 
 def _item_opened_for(walk: Walk, opened_for: str | None, slugs: list[str], current_at: int | None,
@@ -692,7 +806,8 @@ def main(argv: list[str] | None = None) -> int:
         print(_as_json(None, None))
         return 0
     print(_as_json(root.name, read_board(root, build_launch_state(), build_opened_stations(),
-                                         build_launch_start(), build_task_progress())))
+                                         build_launch_start(), build_task_progress(),
+                                         build_journey_moved())))
     return 0
 
 
@@ -719,6 +834,21 @@ def git_opened_stations(root: Path, project: str) -> dict[str, str]:
         for key in opened.findall(record):
             stations.setdefault(key, trailer.group(1))
     return stations
+
+
+def git_journey_moved(root: Path, project: str) -> float:
+    """When the newest commit touching the project's `journey/` folder was made. A history that
+    cannot be read names none."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(root), "log", "-1", "--format=%ct", "--",
+             f"system/projects/{project}/journey/"],
+            capture_output=True, text=True, timeout=HISTORY_TIMEOUT_SECONDS, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return NO_START_TIME
+    if result.returncode != 0 or not result.stdout.strip().isdigit():
+        return NO_START_TIME
+    return float(result.stdout.strip())
 
 
 def development_task(reader: chain_development.DiskReader, root: Path, project: str, key: str,
@@ -762,6 +892,10 @@ def build_launch_state() -> LaunchState:
 
 def build_opened_stations() -> OpenedStations:
     return git_opened_stations
+
+
+def build_journey_moved() -> JourneyMoved:
+    return git_journey_moved
 
 
 def build_launch_start() -> LaunchStart:

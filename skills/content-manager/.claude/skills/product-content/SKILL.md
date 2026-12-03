@@ -4,7 +4,7 @@ description: Content-Manager-posture skill that authors a project's verbal langu
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.7.0"
+  version: "1.9.0"
   created: "2026-08-05"
   category: product-definition
   tags: content-design, verbal-language, voice-and-tone, terminology, content-manager, product-definition, upstream-chain
@@ -45,6 +45,12 @@ the one place this document can fail silently, and the reason that section is no
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" content-manager`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Content Manager role required.** If invoked outside Content Manager posture (neither a
 `content-manager:` session nor the `content-manager` subagent), stop and say — *"product-content
@@ -284,7 +290,9 @@ a halt between Step 2 and Step 3 included — ever leaves an empty companion beh
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
 its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject/body, the
-directional). The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays the whole trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
 *shape*. What follows is only the values product-content feeds it.
 
@@ -313,7 +321,8 @@ instance-relative path when `<repo>` is `.`).
 **Actor:** `--actor content-manager --skill product-content` when running as the `content-manager`
 agent (the usual path — the subagent, or a `--bg` run launched `--agent content-manager`); from an
 interactive `content-manager:` session with no agent named, `--role "Content Manager" --skill
-product-content` instead. Both derive the same `Role:`; why `--skill` is explicit is the recipe's to
+product-content` instead. Both derive the same `Role:`, and either one goes with `--reasoning-effort`,
+as above; why `--skill` is explicit is the recipe's to
 say. Subject/body, the directional, and the surface / co-author trailers are the recipe's variables
 — fill them per the recipe, not from an example copied here.
 

@@ -1,5 +1,5 @@
 ---
-version: "1.9.1"
+version: "2.0.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 <!-- The shape of one tl_instruction.md, in document order. development-plan owns every rule about
@@ -98,9 +98,13 @@ Infer from failing tests.
 
 #### Verification gate
 
-Use the test command from `project.md` `Test command:` On a card reading `none` (a product with no code), use the command or reading the spec's claim names instead.
+Run this task's own tests by their ids, or a narrowed command that runs them: `<the command>`. Never the card's whole `Test command:` — the whole suite runs once, at the close. On a card reading `none` (a product with no code), use the command or reading the spec's claim names instead.
 
-Pass criteria: this task's tests pass; no new failures elsewhere.
+Pass criteria: this task's tests pass.
+
+<!-- On a card that names a unit-tier command (the gate tool's `unit-tier` call exits 0), write this line in place of the `Run this task's own tests` line above. The whole suite runs only at the close, on this card as on every other. -->
+
+Use the unit-tier command from `project.md` `Unit-tier command:`.
 
 <!-- The review-verified shape — a deliverable no test can assert. -->
 
@@ -121,9 +125,15 @@ Verified by review — no test.
 
 #### Verification gate
 
-Use the test command from `project.md` `Test command:` On a card reading `none` (a product with no code), use the command or reading the spec's claim names instead.
+Run a narrowed command that reaches what the task changes: `<the command>`. Never the card's whole `Test command:` — the whole suite runs once, at the close. On a card reading `none` (a product with no code), use the command or reading the spec's claim names instead.
 
-Pass criteria: every criterion above is met on reading the diff; the full suite has no new failures.
+Pass criteria: every criterion above is met on reading the diff; the task's gate has no new failures.
+
+<!-- On a card that names a unit-tier command, in place of the two lines above: -->
+
+Use the unit-tier command from `project.md` `Unit-tier command:`.
+
+Pass criteria: every criterion above is met on reading the diff; the unit tier has no new failures.
 
 <!-- The already-green shape — an ordinary task block whose `#### Implement` reads: -->
 
@@ -159,10 +169,12 @@ Reason: <the earlier change unit, and the `Deferred:` task in its closing marker
 
 #### Invariant gate (no new tests — the existing suite is the characterization contract)
 
-- Full existing suite green: `<test command from project.md>`.
+- Existing tests green: `<the narrowed command, or the test ids, that reach the moved code>` — never the card's whole `Test command:`.
 - Red at baseline: `<test id>` — only a test `change_spec.md` names as red before the change, because this change repairs what it checks; one line each, verbatim from the spec. Omit the line when the spec names none. It must be red before the move and green after.
 - Public surface identical: every symbol importable before the move is importable after, same signature.
 - A red existing test is a **reclassification event** — STOP and surface; never edit the test to pass.
+<!-- On a card that names a unit-tier command, in place of the `Existing tests green:` bullet: -->
+- Unit tier green: the card's `Unit-tier command:`, `<the command it names>`.
 
 #### Implement
 
@@ -170,7 +182,11 @@ Restructure per the §3 Layout Plan; move tests to mirror only where they refere
 
 #### Verification gate
 
-Run `<test command>`. Pass: the entire existing suite passes unchanged; no public symbol dropped from any `__init__.py`.
+Run `<the narrowed command, or the test ids, that reach the moved code>` — never the card's whole `Test command:`. Pass: those tests pass unchanged; no public symbol dropped from any `__init__.py`.
+
+<!-- On a card that names a unit-tier command, in place of the line above: -->
+
+Run the card's `Unit-tier command:`, `<the command it names>`. Pass: the unit tier passes unchanged; no public symbol dropped from any `__init__.py`.
 
 <!-- The preserving shape on a product with no code (`Behaviour: preserving`, card `Test command: none`) — <CORE>/doctrine/flow/change_classification.md § A product with no code. One task covers every document a moved statement leaves or enters; a reword confined to one document is a task of its own. -->
 

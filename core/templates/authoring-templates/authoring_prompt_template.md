@@ -1,5 +1,5 @@
 ---
-version: "1.1.2"
+version: "1.1.3"
 ---
 <!-- The version above is template-file metadata; it is not copied into the authored prompt. Nor is
      any comment block in this file. An authoring prompt carries no HTML comments of its own: the
@@ -18,10 +18,9 @@ version: "1.1.2"
      about a claim*, or how the run *moves files*? Thinks-about-a-claim → the authoring prompt.
      Moves-files (a posture gate, a bucket's lifecycle, paths, cycle numbering, staging, the DONE
      signal, reporting) → the skill." Apply it before writing, not after a defect.
-     CITE IT BY LINE, NOT BY SECTION. `authoring_layers.md:65` names it as
-     "`kaizen/lenses/locate_layer.md` § the boundary test"; there is no section by that name — the
-     test is a phrase inside § *Read the layer as it stood*. The content is genuinely there, so the
-     claim holds and the anchor does not, which is the near-miss the grounding rule below is about.
+     CITE IT BY LINE, NOT ONLY BY SECTION. No section is named for the test — it is a phrase inside
+     § *Read the layer as it stood*. A cite of a "boundary test" section would have its content there
+     and no anchor to reach it by, which is the near-miss the grounding rule below is about.
 
      MODEL-FACING (`<CORE>/templates/README.md` § The rule — a template's format follows its
      consumer): a person or an agent reads this file and authors a fresh prompt, so everything here

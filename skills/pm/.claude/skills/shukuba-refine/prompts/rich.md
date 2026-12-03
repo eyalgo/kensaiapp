@@ -1,5 +1,5 @@
 ---
-version: "2.28.0"
+version: "2.31.0"
 ---
 
 # shukuba-refine — the PM's review lens, after a seal or a halt
@@ -27,8 +27,9 @@ Read all of it before you move anything. Where two disagree, the earlier one win
 beats every record**: a record says what a run found when it looked; you check what is true now.
 
 1. **What the unit left.** Its `flow_findings/<step>.md`, its `code-integrity-report.md`, its
-   `security-report.md`, the developer's closing commit, any `deferred_decisions.md`, the § *Corrections owed while there* in its
-   `tl_instruction.md`, and the § *Out of Scope* in its `change_spec.md`. A shape that does not produce one of
+   `security-report.md`, the developer's closing commit, any `deferred_decisions.md`, its corrections owed (the § *Records this change makes false*
+   in its `change_design.md` when the design's `**Needs a plan:**` line reads `no`, otherwise the § *Corrections owed while there*
+   in its `tl_instruction.md`), and the § *Out of Scope* in its `change_spec.md`. A shape that does not produce one of
    these has it stated absent, and absence is information — two units running with no deferred file is
    a fact about the pipeline, not a gap in your reading.
 2. **What moved upstream.** Every document under the product's `docs/` that changed since the seed was
@@ -79,10 +80,31 @@ carries it forward.
   the product worth checking.
 - **`deferred_decisions.md`.** Each entry is a decision parked with an owner. Your question of each is
   whether it still has one.
-- **The plan's corrections owed.** A line in the shape *Owed outside this change's reach* names a
-  product record the unit made false and could not edit. Each such line is a companion item on the
-  companion that holds that record (move 5), unless the record already says what the line asks. The
-  plan's other two correction shapes name files the unit opened itself, and are not yours.
+- **The unit's corrections owed.** The source is picked by the design's plan line. The first line of
+  `change_design.md` that starts `**Needs a plan:**` decides, and so does its first word once the
+  emphasis is stripped. Only an exact `no` sends you to the design's § *Records this change makes false*.
+  A missing line, a missing design or any other word keeps you on the plan. That is the reading the
+  chain gives the line.
+  - **A design that reads `no`.** Read the design in the sealed folder for a sealed unit and off branch
+    `<key>` for a halted one. A section that carries its zero form (`None — read <records>; nothing in
+    them goes false.`) is no corrections owed; quote what the zero form says was read. A design with no
+    such heading is corrections absent, and you say the design carries no such section. Neither is a
+    halt, and neither falls back to `tl_instruction.md`. Each entry names a record and what it should say
+    once the change has landed. Judge it against the record as it now stands, on `main` for a sealed unit
+    and at the tip of `<key>` for a halted one, and put it in one of three classes: **edited by the unit**
+    (a unit commit changed the record's file and the record now says the correction; name the commit
+    or commits; no companion item), **already said** (the record now says the correction and no unit
+    commit changed its file; no companion item), or **owed outside this change's reach** (the record does
+    not say the correction, whether or not a unit commit touched its file; a companion item on the
+    companion that holds that record, move 5). What the record now says decides between the first two
+    and the third. A touched file never discharges an entry. Read "changed the record's file" off the
+    unit's commits from the source table's *The unit's commits* row, run with `-- <the record's path>`.
+    Where that row is stated absent, no commit changed the file.
+  - **Any other unit.** A line in the plan's shape *Owed outside this change's reach* names a
+    product record the unit made false and could not edit. Each such line is a companion item on the
+    companion that holds that record (move 5), unless the record already says what the line asks. The
+    plan's other two correction shapes name files the unit opened itself, and are not yours. An absent
+    plan or section is stated absent and is never a halt.
 - **The `Deferred:` lines.** A line of the developer's closing commit body that **begins** `Deferred:`
   is a task the run could not land, and it names the record whose owner can make the fix. A line that
   only mentions `Deferred:` in the middle is not one. Judge each line on its own: each gets its own
@@ -369,10 +391,27 @@ path names a pin that is pruned or the host's absolute path:
 | drop a seed | you recommend one killed | Principal PM | none — decided by `nemawashi-refine` after the seed's retire, which runs the drop itself |
 | cut a seed | you recommend one | Principal PM | none — answered by `nemawashi-refine` after the seed's retire, which writes new product work onto the product's documents for `seeds-from-product-docs` to cut, and cuts work no document should state through `seeds-from-idea` |
 | route across projects | you recommend one | Principal PM | none — a `principal-pm:` session, on that recommendation |
+| re-run the card | the unit landed on `main` a test file in a folder the project card's `Test command:` runs nothing over | Principal PM | none — `<CORE>/launchers/product-card/launcher.sh <project>`, which adds that run to the card |
 | pick a seed | the seedbed root is empty after this run and no retire is owed — at a retire the Principal PM's `nemawashi-refine` re-reads the pool and names the pick | PM | `<CORE>/launchers/skill/launcher.sh seed-pick <project>` |
 | cut the route | a pick above is owed, or the active seed has no station checklist | PM | `<CORE>/launchers/skill/launcher.sh stations-from-seed <project>` |
 | walk the next change | an active seed has an unticked station that can be walked where it stands (shape 6), or you routed a `Deferred:` line to (a) or (b) | owner | `<CORE>/launchers/walk/launcher.sh <project>` |
-| the owner's act | the next station to walk is one only the owner walks — the open one, or the next unticked one once a close above lands — or one whose bar two refines have re-aimed since the owner was last asked | owner | none — walk that station yourself, then resume with `<CORE>/launchers/build-idea/launcher.sh <project>` |
+| the owner's act | the next station to walk is one only the owner walks — the open one, or the next unticked one once a close above lands — or one whose bar two refines have re-aimed since the owner was last asked, or one whose change is walked first and whose rest only the owner walks (written after that walk's row) | owner | none — walk that station yourself, then resume with `<CORE>/launchers/build-idea/launcher.sh <project>` |
+
+**A test layer the card's gate leaves out goes back on the card when its first test lands.** The
+card's `Test command:` leaves out a run over a folder that holds no test yet, an end-to-end suite
+the NFDR names being the usual case, and the card's commit names each run it left out
+(`<CORE>/../skills/interactive-product/.claude/skills/product-card/prompts/rich.md` § `Test command:`).
+Read the test files the unit's merge added to the product (SKILL.md Step 3) for one in a folder that
+no run in the card's `Test command:` covers. A test file is one the runner collects by its own naming
+rule, which the language's testing guidance states, so a helper or a fixture beside the tests is not
+one. A run covers a folder when the command names it or a folder above it, or when the runner's
+config points the run there. A halted unit landed nothing on `main`, so it owes no row. The row is
+owed on every refine that finds such a file, so it is named again until the card's gate covers the
+folder. Each such folder owes one `re-run the card` row, whichever seed the unit
+walked, so a layer written by a seed cut from an idea goes back on the card the same way. Its From
+points at the `## Considered, not moved` row that names the folder and the test file. Its After is
+`—`: the queue starts no run for it and the next change does not wait on it, so until the Principal
+PM runs it the layer's tests run outside the gate, and the owner reads that in the row.
 
 `<station>` is the open station's dated stem — its file name at the shukuba root, without `.md`.
 The close acts on the station its row names, and `shukuba-retire` refuses one that is not open
@@ -395,8 +434,13 @@ station reads a document the sweep may move — then the change names the sweep'
 A station only the owner walks is its own row, `the owner's act`, and no `walk the next change` row
 is written for it. The owner's-act row names the close's row when a close is owed. A row that needs
 that station walked first — the next change after it, or a retire when it was the last station —
-names the owner's-act row. `build-idea` stops at the owner's act and starts no `walk` beside
-it; it runs the rows that name it only once the owner resumes it.
+names the owner's-act row. `build-idea` stops at the owner's act. It starts no `walk` beside it,
+unless the owner's-act row names that walk's row in its After, and it runs the rows that name it
+only once the owner resumes it.
+A station whose change can be walked where it stands first (shape 6), with the part only the owner
+walks after it, gets both rows: the `walk the next change` row, and the owner's-act row naming that
+walk's row in its After. `build-idea` starts the walk, and the refine after that change names the
+owner's act again.
 **A station whose bar two refines have re-aimed since the owner was last asked goes to the owner.** A **re-aim** is a refine run's
 change to what a station's reached-when requires: a line rewritten, replaced, added or removed, by
 move 2 on the station or by move 1 on the seed's line for it. Renaming a pointer to the same thing is

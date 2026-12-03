@@ -1,5 +1,5 @@
 ---
-version: "1.13.2"
+version: "1.15.1"
 ---
 
 # Authoring the machinery
@@ -24,6 +24,10 @@ The machinery instance of `governance/single_source.md`, which owns why a copy d
 Exactly one is the load-bearing half: a carrier pointing at two must say which governs where they
 disagree, and saying that is teaching.
 
+A `SKILL.md` with one prompt per phase is the one carrier that names several prompt files, and it meets
+the rule because together they are one body, partitioned by phase (§ *The carriers*, **The skill and
+its prompt**).
+
 ## Why a teaching carrier fails harder than a copy elsewhere
 
 - **Stamped** — agent bodies are substitution-identical (`agent_template.md:12-15`), so a sentence
@@ -43,7 +47,7 @@ disagree, and saying that is teaching.
 | `skills/<role>/.claude/agents/<role>.md` | the loader stack | `adding_a_role.md` § Step 4, and `agent_template.md`'s block |
 | `skills/interactive/.claude/agents/delegate.md` | `<CORE>/roles/delegate_contract.md` | declared both sides, at `delegate.md`'s body and `delegate_contract.md`'s opening |
 | `system/loaders/<role>.md` | `<CORE>/roles/loaders/<role_file>_global.md` | `adding_a_role.md` § Step 3, and `overlay_template.md`'s block |
-| `.claude/skills/<name>/SKILL.md` | the skill's own `prompts/<name>.md` (`rich.md` for an authoring body), `<CORE>/prompts/<name>.md` when more than one skill reads it, or `.claude/workflows/<name>.js` | below |
+| `.claude/skills/<name>/SKILL.md` | the skill's own `prompts/<name>.md` (`rich.md` for an authoring body), one prompt per phase there that together are its one body, `<CORE>/prompts/<name>.md` when more than one skill reads it (one exception, `kensaiapp_structure.md` § Prompts layer), or `.claude/workflows/<name>.js` | below |
 | `<CORE>/launchers/<name>/launcher.sh` | the skill, lens, or `.claude/workflows/<name>.js` it invokes | below |
 
 Ownership is **declared** on both sides, never inferred — `single_source.md:15-17` makes the
@@ -76,6 +80,14 @@ which states it as the boundary test — applied here before writing rather than
 Not every skill earns a prompt: the trigger is the change-rate mechanism above, not size.
 *Tell:* a numbered principle or quality bar in a SKILL.md.
 
+**One prompt per phase** is a shape the skill's prompts may take. The phase prompts are the skill's one
+body, partitioned by phase: every piece of its thinking sits in exactly one of them, and the routing
+section of its `SKILL.md` declares which prompt holds which phase. That is how such a `SKILL.md` meets
+§ *The rule*'s exactly one body. Where `SKILL.md` and a prompt disagree, the boundary above decides:
+`SKILL.md` governs orchestration (posture, file loop, commit mechanics and routing), and the prompt
+governs thinking. Two prompts that disagree are a defect of the split, to be fixed rather than ruled
+on; until it is fixed, the prompt the routing section names for the phase the run is in governs.
+
 **The launcher** — hands the run what only the launcher knows: which skill or lens, which file, which
 version, which of N parallel readers, where to write. Never the method. **Not a length rule:**
 `skills/cdo/.claude/skills/product-design/launcher.md`'s `**Prompt:**` sends one line, while
@@ -86,7 +98,7 @@ Fan-out shape is the launcher's own, because only the thing that spawned N reade
 
 **The workflow** — a saved Workflow script is a **body**, never a carrier, and that is the answer to
 the question its shape invites. It looks like a carrier: `meta` is a read-first metadata block, the same
-shape `agent_template.md`'s `description` has. It is not one. A carrier's whole reason is `:33-35` —
+shape `agent_template.md`'s `description` has. It is not one. A carrier's whole reason is `:37-39` —
 mechanics and authoring content change at different rates, so they live in different files — and `meta`
 points at nothing outside its own file. It is the harness's routing key
 (`kensaiapp_structure.md` § Workflows), not a second layer.
@@ -165,6 +177,23 @@ the wait is the check.
 The gate reads the same in every skill that has one — halt at once, say the posture is wrong, and
 name the way in — and the seat's loader names the skill back, so the pair is declared on both sides
 the way § *The rule* requires of any carrier.
+
+**A launched run's seat is read, never judged.** The launcher already chose the seat when it chose
+the agent, and the agent runner stamps it on the run (`<CORE>/tools/agent_run.py`, `stamp_seat`). So
+every gate's first move is `"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" <seat>`, written as
+the opening paragraph of the skill's `## Posture`. Exit 0 passes the gate and exit 1 halts it,
+whatever the run believes about itself. Only exit 2, a run no launcher stamped, leaves the posture to
+the model's judgment: a session the owner opened under a `<role>:` prefix, or a subagent such a
+session started. A gate a second seat may also pass names both, as the Scrum Master's station close
+names the PM, whose park closes a station it finds reached. The stamp is never inherited by a run
+started apart, but a subagent shares its run's commands and so its stamp: a launched run reaches
+another seat by launching it, not by starting its subagent. `<CORE>/tools/test_seat.py` holds every
+gate to that paragraph.
+
+**Codified 2026-11-19, off a halt nothing caused.** A seed-retire run on a small model, started as
+the Scrum Master by the launcher, judged its own posture and decided it was not the Scrum Master.
+Its input matched, word for word, a run that had passed the same gate seven hours earlier. A
+question the launcher has already answered is not put to the model again.
 
 **Codified 2026-09-06, off a case that crossed the line mid-life.** `tobiishi-open` carried a soft
 nudge — *"note it and continue"* — for as long as it ended in an owner pick. The day its primary

@@ -1,5 +1,5 @@
 ---
-version: "4.16.0"
+version: "5.1.0"
 ---
 
 # Setting up a project
@@ -8,9 +8,9 @@ version: "4.16.0"
 steer. It is **one setup step, then the journey**: a scaffold that creates the project folder
 **and** the 根回し Nemawashi seed carrying the definition the card's `Definition:` names — none
 under `none` (§ *The flow at a glance*, the table under it) — and that is the whole of
-setup. The PRD, the finish line, and the technical requirements (SRS, then SDD) are **stations** the
-journey walks, not setup steps. The rest of the chain (Delivery Plan, and the derived FDR /
-ADR / NFDR) is the wider `product-definition` tier; the full direction + ownership model lives
+setup. The PRD, the finish line, the technical requirements (SRS, then SDD) and, where the card's
+`Definition:` is `full`, the FDR, the ADR and the NFDR are **stations** the journey walks, not setup
+steps. The rest of the chain (the Delivery Plan) is the wider `product-definition` tier; the full direction + ownership model lives
 in `core/docs/michi_agari.md`.*
 
 **What this file owns.** The **sequence a product is defined by** — its stations, in order, with
@@ -55,6 +55,8 @@ stations, one at a time.
 | 4 ↳ | Verbal language | `product-content` | Content Manager | `<product>/docs/CONTENT.md` | `UXD.md` |
 | 4 ↳ | design run | — | owner (Claude Design) | the generated design system | the experience documents (any subset) |
 | 5 | SDD | `product-sdd` | CTO | `<product>/docs/SDD.md` | `SRS.md` + `UXD.md` |
+| 6 | FDR | `product-fdr` | Principal PM | `<product>/docs/fdr.md` | `PRD.md` + `SDD.md` |
+| 7 | ADR + NFDR | `product-architecture` | Principal Architect | `<product>/docs/adr/` + `<product>/docs/nfdr.md` | `fdr.md` + `SDD.md` |
 
 **Main input** names what a station is written *from* — not everything its skill opens.
 
@@ -63,7 +65,7 @@ stamped to match:
 
 | `Definition:` | What is walked | Setup seed | Which `Type:` takes it |
 |---|---|---|---|
-| `full` | every station above | `setup_seed_template.md` — stations 1 to 5 | software only |
+| `full` | every station above | `setup_seed_template.md` — stations 1 to 7 | software only |
 | `prd-and-finish-line` | stations 1 and 2, the PRD and the finish line, and nothing after | `setup_seed_prd_and_finish_line_template.md` — stations 1 and 2 | software or no-code |
 | `none` | no station — the product is not defined in documents | none: the seedbed starts empty | software or no-code |
 
@@ -86,7 +88,8 @@ skills are not alike in what they read beyond their main input; the `Skill` colu
 claims nothing about how each behaves.
 
 **Which of these exist today.** Every station is built and runnable, stations 1 through 4 with all
-four of EXPERIENCE's `4 ↳` runs, and **station 5 since 2026-08-26**. **Seven skills** are on disk
+four of EXPERIENCE's `4 ↳` runs, **station 5 since 2026-08-26**, and stations 6 and 7, the foundation
+step's two skills, whose state the paragraphs below record. **Seven skills** are on disk
 under `.claude/skills/`: `product-prd`, `project-finish-line`, `product-srs`, `product-uxd`,
 `product-design`, `product-content` and `product-sdd`. The design run is the one `4 ↳` with no skill of
 its own — it is the owner's handoff out to Claude Design and back, which is why its `Skill` cell is
@@ -103,7 +106,7 @@ its own — it is the owner's handoff out to Claude Design and back, which is wh
 FDR's producer, gates to **Principal PM** posture, and declares its launch in its own `launcher.md` —
 that half of the step is a stack like the definition skills above.
 `product-architecture` is on disk and produces both records, gates to **Principal Architect**
-posture, and reads the SRS, the SDD and the FDR. The **Principal Architect is wired** as of
+posture, and reads the FDR, plus the SRS and the SDD where they exist. The **Principal Architect is wired** as of
 2026-08-30 — a posture body at `<CORE>/roles/loaders/principal_architect_global.md`, the instance
 overlay `system/loaders/principal_architect.md`, `skills/principal-architect/.claude/agents/principal-architect.md`, and a `principal-architect:` loader-map row. (Its tier row in
 `<CORE>/doctrine/governance/model_assignment.md` was retired with every other slot pin on 2026-09-29.)
@@ -166,15 +169,16 @@ Nothing about the product's *content* is decided here — that's what the seed's
 skills, `project-setup` wraps this step and the first two stations into one conversation: it
 interviews the owner in plain words — including how much is written down first, which becomes the
 card's `Definition:` — runs `project-stamp`'s script, writes the answers as round 0 of
-the PRD's and the finish line's companions, and starts `core/launchers/prd-and-finish-line/`, which writes the documents of stations 1 and 2 — the PRD,
-then the finish line. Under `none` it writes no companion and starts nothing. The documents are the same;
+the PRD's and the finish line's companions, and starts the walk the chosen definition names. Under
+`full` that is `core/launchers/product-docs/`, which writes the PRD, then the finish line, and goes
+straight on through the rest of the definition to the NFDR with no stop between. Under
+`prd-and-finish-line` it is `core/launchers/prd-and-finish-line/`, which writes the PRD and the
+finish line and stops. Under `none` it writes no companion and starts nothing. The documents are the same;
 only who types the commands changes.
 
 ## Then the journey — walk the setup seed's stations
 
-The seed arrives with every station **unwalked** — `[ ]`, no 宿場 Shukuba opened. Walking a station
-is a separate act: it materializes as the single active Shukuba, one at a time; when its
-reached-when is met the Shukuba file moves to `shukuba/trail/` and the item is checked.
+The seed arrives with every station unticked, `[ ]`. Its stations are not walked as 宿場 Shukuba stations, and no Shukuba is opened for a definition document. The definition chain, `core/tools/chain.py`, keeps the checklist true to what is on disk instead. Each time a document's cycle ends, the chain re-checks the whole seed and sets each station's line from the disk, ticking a line or un-ticking it. A line reads `[x]` when its document is present with no companion open-issues file, and `[ ]` otherwise. A walk started again by hand re-checks the seed too, before it launches anything. The **EXPERIENCE** line follows its document lines: it reads `[x]` when the UXD's, the design language's and the verbal language's lines all do. The chain writes the **design run** line ticked, because the setup does not wait on the design run. A line the owner edited so that it no longer starts with its box and the bold name it was stamped with is left as it is. The chain commits the seed when only its boxes have changed, and tells the owner when it cannot. When a walk ends with every line of the seed ticked, the design run line not counted, and the seed committed as it reads on disk, the chain starts the Scrum Master's `nemawashi-retire` for the project, once, with `core/launchers/skill/launcher.sh nemawashi-retire <project>` from the instance root. A re-check during the walk starts nothing, even one that finds every line ticked. The chain only starts that run. Moving the finished seed to `journey/nemawashi/trail/` stays `nemawashi-retire`'s, and the run's own gates may still halt it. When the start fails, the chain tells the owner once and does not try again, and the same command starts the run by hand.
 
 - **product-prd** — author the PRD, the product source of truth: what the product is, who
   it's for, the problem it removes, what success looks like, what's out of scope. Lands at
@@ -213,6 +217,14 @@ reached-when is met the Shukuba file moves to `shukuba/trail/` and the item is c
   item carrying that seat's `Seat:` — and are folded in on the skill's next round, the way a
   `product-srs` resume folds an answered companion. Its launch is the skill launcher:
   `core/launchers/skill/launcher.sh product-sdd <project> [--dry-run] [--keep-awake]`.
+- **product-fdr** — author the FDR, the behaviour every later change is built against, after the
+  SDD has settled. Lands at `<product>/docs/fdr.md` (Principal PM posture). Launcher:
+  `core/launchers/skill/launcher.sh product-fdr <project>`.
+- **product-architecture** — author the decision records and the NFDR off the settled FDR. Lands at
+  `<product>/docs/adr/` and `<product>/docs/nfdr.md` (Principal Architect posture). Launcher:
+  `core/launchers/skill/launcher.sh product-architecture <project>`.
+
+What each of the two is written from is § *The foundation step*'s.
 
 **Ordering — declare the finish line first.** Walk `project-finish-line` before `product-srs`. Strictly,
 neither *gates* the other — both need only the settled PRD — but they are not interchangeable
@@ -330,12 +342,10 @@ rather than restating it (`<CORE>/doctrine/governance/single_source.md`).
 
 ## After setup
 
-The `full` setup seed ends at the SDD, the `prd-and-finish-line` one at the finish line. When its stations are
-all checked the seed is **finished**:
-move it to `journey/nemawashi/trail/` (skill: `nemawashi-retire`). From there the chain
-continues by fresh seeds — for a `full` product, the Principal PM's Delivery Plan feeds them into the Nemawashi,
-and the derived FDR / ADR / NFDR follow. See `core/docs/michi_agari.md` § "Who owns each
-step".
+The `full` setup seed ends at the NFDR, the `prd-and-finish-line` one at the finish line. When its
+stations are all checked the seed is **finished**. When a walk of the definition chain ends with the seed finished and committed, the chain starts the Scrum Master's `nemawashi-retire`, and that run moves the seed to `journey/nemawashi/trail/` (§ *Then the journey — walk the setup seed's stations*). From there the work
+continues by fresh seeds — for a `full` product, the Principal PM's Delivery Plan feeds them into the Nemawashi.
+Where a product that is not `full` gets its FDR, ADR and NFDR is § *The foundation step*'s. See `core/docs/michi_agari.md` § "Who owns each step".
 
 ### The foundation step — the FDR, the ADR and the NFDR
 
@@ -355,19 +365,37 @@ stack's SRS, which is the CTO's and sits upstream of all three of these; the col
 industry's name, not in our sequence. A run authoring an FDR may draw on either as prior art for what
 belongs in one.
 
-**Where ours differs from the FRD is placement**, and only that: the FRD is written before design, and
-this is written after the SDD, for the reason § *Why it waits for the SDD* gives below.
+**Where ours differs from the FRD is placement**, and only that: the FRD is written before design, and, where the product has an SDD, this is written after it, for the reason § *Why it waits for the
+SDD* gives below.
 
-**A seed of its own, one per product**, when the sequence above has settled. Not a station
-on the setup seed, which ends at the SDD; and not a station on a cut seed, which *needs* these three
-records rather than producing them. The **Principal PM** seeds it — § *The FDR* in
-`<CORE>/roles/loaders/principal_pm_global.md` makes that seat the FDR's author.
+**Where the three records are written is the card's `Definition:`**, and no seed is ever cut for
+them (the owner, 2026-11-26). They are never a station on a cut seed, which *needs* these records rather than producing them.
+
+| `Definition:` | Where they are written |
+|---|---|
+| `full` | on the setup seed, as its stations 6 and 7 (§ *The flow at a glance*): the `product-docs` walk writes them after the SDD and the chain ticks them like every other station |
+| `prd-and-finish-line` or `none` | after project setup — **in conversation**, or with the open questions self-answered, as the owner decides |
+
+**In conversation** means an interactive session the owner opens in the record's seat —
+`principal-pm:` for the FDR, then `principal-architect:` for the ADR and the NFDR. The session starts
+the record's skill through its launcher, as § *How the definition skills run* has every definition
+skill started. The skill is unchanged: it drafts the whole record and leaves what it cannot settle in
+its open-issues file. The owner answers those items in the same session, through `companion-answer`,
+and the session starts the launcher again until the file is gone.
+
+**The conversation is the owner's choice, not a requirement** (the owner, 2026-11-26: "i said
+**may**"). The owner may instead have a round's open-issues file **self-answered**, its items decided
+with nobody in the room, by `core/launchers/companion-self-answer/launcher.sh <project> fdr` for the
+FDR and `core/launchers/companion-self-answer/launcher.sh <project> architecture` for the ADR and the
+NFDR, then start the record's launcher again. A self-answer round leaves open every item it sends
+back as the owner's, so the file is not gone until the owner answers those, through
+`companion-answer`. Either way, no seed, no station and no walk carries the record.
 
 | Record | Role | Skill | Written from |
 |---|---|---|---|
-| `<product>/docs/fdr.md` | **Principal PM** | `product-fdr` | the PRD, the SRS and the SDD |
-| `<product>/docs/adr/` | **Principal Architect** | `product-architecture` | the SRS and the SDD |
-| `<product>/docs/nfdr.md` | **Principal Architect** | `product-architecture` | the SRS, the SDD, the FDR and the ADR |
+| `<product>/docs/fdr.md` | **Principal PM** | `product-fdr` | the PRD, the finish line and the material the card's `Source material:` line names, and the SRS and the SDD where present |
+| `<product>/docs/adr/` | **Principal Architect** | `product-architecture` | the FDR, the PRD, the finish line and the material the card's `Source material:` line names, and the SRS and the SDD where present |
+| `<product>/docs/nfdr.md` | **Principal Architect** | `product-architecture` | the PRD, the finish line and the material the card's `Source material:` line names, the SRS and the SDD where present, the FDR and the ADR |
 
 The derivations are the table's own — each record's **Written from** column above states them. One skill
 produces two of the records, which is why the ADR and NFDR rows name the same one.
@@ -382,9 +410,14 @@ invisible by passing. The FDR's stack is the definition tier's shape: a thin ski
 `<CORE>/templates/product-templates/`, and a launcher.
 
 **Why it waits for the SDD.** These three records lock what every later change is built against —
-behaviour, structure, and the quality constraints. What they lock cannot be settled before the
-architecture is, so a foundation written earlier is written with the least information the product
-will ever have. That is the same reason the sequence above puts the SDD last.
+behaviour, structure, and the quality constraints. For a product that has an SDD, what they lock
+cannot be settled before the architecture is, so a foundation written earlier is written with the
+least information the product will ever have. That is why the setup seed puts them after the
+SDD. That wait applies only where the card's `Definition:` is `full`. Where it is not `full`,
+none of the FDR, the ADR and the NFDR waits for the SDD: all three are written from the PRD, the
+finish line and the material the card's `Source material:` line names, and they are not narrowed to a
+design. A decisions document a rule traces to is written as part of the run that needs it, in
+conversation or self-answered, as the owner decides.
 
 Whether each of these runs today is § *Which of these exist today*'s, as it is for every other
 station.
@@ -397,7 +430,7 @@ station.
 | Define the product | walk the seed's station 1: `core/launchers/skill/launcher.sh product-prd <project>` → `<product>/docs/PRD.md` |
 | Know which skill produces which file | the table in § "The flow at a glance" |
 | Know what to do next | read the setup seed's checklist — the first unchecked station |
-| Walk the journey | open each seed station as the single active 宿場 Shukuba, one at a time |
+| Walk the journey | run the launcher the card's `Definition:` names, `core/launchers/product-docs/` or `core/launchers/prd-and-finish-line/`. The definition chain ticks each station's line as its document settles, and no 宿場 Shukuba is opened |
 | Run a definition skill | its launcher, re-run as Round #N until its open-issues file is gone |
 | Keep what a PRD round deferred | seed it as its own file in the same seedbed |
 | Understand the full direction + ownership model | `core/docs/michi_agari.md` |

@@ -2,6 +2,7 @@
 #
 # launcher.sh (launch-eval-fix) — deterministic, pollution-proof launcher for the eval-fix pass.
 #
+# Version: 1.13.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.13.1 — launchers run on the locked Python
 # Version: 1.13.0 — the other six launchers run on the package's turn-on
 # Version: 1.12.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -277,6 +278,8 @@ echo "Launching eval-fix pass for '$skill' over iteration-$settled (background)�
 # inherited descriptor, so a pipe capture would block this launcher for the whole run it just
 # backgrounded. That is the one thing every launcher here promises not to do.
 launch_log="$(mktemp "${TMPDIR:-/tmp}/kensaiapp-launch-out.XXXXXX")"
+# A seat rides the run's own settings (agent_run.stamp_seat); this launcher's own is never handed on.
+unset KENSAIAPP_SEAT
 "$@" >"$launch_log" 2>&1
 launch_out="$(cat "$launch_log")"
 rm -f "$launch_log"

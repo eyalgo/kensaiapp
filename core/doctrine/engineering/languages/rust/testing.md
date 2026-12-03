@@ -1,5 +1,5 @@
 ---
-version: "1.1.1"
+version: "1.4.1"
 ---
 
 # Rust — testing
@@ -21,25 +21,46 @@ five layers.
 
 | Layer | Tool | Location | Run command |
 |---|---|---|---|
-| 1 — Unit | `cargo test` | `#[cfg(test)] mod tests` inside the module's own file | `cargo test --locked -p <library-crate>` |
+| 1 — Unit | `cargo test` | `#[cfg(test)] mod tests` inside the module's own file | `cargo test --locked --workspace --lib` |
 | 2 — Integration | `cargo test` | `tests/<area>.rs` in the library crate | `cargo test --locked -p <library-crate> --test <area>` |
 | 3 — Application | `cargo test` | `tests/<use_case>.rs` in the library crate | `cargo test --locked -p <library-crate> --test <use_case>` |
 | 4 — UI | none — see below | — | — |
 | 5 — End-to-end | `cargo test` driving the built executable | `tests/<flow>.rs` in the binary crate | `cargo test --locked -p <binary-crate> --test <flow>` |
 
 **The crate is what separates layer 5 from the rest, and `layout.md` already drew that line.** Layers
-1 to 3 live in the library crate and layer 5 lives in the binary crate, so `-p <library-crate>` is the
-layers-1-to-3 suite and layer 5 has a command of its own. That is how a Rust product satisfies
-`testing_doctrine.md`'s "Layer 5 runs separately" — end-to-end tests are "not part of the layers 1–4
-suite" — without a second runner or a naming convention to remember. `cargo test --workspace
---locked` runs every layer at once and is the release-time run rather than the change-time one.
+1 to 3 live in the library crate and layer 5 lives in the binary crate, so
+`cargo test --locked -p <library-crate>` is the layers-1-to-3 command, and layer 5 has a command of its
+own, the binary crate's `--test <flow>`. Layer 1 has the unit command below as well, which runs
+that layer alone. Layer 5's own command is how a Rust product satisfies `testing_doctrine.md`'s
+"Layer 5 runs separately" — end-to-end tests are "not part of the layers 1–4 suite" — without a
+second runner or a naming convention to remember. `cargo test --workspace --locked` runs every layer
+at once and is the release-time run rather than the change-time one.
+
+**A product's unit tier is the `#[cfg(test)] mod tests` in the module files of each library crate's
+`src/`, and one command runs it alone: `cargo test --locked --workspace --lib`.** It is run from the
+product root and names no crate, so it is written as given. `--lib` is "Test the package's library",
+and "Passing target selection flags will test only the specified targets"
+(https://doc.rust-lang.org/cargo/commands/cargo-test.html), so with `--workspace` the command tests
+each member's library and no other target. The logic is in the library because `layout.md` § *Logic
+lives in a library crate, and the binary is thin* puts it there and leaves `src/main.rs` the
+composition root, so a test written in a binary target is no part of this tier. The command's
+contract:
+
+- It exits `0` when every unit test passes.
+- It names each unit test it ran, with libtest's own `ok` or `FAILED` mark beside it.
+- It exits non-zero when a unit test fails, and names that test with the `FAILED` mark.
+- No test in `tests/` and no doc test is run or named.
 
 `--locked` is on every command for the reason `quality_gates.md` § Types — the compiler gives: a run
 allowed to re-resolve dependencies is a run against a tree nobody reviewed.
 
+`testing_doctrine.md` § *A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit* gives a test at layer 2 or 5 no deadline but the suite's one hang limit, set once for the whole suite. `cargo test`, which runs layers 2 and 5, cannot set a hang limit on the stable toolchain, where its `--ensure-time` flag is refused as "only accepted on the nightly compiler with -Z unstable-options" (measured 2026-11-24 with cargo 1.98.0). What stands in for it is the notice of libtest, the test harness `cargo test` runs, which a test still running after 60 seconds prints as "has been running for over 60 seconds" while the test goes on (the same measurement, where a test that slept past that point printed the notice and passed). The notice names the hanging test and stops nothing, so a hang lasts until whatever started `cargo test` stops it.
+
+Tier folders: none of the three tiers follows the folders. Layer 1 sits in `#[cfg(test)] mod tests` inside a module file of a library crate, where the unit command `cargo test --locked --workspace --lib` runs it, because unit tests go "in the src directory in each file with the code that they're testing" (https://doc.rust-lang.org/book/ch11-03-test-organization.html). Layer 2 sits in `tests/<area>.rs` in the library crate, and layer 5 in `tests/<flow>.rs` in the binary crate, because files in subdirectories of `tests/` "don't get compiled as separate crates" (same page), so a `tests/integration/` or `tests/e2e/` folder would hold no test crate. The crate, not a folder, is what separates layer 5 from layer 2, as "The crate is what separates layer 5 from the rest" says above.
+
 ## The rules that make that table work
 
-- **Layer 1 lives beside the code and may reach private items.** Unit tests are "Located in the _src_
+- **Layer 1 lives beside the code and may reach private items.** Unit tests go "in the src
   directory in each file with the code that they're testing", they "can test private interfaces",
   and the `#[cfg(test)]` annotation "tells Rust to compile and run the test code only when you run
   `cargo test`, not when you run `cargo build`"
@@ -80,14 +101,28 @@ allowed to re-resolve dependencies is a run against a tree nobody reviewed.
   otherwise.
 - **What is mocked is `testing_doctrine.md`'s table, and the seam is a trait.** The subject stays
   real; the collaborator arrives through the trait `conventions.md` requires, and the test hands it a
-  struct implementing that trait. The doctrine's own words for what this is protecting: "A test hands
+  struct implementing that trait. That struct is `mockall`'s checked mock (`testing_doctrine.md` §
+  Below end-to-end, a test's double is the language's checked library mock). `#[automock]` on the
+  port trait generates `Mock<Trait>`, a struct implementing the trait, and the compile refuses a
+  call to a method the trait lacks and a call with an argument the method does not take (measured
+  2026-11-18 with `mockall` 0.15.0, under `cargo test`). `std` has no mock, so the packet names a
+  crate rather than leaving each product to write every double by hand. The attribute sits on the
+  port trait itself, under the condition the `fakes` module below uses,
+  `#[cfg_attr(any(test, feature = "testing"), mockall::automock)]`, so the module's own unit tests
+  and the `tests/` files reach `Mock<Trait>` while a release build carries neither the mock nor the
+  crate. `mockall` is therefore an optional dependency of the library crate, enabled by its
+  `testing` feature, and not a dev-dependency, because the attribute sits in the library's own
+  code. A test imports the mock from the crate as it imports the trait: for a port trait named
+  `Files`, `use <crate>::MockFiles;`. A test states what each call must receive and what it returns
+  through the mock's `expect_<method>()`, and the mock fails the test on a call no expectation
+  matches. The doctrine's own words for what this is protecting: "A test hands
   the unit a fake through the same door production wires the real one through", and "Where the
   subject offers no door to hand a fake through, the defect is the subject's shape and not the
   test's" (`testing_doctrine.md` § Layers 1–5 — Code-Time (TDD)). **The reason to expect this rule to
   cost less in Rust than elsewhere** is that a unit constructing its own collaborator leaves a test no
   door at all, so the shape the doctrine calls a defect shows up as a test that cannot be written
   rather than as a test that quietly patches its subject.
-- **A fake is verified by a contract suite, by `testing_doctrine.md` § A fake is verified against its port's contract.** In Rust the fakes
+- **A fake is verified by a contract suite, by `testing_doctrine.md` § A fake is verified against its port's contract.** In Rust the hand-written fakes the doctrine allows
   live in the library crate as `#[cfg(any(test, feature = "testing"))] pub mod fakes`, and the crate
   names itself under `[dev-dependencies]` with `features = ["testing"]`, so the module's own unit
   tests and the `tests/` files both reach them while a release build carries none, since `testing`
@@ -99,6 +134,7 @@ allowed to re-resolve dependencies is a run against a tree nobody reviewed.
   adapter, in a directory the test makes under `std::env::temp_dir()`, and one with the fake. **Rust
   has no unit-tier sandbox:** nothing refuses a real resource in a unit test while it runs, so the
   seam and review hold the rule.
+  Can Rust's own tooling make a unit-tier guard, one that refuses a real resource in a unit test while it runs? The answer is no. Neither `cargo test` nor the standard library has a hook that refuses a real process, a network connection, a file or the clock while a test runs, and `cargo test -- --help` lists no such option (read 2026-11-24 on cargo 1.98.0). Unit tests run as threads of one test process, since tests "run in parallel using threads" (https://doc.rust-lang.org/book/ch11-02-running-tests.html), so only an operating-system sandbox around the whole run could refuse a real resource, and such a sandbox is the operating system's tooling, not Rust's.
 
 ## Doc tests sit outside the seven layers
 
@@ -109,7 +145,8 @@ the code examples in your documentation as tests!", reported under a `Doc-tests`
 These are not a layer and they do not substitute for one. They exist to keep a public item's stated
 contract honest, which is why `conventions.md` requires the example on the item rather than requiring
 the test here. A doc test that grows assertions about behaviour has become a layer-1 test written in
-the wrong place, and it moves into `#[cfg(test)] mod tests`.
+the wrong place, and it moves into `#[cfg(test)] mod tests`. The unit command above runs no doc
+test.
 
 ## Layers 6–7 — acceptance-time
 

@@ -601,10 +601,10 @@ REAL_ENGINE_TOOLS = (
     "journey_status.py",
     "reporters.py",
     "providers.py", "run_intelligence.py", "agent_run.py", "hook_wiring.py", "intelligence.py",
-    "model_assignment.py", "task_context.py", "env_file.py", "completion_shim.py", "walk_stop.py",
+    "model_assignment.py", "task_context.py", "seat.py", "seed_route.py", "env_file.py", "completion_shim.py", "walk_stop.py",
     "pin.py", "pin_run.sh", "locked_python.sh", "pin_host_changed.py", "product_checkout.py",
-    "development_path.py",
-    "record_declarations.py", "empty_home.py",
+    "development_path.py", "create_change_worktree.py",
+    "record_declarations.py", "empty_home.py", "setup_seed.py",
 )
 REMOVED_ENTRY = "pick a seed"
 PICK_ENTRY = f'build-idea."{REMOVED_ENTRY}"'
@@ -1291,7 +1291,11 @@ def test_retirement_refinement_and_the_next_seed_walk_through_real_shims(world):
     world.shim(5, "completed")
     world.wait_for_message("launched 6. cut the route")
     assert world.launched()[-1].split("|")[1] == f"stations-from-seed {PROJECT}"
+    # What `stations-from-seed` leaves: the route, marked by `seed_route.py mark`.
     picked.write_text("# next seed\n## Stations\n- [ ] build the next thing\n")
+    subprocess.run([str(world.core / "tools" / "locked_python.sh"),
+                    str(world.core / "tools" / "seed_route.py"), "mark", str(picked)],
+                   check=True, capture_output=True)
     commit_journey("cut the route")
     world.shim(6, "completed")
     world.wait_for(lambda state: state["ended"] == "handed-off", "the next change")
@@ -1786,7 +1790,7 @@ def test_a_dry_run_on_an_unchanged_host_inherits_and_makes_no_pin(git_host):
 def test_renewed_pin_supplies_native_codex_skill_path_to_next_launcher(git_host):
     """A build-idea renewal must reach native selection, not only the engine's core-dir."""
     for name in ('agent_run.py', 'hook_wiring.py', 'codex_skill_run.py', 'model_assignment.py',
-                 'task_context.py', 'env_file.py', 'skill_path.py', 'detached_run.sh', 'intelligence.py',
+                 'task_context.py', 'seat.py', 'env_file.py', 'skill_path.py', 'detached_run.sh', 'intelligence.py',
                  'run_intelligence.py', 'providers.py'):
         source = _CORE / 'tools' / name
         if source.exists():

@@ -1,15 +1,17 @@
 # product-architecture
 
-A product's design settles in the SDD, and then the reasons behind it evaporate: six months later
+A product's design settles, in its SDD where it has one, and then the reasons behind it evaporate: six months later
 nobody can say which shape was a decision and which was an accident, and nothing states what a change
 may not break. `product-architecture` is the **Principal Architect**'s tool for closing both gaps —
 the append-only decision log at `docs/adr/`, one file per architecturally significant decision plus an
 index, and the constraint set at `docs/nfdr.md`, which every later change is verified against. It
-belongs to the **foundation step**, beside the Principal PM's FDR, written from the settled SRS, SDD
-and FDR.
+belongs to the **foundation step**, beside the Principal PM's FDR, written from the FDR, and from the
+SRS, the SDD, the PRD, the finish line and the card's `Source material:` where the product has them.
 
-**It records; it does not decide.** The decisions were made in the SDD conversation, and this run
-transcribes them faithfully — a decision it judges wrong becomes a companion item routed back to the
+**Where the product has an SDD, it records and does not decide.** The decisions were made in the SDD
+conversation, and this run transcribes them faithfully. With no SDD it decides how the product is built inside and
+records that without asking, and it puts to the owner only the choices that set the product's shape or
+carry a cost, a risk or a limit they would feel. A decision it judges wrong becomes a companion item routed back to the
 seat that owns it, never a record that quietly says something else. **One run writes both records**,
 because the constraint set's entries trace to the records that run just wrote.
 
@@ -26,9 +28,13 @@ been run against a real product.
 
 ## What It Does
 
-- **Reads all three upstream documents in full** — the SRS, the SDD and the FDR — and halts naming
-  the file when one is missing at its resolved path, because every entry carries an upstream trace
-  and with a source absent there is nothing to trace to.
+- **Reads what exists.** It reads the FDR in full, and the PRD, the finish line and every folder and
+  file the card's `Source material:` line names, and the SRS and the SDD where the product has them.
+  Only a missing FDR halts it.
+- **Traces every record and entry to a document that exists.** For a product missing the SRS, the SDD
+  or both, a decision no document states goes in `docs/architecture_decisions.md`. Where the product has an SDD,
+  each entry is a choice for the owner to confirm in the companion. With no SDD, only an entry whose
+  choice is the owner's goes there.
 - **Reads an unsettled input rather than waiting for it**, and records what it read on the constraint
   set's `Inputs read:` line. No step gates on `Locked`, on `Settled`, or on the absence of any marker.
   The rule and the line's form are `<CORE>/doctrine/governance/unsettled_inputs.md`'s, for every
@@ -90,8 +96,9 @@ the decision log, the constraint set and their companion stand.
 
 ## When to Use
 
-Reach for this when **a product's foundation is being laid** — its SRS, SDD and FDR are written and
-the decisions behind the design have to be recorded and their constraints bound — or when an answered
+Reach for this when **a product's foundation is being laid** — its FDR is written, and its SRS and SDD
+where it has them, and the decisions behind the design have to be recorded or proposed and their
+constraints bound — or when an answered
 companion is waiting to be folded back in.
 
 Not for: designing the system (`product-sdd`, the CTO's), designing one change

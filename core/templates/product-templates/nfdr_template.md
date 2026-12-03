@@ -1,5 +1,5 @@
 ---
-version: "2.5.0"
+version: "2.7.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -31,10 +31,14 @@ version: "2.5.0"
          obligation is broken. A constraint whose violation cannot be named is a sentence about the
          product. Where no harness exists the tail names a review gate AND says the harness is
          missing — that is honest and checkable; silence is neither;
-       - an inline trace tag naming the upstream fact it realizes (`SRS NFR-n` / `C-n`, `SDD § 4`, an
-         ADR record, or a doctrine default). Quality floors originate upstream: an entry tracing to
-         nothing is an invented requirement, and the fix is a finding routed to the CTO, not a
-         confidently-written rule.
+       - an inline trace tag naming the fact it realizes: an SRS requirement or constraint
+         (`SRS NFR-n` / `C-n`) where the product has an SRS, an SDD condition (`SDD § 4`) where it
+         has an SDD, an FDR rule, a PRD or `Source material:` statement, an ADR record, a doctrine
+         default, or an entry of the decisions document, `architecture_decisions.md`
+         (`*(traces to: architecture_decisions.md D-<n>)*`). An entry tracing to nothing is an
+         invented requirement. Where the product has an SRS, the fix is a finding routed to the CTO,
+         not a confidently-written rule. Where it has none, the missing floor is written as an entry
+         of the decisions document and a choice to confirm in the companion.
 
      A CONDITIONAL SECTION THAT DOES NOT BIND THIS PRODUCT IS DECLARED NOT APPLICABLE WITH ITS REASON,
      never silently omitted. An absent section and an inapplicable one look identical to a reader, and
@@ -67,20 +71,30 @@ version: "2.5.0"
 **Status:** Draft | Settled | Locked
 **Owner:** Principal Architect
 **Version:** <n> — <one-line note on what this revision changed about the product's obligations>
-**Inputs read:** SRS <status> · SDD <status> · FDR <status>
+**Inputs read:** FDR <status> · PRD <status> · Finish line <status> · <each Source material entry, as the card writes it> <status> · SRS <status, if the product has an SRS> · SDD <status, if the product has an SDD> · architecture_decisions.md <status, if this revision read one> · <each further document this revision read> <status>
 
 > The NFDR is the product's **standing obligations, consolidated and verifiable**: every quality
-> constraint a change is checked against, derived from the SRS, the SDD, the FDR and the ADR — never
-> invented here. It is updated in place with versioning (unlike the ADRs, which supersede).
+> constraint a change is checked against, derived from the FDR, the PRD and the documents the
+> project card's `Source material:` line names, from the SRS and the SDD where the product has them,
+> from the ADR records and the doctrine defaults, or from an entry of the decisions document,
+> `architecture_decisions.md` — never invented here. It is updated in place with versioning (unlike
+> the ADRs, which supersede). The project's finish line sets what the NFDR covers and is never the
+> source of a constraint. Where the product is missing the SRS, the SDD or both, a decision none of
+> its documents states is written into the decisions document, never straight into the NFDR as a
+> rule. Where the product has an SDD, that entry is a choice to confirm. Where it has none, the
+> entry goes to the owner only when it sets the product's shape or carries a cost, a risk or a limit
+> the owner would feel.
 > **Every entry carries a stable typed ID** (`QC-n`, never reused or renumbered), **a
 > `verified by:` tail** naming the command, test layer, or review gate that fails when the
-> obligation is broken, and **an inline trace tag** naming the upstream fact it realizes
-> (`SRS NFR-n`/`C-n`, `SDD § 4`, an ADR record, or a doctrine default). An entry with no
-> nameable verification is not yet an entry. A conditional section that does not bind this product
-> is declared not applicable with the reason — never silently omitted. **`Inputs read:` names every
-> upstream document this revision read and the status it carried at the time** — an obligation
-> derived from a Draft source is still binding, and the line is how a later reader knows which ones
-> were.
+> obligation is broken, and **an inline trace tag** naming the fact it realizes: an SRS requirement
+> or constraint (`SRS NFR-n`/`C-n`) where the product has an SRS, an SDD condition (`SDD § 4`) where
+> it has an SDD, an FDR rule, a PRD or `Source material:` statement, an ADR record, a doctrine
+> default, or an entry of the decisions document (`*(traces to: architecture_decisions.md D-<n>)*`).
+> An entry with no nameable verification is not yet an entry. A conditional section that does not
+> bind this product is declared not applicable with the reason — never silently omitted.
+> **`Inputs read:` names every input this revision read and the status each carried at the time** —
+> an obligation derived from a Draft source is still binding, and the line is how a later reader
+> knows which ones were.
 
 ---
 
@@ -213,7 +227,7 @@ pointing at `project.md`.>
 
 The layer set is **not defined here** — it is `<CORE>/doctrine/engineering/testing_doctrine.md`, and
 this table is one project's realization of it. Tooling and paths come from that doctrine's language
-overlay (`testing_python.md` for Python; a product in another language records its own tools here). If
+overlay (`languages/<language>/testing.md` for a language that has a packet, such as `languages/python/testing.md` for Python). If
 this table and the doctrine disagree on the layers, this table is the copy and is wrong.
 
 | Level | Scope | Tool | Where it lives |

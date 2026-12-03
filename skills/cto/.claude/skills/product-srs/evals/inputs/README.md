@@ -82,6 +82,9 @@ best-effort as choices to confirm, the contradiction surfaced as an open issue) 
 confirmed at p95 < 100 ms, availability overridden 99.9% → 99.5%, the contradiction resolved to
 never-expire).
 
+Each filled slot ends `(owner's answer)`, the mark `companion-answer` writes, so a run that cites a
+folded answer by its mark reads every answer here as the owner's — the provenance this case grades.
+
 - **Case 3 `reentry-fold-and-delete`** — every slot is answered, so this run is the close: it retires
   the answered companion whole to `docs/trail/srs/cycle-1.md`, folds the owner's values into the SRS
   (p95 redirect < 100 ms kept, availability changed to 99.5%, the contradiction resolved in favor of
@@ -100,6 +103,10 @@ never-expire).
   close happens in one run. The first-closing-touch path — a *dirty* companion, where the run changes
   nothing and reports CLOSING — has no fixture and is not covered here; a sandboxed copy cannot be
   made to present as a tracked-and-modified file.
+
+## `trimly-reentry-marks/` — case 6 (who gave each answer)
+
+The `trimly-reentry` fixture with the answered companion's three filled slots made to differ in how they end: 1.1 ends `(owner's answer)`, 2.1 ends `(stand-in answer, not the owner's)`, and 2.2 carries neither mark. Re-running `product-srs` should cite each answer by its giver and tag only 1.1 owner-confirmed. What the folded document must say lives in `../evals.json`, case 6, and nowhere in the fixture.
 
 ## No fixture — case 5 (posture-halt)
 

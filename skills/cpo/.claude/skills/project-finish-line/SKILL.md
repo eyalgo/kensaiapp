@@ -4,7 +4,7 @@ description: CPO-posture skill that declares a project's finish line — the ter
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.10.0"
+  version: "2.14.0"
   created: "2026-07-04"
   category: product-definition
   tags: finish-line, cpo, project, done, declaration
@@ -26,6 +26,12 @@ terminus — the condition under which *this one product* is done.
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cpo`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CPO role required.** If invoked outside CPO posture (neither a `cpo:` session nor the `cpo`
 subagent), stop and say: *"project-finish-line requires CPO posture. Switch? (Open a session with the
@@ -189,21 +195,33 @@ the card couldn't settle. Typical items: is "done" a single terminus or a small 
 condition really terminal, or is it journey work that belongs in the Nemawashi seedbed; does a
 PRD success metric double as a terminal condition or merely track progress toward one.
 
+Raise no item of three kinds on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide. Still raise a question about what the product does for its user, where this
+step already routes it.
+
 On a re-run, copy the answered companion to `trail/finish_line/cycle-<N>.md` **before** folding, then
-rewrite the companion with only what is still unresolved — or remove it, if nothing is.
+rewrite the companion with only what is still unresolved — or remove it, if nothing is. When you fold
+it, read the ending of each filled slot and cite who gave the answer: a slot ending `(owner's answer)`
+is cited as the owner's; a slot ending `(stand-in answer, not the owner's)` is cited as the stand-in's
+answer, never as the owner's; a filled slot carrying neither mark is cited as "who gave it unknown",
+never defaulted to the owner.
 
 ### Step 3 — Commit through the builder
 
 Commit **through the one commit builder**, never a hand-written `git commit` or a spelled-out
 trailer block. Follow the shared recipe `<CORE>/doctrine/governance/commit_via_builder.md`; the
-project-finish-line specifics:
+project-finish-line specifics. Pass
+`--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap
+names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 - **Stage** `system/projects/<name>/finish_line.md`, the companion, and the trail cycle. The finish line
   always lives in the instance repo, so **`--repo .`** — never an external product repo.
 - **The closing round passes `--rm system/projects/<name>/finish_line_open_issues.md`** so the
   removal rides in the same commit as the fold.
 - **Identity — pass exactly one.** `--role CPO` (interactive `cpo:` session) or `--actor cpo`
-  (the `cpo` subagent). Both derive `Role: CPO`.
+  (the `cpo` subagent). Both derive `Role: CPO`, and either one goes with `--reasoning-effort`.
 - **`--directional`** — resolved against the project's journey (see
   `<CORE>/doctrine/governance/commit_format.md` §Directional trailer). The finish line is normally
   declared **as a station** of the project's setup seed, so there is normally an **open
@@ -219,7 +237,8 @@ project-finish-line specifics:
   --body "<what the round settled, and what it left open>" \
   --role CPO \
   --directional "Shukuba: <YYYY-MM-DD>_<slug> — progress: <how this round advances the declaration>" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 The flag forms and the staged-set guard are `<CORE>/doctrine/governance/commit_via_builder.md`'s, not

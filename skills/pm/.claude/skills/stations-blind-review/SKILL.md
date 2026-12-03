@@ -7,9 +7,10 @@ description: >-
   station whose reached-when proves it, quoting the bar's words, then names what no bar carries, what
   a bar contradicts or adds, what a fresh session cannot check, what cannot be met where it stands in
   the order, and what a divergence line claims that its station does not say. It edits no journey
-  file; it writes one review in the project's docs/ and commits it. Requires PM posture and halts
-  outside a pm session or the pm subagent. Use right after stations-from-seed has cut or re-cut a
-  route, and before the first station of that route opens.
+  file; it writes one review in the project's docs/, with a Findings line that counts what it raised,
+  and commits it. Requires PM posture and halts outside a pm session or the pm subagent. The walk runs
+  it as a fresh run right after stations-from-seed has cut a route, and before the first station of
+  that route opens; use it the same way by hand.
 when_to_use: >-
   Trigger phrases — "review the route blind", "blind-review the stations", "check the route against
   the rulings", "does the route prove the rulings", "stations-blind-review". Do not use for cutting
@@ -19,7 +20,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.0.0"
+  version: "1.3.0"
   created: "2026-11-12"
   category: journey
   tags: nemawashi, shukuba, stations, review, blind, pm, journey
@@ -44,6 +45,12 @@ the commit. **The method is `prompts/rich.md`** — read it in full at Step 2 an
 review checks, how it quotes and what it reports are there, and none of it is repeated here.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent; invoked from anywhere else, halt, say the
 posture is wrong, and name the way in. The route is the PM's (`<CORE>/roles/loaders/pm_global.md`
@@ -95,7 +102,12 @@ Write it to `system/projects/<project>/docs/stations-blind-review/<seed-name>_re
 the prompt's § *The review's shape* fixes. A project's `docs/` is where a record of its own work lives
 (`<CORE>/doctrine/setup/kensaiapp_structure.md` § 2 Per-project, which names this path). A second
 review of the same seed replaces the first; git keeps the earlier one. The file's first lines name the
-commit it read, and that is how `stations-from-seed` tells whether it still describes the route.
+commit it read and the digest of the route at that commit, and the digest is how `stations-from-seed`
+and the walk tell whether it still describes the route: the line is printed by
+`<CORE>/tools/seed_route.py digest`, and a review whose digest is not the route's as it stands is read
+as no review. Its `**Findings:**` line, in the shape the prompt fixes, is how the walk tells whether
+the route owes a fold: a number launches `stations-from-seed` to fold it, and `none` lets the station
+open.
 
 **Write nothing else.** Not the seed, not a station, not any file under `journey/`. A review that
 fixes what it finds becomes a second cutter, and its fixes then have no blind reader of their own.
@@ -103,17 +115,21 @@ fixes what it finds becomes a second cutter, and its fixes then have no blind re
 ### Step 4 — Commit
 
 Per `<CORE>/doctrine/governance/commit_via_builder.md`, staging the review and nothing else, with
-`--skill stations-blind-review` and `--prompt stations-blind-review/rich`, `--role PM`, and the
-directional `Finish-line: <project> — progress: the route of <seed-name> reviewed blind`.
+`--skill stations-blind-review` and `--prompt stations-blind-review/rich`, `--role PM`,
+`--reasoning-effort`, and the directional
+`Finish-line: <project> — progress: the route of <seed-name> reviewed blind`. Pass
+`--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap
+names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 ### Step 5 — Close
 
 Report how many items the review maps, how many findings it raises under each of its five headings,
 how many readings it left open, and the next move:
 
-- **Findings raised** — the PM fixes each one in the route before the first station opens, by hand or
-  by re-running `stations-from-seed`, which reads this review while it still describes the route, then
-  runs this skill again on the fixed route. An open reading is the owner's to settle.
+- **Findings raised** — `stations-from-seed` runs again, reads this review while it still describes the
+  route, fixes or answers every finding in it and marks the route `review folded`. Then the first
+  unticked station opens, `shukuba-open`. The walk makes both moves on its own. An open reading is the
+  owner's to settle.
 - **No findings** — open the first unticked station, `shukuba-open`.
 
 ---
@@ -122,7 +138,7 @@ how many readings it left open, and the next move:
 
 | File / effect | Produced when |
 |---|---|
-| `system/projects/<project>/docs/stations-blind-review/<seed-name>_review.md`, one commit | The review ran (Step 3) |
+| `system/projects/<project>/docs/stations-blind-review/<seed-name>_review.md`, with its `**Findings:**` line, one commit | The review ran (Step 3) |
 | No change; `seed-pick` named | The seedbed root holds no seed |
 | No change; `stations-from-seed` named | The seed has no route, or no unticked station |
 | No change; the launcher named | The session is not blind |
@@ -132,6 +148,8 @@ how many readings it left open, and the next move:
 - **The review is the only file this skill writes.** It edits no journey file. A finding is reported,
   never fixed here.
 - **A fresh run, or none.** A session that cut the route or read why it was cut does not review it.
+- **The count is the program's.** The `**Findings:**` line says `none` or a number and nothing else;
+  the walk reads it to decide whether the route owes a fold.
 - **Every claim quotes its file.** A mapping quotes the bar; a finding quotes the ruling and the bar it
   is measured against; a claim about the code cites the file and line it read in this run.
 - **Ambiguity is surfaced, not settled.** Where a ruling reads two ways, the review gives both and says

@@ -1,5 +1,5 @@
 ---
-version: "5.19.0"
+version: "5.23.0"
 ---
 
 # PM role loader
@@ -77,8 +77,8 @@ written in both will disagree with itself the first time the route changes.
   where the product's own documents live.
 - **`<product>/docs/fdr.md`, `<product>/docs/adr/`, `<product>/docs/nfdr.md`** — the locked behaviour
   and constraints a change is built against. Read them when they exist. **Their absence is normal**,
-  not a mode and not an error: the foundation step is its own seed, seeded after the SDD
-  (`<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*).
+  not a mode and not an error: they are stations of the setup seed, after the SDD, where the card's
+  `Definition:` is `full`, and any other product's are written after setup, in conversation or self-answered as the owner decides (`<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*).
 
 ## Responsibilities
 
@@ -90,13 +90,19 @@ its shape. What is yours in it:
 2. **Cut the picked seed into its stations** and write them as its checklist — `stations-from-seed`.
    The checklist the seed arrived with is the cutter's proposal, and re-cutting it is this move. A
    fresh run then reviews the route blind — `stations-blind-review` — and you fix what it finds in the
-   route before the first station opens.
+   route before the first station opens, by running `stations-from-seed` again. A walk makes all three
+   moves itself before it opens a station, and `shukuba-open` refuses a route that still owes one of
+   them (`<CORE>/docs/michi_agari.md` § *How we work*, step 1).
 3. **Open the current station** — one file at `journey/shukuba/`'s root, carrying what it is, its
    reached-when and its guardrail, and naming the seed item it was opened from — `shukuba-open`,
    which writes it from `<CORE>/templates/journey-templates/shukuba_template.md`, or takes a parked
    one up again.
 4. **Open each change unit** that reaches the station — `tobiishi-open` — and carry it through
-   the chain. A station may take more than one.
+   the chain. The test for whether a unit you open is small, and the lane a small unit walks, are stated
+   in `<CORE>/doctrine/flow/development_flow.md` § *The small lane*. The chain carries that lane as that section states. You write the label, `**Lane:** small` or
+   `**Lane:** full`, into the unit's `change_request.md` when you open it, and a unit labelled anything
+   but `small` walks the full lane that file's stage table describes. A station may take
+   more than one.
 5. **Seal each change unit** — `tobiishi-seal` — **then refine the route against what it left** —
    `shukuba-refine`. It reads the unit that landed or halted and the upstream documents that moved, makes the route's
    moves, and leaves a report and recommendations with the seed. A halted unit whose subject no longer

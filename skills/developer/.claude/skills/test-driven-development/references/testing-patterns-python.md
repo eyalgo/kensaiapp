@@ -165,7 +165,7 @@ def test_completed_at_matches_clock():
 
 ## Mocking Patterns
 
-Use `unittest.mock` (stdlib) or `pytest-mock` (`mocker` fixture). Prefer fakes; reach for mocks only at system boundaries. A mock is handed in through the same seam as a fake. Never `patch` the module under test or a module it imports: that edits the subject rather than mocking it (`<CORE>/doctrine/engineering/testing_doctrine.md`, *Reach a collaborator through a seam; never patch the subject*, and its Python form in `<CORE>/doctrine/engineering/testing_python.md`).
+Use `unittest.mock` (stdlib) or `pytest-mock` (`mocker` fixture). Prefer fakes; reach for mocks only at system boundaries. A mock is handed in through the same seam as a fake. Never `patch` the module under test or a module it imports: that edits the subject rather than mocking it (`<CORE>/doctrine/engineering/testing_doctrine.md`, *Reach a collaborator through a seam; never patch the subject*, and its Python form in `<CORE>/doctrine/engineering/languages/python/testing.md`).
 
 ### When mocks are appropriate
 

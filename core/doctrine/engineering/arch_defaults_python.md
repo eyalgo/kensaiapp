@@ -1,11 +1,11 @@
 ---
-version: "1.0.0"
+version: "1.0.1"
 ---
 
 # Architectural Defaults — Python
 
 Python's spellings of the structural patterns in `arch_defaults.md`. That file owns the rules and why
-they exist; this one says what each looks like in Python, the way `testing_python.md` overlays
+they exist; this one says what each looks like in Python, the way `languages/python/testing.md` overlays
 `testing_doctrine.md`.
 
 **Drawn on, not applied** — the verb is the body's, and it governs here too. A default becomes binding
@@ -32,7 +32,7 @@ the Protocol class** — inheriting turns a structural contract into a nominal o
 implementation to the abstraction it was meant to be swappable behind.
 
 That non-inheritance clause is greppable, which is what makes it a layer-6 rule rather than a review
-note: `testing_python.md` § *Layer 6 — Architecture* is where a product's check for it runs.
+note: `languages/python/testing.md` § *Layer 6 — Architecture* is where a product's check for it runs.
 
 ---
 

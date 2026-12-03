@@ -20,12 +20,14 @@ against the git-layer `commit-msg` checker that replaced it.
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import call, create_autospec
 
 import pytest
 
@@ -386,7 +388,7 @@ def test_reasoning_effort_preserves_existing_trailer_values_and_relative_order()
 # --- a committer with no model behind it ----------------------------------
 #
 # Every caller until now was an AI session, so `Co-Authored-By:` always had a
-# real value and the flag was required. `core/launchers/product-skeleton/` is
+# real value and the flag was required. `core/tools/kensai/entrypoints/product-skeleton/` is
 # the first committer that runs no model at all — a deterministic copier the
 # owner invokes, whose header states "No `claude`, no `--agent`, no
 # `--permission-mode`, no prompt". It has no model to name, and naming one
@@ -694,7 +696,9 @@ def test_resolve_skill_version_format_and_full_sha(tmp_path):
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, "development-design", version="1.8.0")
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "development-design")
+    result = commit_builder.resolve_skill_version(
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
+    )
 
     # Shape only — name@semver, single space, full-length 40-hex SHA (never
     # abbreviated). Not an exact-version assertion: a fixture skill's version
@@ -732,7 +736,9 @@ def test_resolve_skill_version_for_a_grouped_skill_with_a_flat_link_carries_the_
         check=True, capture_output=True, text=True,
     ).stdout.strip()
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "seed-pick")
+    result = commit_builder.resolve_skill_version(
+        str(tmp_path), "seed-pick", git=_GIT, files=_FILES
+    )
 
     assert result == f"seed-pick@2.3.4 {group_sha}"
 
@@ -746,8 +752,8 @@ def test_resolve_skill_version_no_skill_name_returns_none(tmp_path):
     # explicit None land here.
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, "development-design", version="1.8.0")
-    assert commit_builder.resolve_skill_version(str(tmp_path)) is None
-    assert commit_builder.resolve_skill_version(str(tmp_path), None) is None
+    assert commit_builder.resolve_skill_version(str(tmp_path), git=_GIT, files=_FILES) is None
+    assert commit_builder.resolve_skill_version(str(tmp_path), None, git=_GIT, files=_FILES) is None
 
 
 def test_resolve_skill_version_unresolvable_returns_none(tmp_path):
@@ -757,11 +763,15 @@ def test_resolve_skill_version_unresolvable_returns_none(tmp_path):
     _init_repo(tmp_path)
 
     # (a) skill source entirely absent
-    assert commit_builder.resolve_skill_version(str(tmp_path), "development-design") is None
+    assert commit_builder.resolve_skill_version(
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
+    ) is None
 
     # (b) SKILL.md present, no version: line in its frontmatter
     _add_skill_fixture(tmp_path, "development-design", version=None)
-    assert commit_builder.resolve_skill_version(str(tmp_path), "development-design") is None
+    assert commit_builder.resolve_skill_version(
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_skill_version_uncommitted_source_returns_none(tmp_path):
@@ -781,19 +791,20 @@ def test_resolve_skill_version_uncommitted_source_returns_none(tmp_path):
     # Deliberately NOT staged/committed — the SKILL.md is readable from disk
     # (semver resolves) but git log finds no revision for the skill path.
     assert commit_builder.resolve_skill_version(
-        str(tmp_path), "development-design"
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
     ) is None
 
 
 def test_resolve_skill_version_signature_drops_actor():
     # The intent retires the actor parameter: the signature is
-    # resolve_skill_version(skill_repo, skill_name=None) — no `actor`. Pinning
+    # resolve_skill_version(skill_repo, skill_name=None, *, git, files) — the two
+    # ports it reaches git and the disk through, and no `actor`. Pinning
     # the parameter list guards against the derivation being reintroduced
     # through the signature (a companion to the ACTOR_SKILL-deletion assertion).
     import inspect
 
     params = list(inspect.signature(commit_builder.resolve_skill_version).parameters)
-    assert params == ["skill_repo", "skill_name"]
+    assert params == ["skill_repo", "skill_name", "git", "files"]
     assert "actor" not in params
 
 
@@ -835,7 +846,7 @@ def test_resolve_skill_version_resolves_a_grouped_skill(tmp_path):
     _add_grouped_skill_fixture(tmp_path, "g", "d", version="2.1.0")
     assert not (tmp_path / ".claude" / "skills").exists()
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "d")
+    result = commit_builder.resolve_skill_version(str(tmp_path), "d", git=_GIT, files=_FILES)
 
     assert result is not None
     assert re.match(r"^d@2\.1\.0 [0-9a-f]{40}$", result)
@@ -855,7 +866,7 @@ def test_resolve_skill_version_grouped_sha_is_the_adding_commit_not_head(tmp_pat
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "unrelated"],
                     check=True, capture_output=True, text=True)
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "d")
+    result = commit_builder.resolve_skill_version(str(tmp_path), "d", git=_GIT, files=_FILES)
 
     assert result == f"d@2.1.0 {adding_sha}"
 
@@ -866,7 +877,9 @@ def test_resolve_skill_version_flat_still_resolves_unchanged(tmp_path):
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, "development-design", version="1.8.0")
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "development-design")
+    result = commit_builder.resolve_skill_version(
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
+    )
 
     assert result is not None
     assert re.match(r"^development-design@1\.8\.0 [0-9a-f]{40}$", result)
@@ -877,7 +890,7 @@ def test_resolve_skill_version_two_grouped_copies_is_ambiguous_returns_none(tmp_
     _add_grouped_skill_fixture(tmp_path, "a", "d", version="1.0.0")
     _add_grouped_skill_fixture(tmp_path, "b", "d", version="1.0.0")
 
-    assert commit_builder.resolve_skill_version(str(tmp_path), "d") is None
+    assert commit_builder.resolve_skill_version(str(tmp_path), "d", git=_GIT, files=_FILES) is None
 
 
 def test_resolve_skill_version_grouped_uncommitted_source_returns_none(tmp_path):
@@ -889,14 +902,14 @@ def test_resolve_skill_version_grouped_uncommitted_source_returns_none(tmp_path)
     )
     # Deliberately not staged/committed.
 
-    assert commit_builder.resolve_skill_version(str(tmp_path), "d") is None
+    assert commit_builder.resolve_skill_version(str(tmp_path), "d", git=_GIT, files=_FILES) is None
 
 
 def test_resolve_skill_version_grouped_no_version_line_returns_none(tmp_path):
     _init_repo(tmp_path)
     _add_grouped_skill_fixture(tmp_path, "g", "d", version=None)
 
-    assert commit_builder.resolve_skill_version(str(tmp_path), "d") is None
+    assert commit_builder.resolve_skill_version(str(tmp_path), "d", git=_GIT, files=_FILES) is None
 
 
 def test_no_docstring_claims_the_skill_source_always_lives_at_flat():
@@ -930,7 +943,9 @@ def test_resolve_skill_version_under_a_pin_resolves_against_source_head(tmp_path
     pins_home.mkdir()
     made = pin.make(host, pins_home)
 
-    result = commit_builder.resolve_skill_version(str(made.root), "development-design")
+    result = commit_builder.resolve_skill_version(
+        str(made.root), "development-design", git=_GIT, files=_FILES
+    )
 
     assert result == f"development-design@1.8.0 {adding_sha}"
 
@@ -941,7 +956,9 @@ def test_resolve_skill_version_under_a_pin_ignores_a_later_host_commit(tmp_path)
     pins_home = tmp_path / "pins"
     pins_home.mkdir()
     made = pin.make(host, pins_home)
-    before = commit_builder.resolve_skill_version(str(made.root), "development-design")
+    before = commit_builder.resolve_skill_version(
+        str(made.root), "development-design", git=_GIT, files=_FILES
+    )
 
     # A commit that touches the very skill directory, landed on the host AFTER the pin was
     # made — must not change what the still-running pinned session resolves.
@@ -957,7 +974,9 @@ def test_resolve_skill_version_under_a_pin_ignores_a_later_host_commit(tmp_path)
         check=True, capture_output=True, text=True,
     )
 
-    after = commit_builder.resolve_skill_version(str(made.root), "development-design")
+    after = commit_builder.resolve_skill_version(
+        str(made.root), "development-design", git=_GIT, files=_FILES
+    )
 
     assert after == before
 
@@ -972,7 +991,9 @@ def test_resolve_skill_version_under_a_pin_with_no_source_head_returns_none(tmp_
     made = pin.make(host, pins_home)
     assert made.source_head is None
 
-    assert commit_builder.resolve_skill_version(str(made.root), "development-design") is None
+    assert commit_builder.resolve_skill_version(
+        str(made.root), "development-design", git=_GIT, files=_FILES
+    ) is None
 
 
 def _add_skill_fixture_no_git(path: Path, name: str, version: str = "1.8.0") -> None:
@@ -1001,7 +1022,9 @@ def test_resolve_prompt_version_under_a_pin_resolves_against_source_head(tmp_pat
     pins_home.mkdir()
     made = pin.make(host, pins_home)
 
-    result = commit_builder.resolve_prompt_version(str(made.root), "cto_create_srs")
+    result = commit_builder.resolve_prompt_version(
+        str(made.root), "cto_create_srs", git=_GIT, files=_FILES
+    )
 
     assert result == f"cto_create_srs@3.5.0 {adding_sha}"
 
@@ -1012,7 +1035,9 @@ def test_resolve_prompt_version_under_a_pin_ignores_a_later_host_commit(tmp_path
     pins_home = tmp_path / "pins"
     pins_home.mkdir()
     made = pin.make(host, pins_home)
-    before = commit_builder.resolve_prompt_version(str(made.root), "cto_create_srs")
+    before = commit_builder.resolve_prompt_version(
+        str(made.root), "cto_create_srs", git=_GIT, files=_FILES
+    )
 
     (host / "core" / "prompts" / "cto_create_srs.md").write_text(
         '---\nversion: "3.5.0"\n---\n\n# changed\n'
@@ -1026,7 +1051,9 @@ def test_resolve_prompt_version_under_a_pin_ignores_a_later_host_commit(tmp_path
         check=True, capture_output=True, text=True,
     )
 
-    after = commit_builder.resolve_prompt_version(str(made.root), "cto_create_srs")
+    after = commit_builder.resolve_prompt_version(
+        str(made.root), "cto_create_srs", git=_GIT, files=_FILES
+    )
 
     assert after == before
 
@@ -1041,7 +1068,9 @@ def test_resolve_prompt_version_under_a_pin_with_no_source_head_returns_none(tmp
     made = pin.make(host, pins_home)
     assert made.source_head is None
 
-    assert commit_builder.resolve_prompt_version(str(made.root), "cto_create_srs") is None
+    assert commit_builder.resolve_prompt_version(
+        str(made.root), "cto_create_srs", git=_GIT, files=_FILES
+    ) is None
 
 
 # ── resolve_prompt_version — the same resolver shape, one directory over ───
@@ -1078,7 +1107,9 @@ def test_resolve_prompt_version_format_and_full_sha(tmp_path):
     _init_repo(tmp_path)
     _add_prompt_fixture(tmp_path, "cto_create_srs", version="3.5.0")
 
-    result = commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs")
+    result = commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    )
 
     # Shape only — name@semver, single space, full-length 40-hex SHA (never
     # abbreviated). Not an exact-version assertion: a fixture prompt's version
@@ -1093,8 +1124,10 @@ def test_resolve_prompt_version_no_prompt_name_returns_none(tmp_path):
     # sources exist on disk. Nothing is ever inferred from the actor.
     _init_repo(tmp_path)
     _add_prompt_fixture(tmp_path, "cto_create_srs", version="3.5.0")
-    assert commit_builder.resolve_prompt_version(str(tmp_path)) is None
-    assert commit_builder.resolve_prompt_version(str(tmp_path), None) is None
+    assert commit_builder.resolve_prompt_version(str(tmp_path), git=_GIT, files=_FILES) is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), None, git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_prompt_version_unresolvable_returns_none(tmp_path):
@@ -1104,11 +1137,15 @@ def test_resolve_prompt_version_unresolvable_returns_none(tmp_path):
     _init_repo(tmp_path)
 
     # (a) prompt source entirely absent
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs") is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    ) is None
 
     # (b) prompt present, no version: line in its frontmatter
     _add_prompt_fixture(tmp_path, "cto_create_srs", version=None)
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs") is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_prompt_version_uncommitted_source_returns_none(tmp_path):
@@ -1121,7 +1158,9 @@ def test_resolve_prompt_version_uncommitted_source_returns_none(tmp_path):
     prompts_dir.mkdir(parents=True)
     (prompts_dir / "cto_create_srs.md").write_text('---\nversion: "3.5.0"\n---\n\n# x\n')
     # Deliberately NOT staged/committed.
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs") is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_prompt_version_names_the_prompt_not_another(tmp_path):
@@ -1131,7 +1170,9 @@ def test_resolve_prompt_version_names_the_prompt_not_another(tmp_path):
     _add_prompt_fixture(tmp_path, "cto_create_srs", version="3.5.0")
     _add_prompt_fixture(tmp_path, "declare_loader_domain", version="1.0.0")
 
-    result = commit_builder.resolve_prompt_version(str(tmp_path), "declare_loader_domain")
+    result = commit_builder.resolve_prompt_version(
+        str(tmp_path), "declare_loader_domain", git=_GIT, files=_FILES
+    )
 
     assert result is not None
     assert result.startswith("declare_loader_domain@"), result
@@ -1143,7 +1184,9 @@ def test_resolve_prompt_version_sha_tracks_the_prompt_not_head(tmp_path):
     # something unrelated afterwards and the value must not move.
     _init_repo(tmp_path)
     _add_prompt_fixture(tmp_path, "cto_create_srs", version="3.5.0")
-    before = commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs")
+    before = commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    )
 
     (tmp_path / "unrelated.txt").write_text("unrelated\n")
     subprocess.run(["git", "-C", str(tmp_path), "add", "unrelated.txt"],
@@ -1151,7 +1194,9 @@ def test_resolve_prompt_version_sha_tracks_the_prompt_not_head(tmp_path):
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "unrelated"],
                    check=True, capture_output=True, text=True)
 
-    after = commit_builder.resolve_prompt_version(str(tmp_path), "cto_create_srs")
+    after = commit_builder.resolve_prompt_version(
+        str(tmp_path), "cto_create_srs", git=_GIT, files=_FILES
+    )
     head = subprocess.run(
         ["git", "-C", str(tmp_path), "rev-parse", "HEAD"],
         capture_output=True, text=True, check=True,
@@ -1190,7 +1235,9 @@ def test_resolve_prompt_version_skill_folder_prompt(tmp_path):
     _init_repo(tmp_path)
     sha = _add_skill_prompt_fixture(tmp_path, "nemo", "thin", version="1.0.0")
 
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "nemo/thin") == f"nemo/thin@1.0.0 {sha}"
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "nemo/thin", git=_GIT, files=_FILES
+    ) == f"nemo/thin@1.0.0 {sha}"
 
 
 def test_resolve_prompt_version_skill_folder_sha_tracks_the_prompt_not_the_skill(tmp_path):
@@ -1199,14 +1246,18 @@ def test_resolve_prompt_version_skill_folder_sha_tracks_the_prompt_not_the_skill
     (tmp_path / ".claude" / "skills" / "nemo" / "SKILL.md").write_text("---\nname: nemo\n---\nchanged\n")
     _commit_all(tmp_path, "edit the skill, not the prompt")
 
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "nemo/thin") == f"nemo/thin@1.0.0 {sha}"
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "nemo/thin", git=_GIT, files=_FILES
+    ) == f"nemo/thin@1.0.0 {sha}"
 
 
 def test_resolve_prompt_version_bare_name_never_reaches_a_skill_folder(tmp_path):
     _init_repo(tmp_path)
     _add_skill_prompt_fixture(tmp_path, "nemo", "thin")
 
-    assert commit_builder.resolve_prompt_version(str(tmp_path), "thin") is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), "thin", git=_GIT, files=_FILES
+    ) is None
 
 
 @pytest.mark.parametrize("name", ["ghost/thin", "nemo/absent", "nemo/", "/thin", "nemo/thin/extra"])
@@ -1214,7 +1265,9 @@ def test_resolve_prompt_version_skill_folder_unresolvable_returns_none(tmp_path,
     _init_repo(tmp_path)
     _add_skill_prompt_fixture(tmp_path, "nemo", "thin")
 
-    assert commit_builder.resolve_prompt_version(str(tmp_path), name) is None
+    assert commit_builder.resolve_prompt_version(
+        str(tmp_path), name, git=_GIT, files=_FILES
+    ) is None
 
 
 def test_actor_skill_map_is_deleted():
@@ -1248,7 +1301,7 @@ PRODUCING_SKILLS = [
 def test_each_producing_skill_name_resolves(tmp_path, skill_name):
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, skill_name, version="1.0.0")
-    result = commit_builder.resolve_skill_version(str(tmp_path), skill_name)
+    result = commit_builder.resolve_skill_version(str(tmp_path), skill_name, git=_GIT, files=_FILES)
     assert result is not None, (
         f"producing skill {skill_name!r} did not resolve to a value"
     )
@@ -1265,7 +1318,9 @@ def test_resolve_skill_version_resolves_named_skill_not_another(tmp_path):
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, "product-srs", version="2.0.0")
     _add_skill_fixture(tmp_path, "product-sdd-write", version="1.0.0")
-    result = commit_builder.resolve_skill_version(str(tmp_path), "product-sdd-write")
+    result = commit_builder.resolve_skill_version(
+        str(tmp_path), "product-sdd-write", git=_GIT, files=_FILES
+    )
     assert result is not None
     assert result.startswith("product-sdd-write@")
     assert re.match(r"^product-sdd-write@\d+\.\d+\.\d+ [0-9a-f]{40}$", result)
@@ -1277,7 +1332,7 @@ def test_resolve_skill_version_named_skill_unresolvable_returns_none(tmp_path):
     _init_repo(tmp_path)
     _add_skill_fixture(tmp_path, "product-srs", version="2.0.0")  # a different skill, present
     assert commit_builder.resolve_skill_version(
-        str(tmp_path), "product-sdd-write"
+        str(tmp_path), "product-sdd-write", git=_GIT, files=_FILES
     ) is None
 
 
@@ -1305,7 +1360,9 @@ def test_resolve_skill_version_sha_tracks_skill_source_not_head(tmp_path):
     head_sha = git("rev-parse", "HEAD")
     assert skill_sha != head_sha  # sanity: HEAD really moved past the skill commit
 
-    result = commit_builder.resolve_skill_version(str(tmp_path), "development-design")
+    result = commit_builder.resolve_skill_version(
+        str(tmp_path), "development-design", git=_GIT, files=_FILES
+    )
     assert result == f"development-design@1.8.0 {skill_sha}"
     assert not result.endswith(head_sha)
 
@@ -1822,6 +1879,40 @@ def test_help_exits_cleanly():
 # (a real commit constructed *through* the builder), which prose assertion
 # alone could not give a downstream reader.
 
+# The builder's real ports, handed to every function under test that reaches git or the disk.
+# These tests run real git in their own temporary folders, so the real adapters are their
+# subject's collaborators; a unit test of the guard hands it a checked mock instead.
+_GIT = commit_builder.Git()
+_FILES = commit_builder.Files()
+_READ_TEXT = _FILES.read_text
+_REPORTED = functools.partial(commit_builder._neutrality_hits, git=_GIT, files=_FILES)
+
+
+def _real_marker_observer() -> commit_builder.GitMarkerObserver:
+    return commit_builder.GitMarkerObserver(_GIT, _FILES)
+
+
+def _real_collaborators(**replaced) -> dict:
+    """Every collaborator `_main` is handed, the real ones, but for those `replaced`."""
+    return {
+        "git": _GIT,
+        "files": _FILES,
+        "read_body_file": commit_builder._read_body_file,
+        "marker_observer": _real_marker_observer(),
+        "branch_observer": commit_builder.GitBranchObserver(_GIT),
+        "instance_root": commit_builder.instance_repo_root,
+        "remove_file": os.remove,
+        **replaced,
+    }
+
+
+def _main_in_instance(instance: Path, argv: list[str], **replaced) -> int:
+    """The builder run with provenance resolved against `instance`, never the real instance."""
+    return commit_builder._main(
+        argv, **_real_collaborators(instance_root=lambda: instance, **replaced)
+    )
+
+
 def _init_repo(path: Path) -> str:
     """Init a throwaway git repo with a first commit; return its branch name."""
     def git(*args: str) -> str:
@@ -1850,16 +1941,15 @@ def _commit_body(path: Path, ref: str = "HEAD") -> str:
     ).stdout
 
 
-def test_commit_op_runs_git_and_lands_canonical_trailers(tmp_path, monkeypatch):
+def test_commit_op_runs_git_and_lands_canonical_trailers(tmp_path):
     _init_repo(tmp_path)
     # main() resolves Skill-Version against the instance repo (where the skill
     # source lives), never --repo. Pin it to the throwaway repo so this test
     # stays hermetic: tmp_path carries no .claude/skills/, so a producing actor
     # still resolves to None and the 4-line trailer block holds.
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -1882,7 +1972,7 @@ def test_commit_op_runs_git_and_lands_canonical_trailers(tmp_path, monkeypatch):
     ]
 
 
-def test_commit_op_allow_empty_makes_empty_marker_commit(tmp_path, monkeypatch):
+def test_commit_op_allow_empty_makes_empty_marker_commit(tmp_path):
     # development-implementation's closing commit is an empty marker
     # (`git commit --allow-empty`) — nothing staged. The builder must be able
     # to make it, so every producer (implementation included) routes through
@@ -1890,9 +1980,8 @@ def test_commit_op_allow_empty_makes_empty_marker_commit(tmp_path, monkeypatch):
     _init_repo(tmp_path)  # clean tree, nothing staged
     # Pin skill resolution to the throwaway repo (see the note above) — no
     # .claude/skills/ here, so the marker commit stays at the 4-line block.
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: <key> — implementation complete",
@@ -2075,6 +2164,270 @@ def test_feature_commit_still_refuses_its_own_bump_while_main_moved(tmp_path, ca
     assert "1.0.0 -> 9.9.9" in capsys.readouterr().err
 
 
+_PACKAGE_MODULE = (
+    '"""A module of the package."""\n'
+    '__version__ = "1.0.0"\n'
+    "\n"
+    "FIRST = 1\nSECOND = 2\nTHIRD = 3\nFOURTH = 4\nFIFTH = 5\n"
+)
+_PACKAGE_INIT = '"""The package."""\n__version__ = "1.0.0"\n'
+
+
+def _feature_repo_with_files(tmp_path: Path, files: dict[str, str]) -> None:
+    """A repo whose `main` holds `files` (path -> text), on a branch `feature` cut from it."""
+    _init_repo(tmp_path)
+    subprocess.run(["git", "-C", str(tmp_path), "branch", "-M", "main"], check=True)
+    for relative, text in files.items():
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+    subprocess.run(["git", "-C", str(tmp_path), "add", *files], check=True)
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "commit", "-q", "-m", "add the artifacts"], check=True
+    )
+    subprocess.run(["git", "-C", str(tmp_path), "checkout", "-q", "-b", "feature"], check=True)
+
+
+def _drop_marker_lines(text: str, *needles: str) -> str:
+    return "".join(
+        line for line in text.splitlines(keepends=True)
+        if not any(needle in line for needle in needles)
+    )
+
+
+def test_feature_commit_allows_a_package_submodule_to_drop_its_marker(tmp_path):
+    """`versioning.md` § A Python package carries its version once: the marker lives in the
+    package's `__init__.py`, and its submodules carry none. Before this the guard refused every
+    removal, so a branch could not bring a submodule to the rule."""
+    _feature_repo_with_files(
+        tmp_path,
+        {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/module.py": _PACKAGE_MODULE},
+    )
+    module = tmp_path / "core/pkg/module.py"
+    module.write_text(_drop_marker_lines(_PACKAGE_MODULE, "__version__"), encoding="utf-8")
+    head_before = _base_sha(tmp_path)
+
+    exit_code = _product_commit(tmp_path, "core/pkg/module.py")
+
+    assert exit_code == 0
+    assert _base_sha(tmp_path) != head_before
+    assert "__version__" not in _committed_text(tmp_path, "core/pkg/module.py")
+
+
+def _committed_text(repo: Path, path: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(repo), "show", f"HEAD:{path}"],
+        capture_output=True, text=True, check=True,
+    ).stdout
+
+
+def test_feature_commit_allows_the_drop_when_the_branch_adds_the_packages_init(tmp_path):
+    """The request reads the package from the working tree the guard already reads, so an
+    `__init__.py` the branch itself adds makes the directory a package for the drop."""
+    _feature_repo_with_files(tmp_path, {"core/pkg/module.py": _PACKAGE_MODULE})
+    (tmp_path / "core/pkg/__init__.py").write_text(_PACKAGE_INIT, encoding="utf-8")
+    (tmp_path / "core/pkg/module.py").write_text(
+        _drop_marker_lines(_PACKAGE_MODULE, "__version__"), encoding="utf-8"
+    )
+
+    exit_code = _product_commit(tmp_path, "core/pkg/__init__.py", "core/pkg/module.py")
+
+    assert exit_code == 0
+
+
+def test_feature_commit_refuses_a_marker_drop_when_only_a_parent_directory_holds_init(
+    tmp_path, capsys
+):
+    """"Its directory holds an `__init__.py`": the module's own directory, not an ancestor."""
+    _feature_repo_with_files(
+        tmp_path,
+        {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/sub/module.py": _PACKAGE_MODULE},
+    )
+    (tmp_path / "core/pkg/sub/module.py").write_text(
+        _drop_marker_lines(_PACKAGE_MODULE, "__version__"), encoding="utf-8"
+    )
+
+    exit_code = _product_commit(tmp_path, "core/pkg/sub/module.py")
+
+    assert exit_code == 1
+    assert "core/pkg/sub/module.py: 1.0.0 -> no marker" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_marker_drop_in_a_directory_without_init(tmp_path, capsys):
+    _feature_repo_with_files(tmp_path, {"core/loose/module.py": _PACKAGE_MODULE})
+    (tmp_path / "core/loose/module.py").write_text(
+        _drop_marker_lines(_PACKAGE_MODULE, "__version__"), encoding="utf-8"
+    )
+
+    exit_code = _product_commit(tmp_path, "core/loose/module.py")
+
+    assert exit_code == 1
+    assert "core/loose/module.py: 1.0.0 -> no marker" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_marker_drop_from_a_packages_init(tmp_path, capsys):
+    _feature_repo_with_files(
+        tmp_path,
+        {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/module.py": _PACKAGE_MODULE},
+    )
+    (tmp_path / "core/pkg/__init__.py").write_text('"""The package."""\n', encoding="utf-8")
+
+    exit_code = _product_commit(tmp_path, "core/pkg/__init__.py")
+
+    assert exit_code == 1
+    assert "core/pkg/__init__.py: 1.0.0 -> no marker" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_frontmatter_marker_drop_inside_a_package(tmp_path, capsys):
+    guide = '---\nversion: "1.0.0"\n---\n\n# Guide\n'
+    _feature_repo_with_files(
+        tmp_path, {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/guide.md": guide}
+    )
+    (tmp_path / "core/pkg/guide.md").write_text("---\n---\n\n# Guide\n", encoding="utf-8")
+
+    exit_code = _product_commit(tmp_path, "core/pkg/guide.md")
+
+    assert exit_code == 1
+    assert "core/pkg/guide.md: 1.0.0 -> no marker" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_shell_marker_drop_inside_a_package(tmp_path, capsys):
+    script = "#!/bin/sh\n# Version: 1.0.0\necho hello\n"
+    _feature_repo_with_files(
+        tmp_path, {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/run.sh": script}
+    )
+    (tmp_path / "core/pkg/run.sh").write_text("#!/bin/sh\necho hello\n", encoding="utf-8")
+
+    exit_code = _product_commit(tmp_path, "core/pkg/run.sh")
+
+    assert exit_code == 1
+    assert "core/pkg/run.sh: 1.0.0 -> no marker" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_changed_marker_value_in_a_package_submodule(tmp_path, capsys):
+    _feature_repo_with_files(
+        tmp_path,
+        {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/module.py": _PACKAGE_MODULE},
+    )
+    (tmp_path / "core/pkg/module.py").write_text(
+        _PACKAGE_MODULE.replace('"1.0.0"', '"1.1.0"'), encoding="utf-8"
+    )
+
+    exit_code = _product_commit(tmp_path, "core/pkg/module.py")
+
+    assert exit_code == 1
+    assert "core/pkg/module.py: 1.0.0 -> 1.1.0" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_changed_marker_value_in_a_packages_init(tmp_path, capsys):
+    _feature_repo_with_files(tmp_path, {"core/pkg/__init__.py": _PACKAGE_INIT})
+    (tmp_path / "core/pkg/__init__.py").write_text(
+        _PACKAGE_INIT.replace('"1.0.0"', '"1.1.0"'), encoding="utf-8"
+    )
+
+    exit_code = _product_commit(tmp_path, "core/pkg/__init__.py")
+
+    assert exit_code == 1
+    assert "core/pkg/__init__.py: 1.0.0 -> 1.1.0" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_marker_added_to_a_package_submodule_that_had_none(
+    tmp_path, capsys
+):
+    markerless = _drop_marker_lines(_PACKAGE_MODULE, "__version__")
+    _feature_repo_with_files(
+        tmp_path, {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/module.py": markerless}
+    )
+    (tmp_path / "core/pkg/module.py").write_text(_PACKAGE_MODULE, encoding="utf-8")
+
+    exit_code = _product_commit(tmp_path, "core/pkg/module.py")
+
+    assert exit_code == 1
+    assert "core/pkg/module.py: no marker -> 1.0.0" in capsys.readouterr().err
+
+
+def test_feature_commit_refuses_a_rename_that_drops_the_marker(tmp_path, capsys):
+    _feature_repo_with_files(
+        tmp_path,
+        {"core/pkg/__init__.py": _PACKAGE_INIT, "core/pkg/module.py": _PACKAGE_MODULE},
+    )
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "mv", "core/pkg/module.py", "core/pkg/renamed.py"],
+        check=True,
+    )
+    (tmp_path / "core/pkg/renamed.py").write_text(
+        _drop_marker_lines(_PACKAGE_MODULE, "__version__"), encoding="utf-8"
+    )
+
+    exit_code = commit_builder.main([
+        "--repo", str(tmp_path),
+        "commit",
+        "--subject", "product: rename the module",
+        "--role", "Product",
+        "--directional", "Michi: none — exercise the branch marker gate",
+        "--surface", "Codex",
+        "--staged", "core/pkg/module.py", "core/pkg/renamed.py",
+        "--add", "core/pkg/renamed.py",
+    ])
+
+    assert exit_code == 1
+    error = capsys.readouterr().err
+    assert "core/pkg/module.py -> core/pkg/renamed.py: 1.0.0 -> no marker" in error
+
+
+class _AnsweringIsFile:
+    """A fake `is_file`: answers `holds` for every path, and records each path it was asked."""
+
+    def __init__(self, holds: bool) -> None:
+        self.holds = holds
+        self.asked: list[Path] = []
+
+    def __call__(self, path: Path) -> bool:
+        self.asked.append(path)
+        return self.holds
+
+
+def test_package_drop_asks_for_the_modules_own_directorys_init():
+    is_file = _AnsweringIsFile(holds=True)
+
+    accepted = commit_builder._is_package_submodule_marker_drop(
+        Path("/repo/core/pkg/module.py"), ("python", "1.0.0"), None, is_file=is_file
+    )
+
+    assert accepted is True
+    assert is_file.asked == [Path("/repo/core/pkg/__init__.py")]
+
+
+def test_package_drop_is_refused_when_the_directory_holds_no_init():
+    is_file = _AnsweringIsFile(holds=False)
+
+    accepted = commit_builder._is_package_submodule_marker_drop(
+        Path("/repo/core/pkg/module.py"), ("python", "1.0.0"), None, is_file=is_file
+    )
+
+    assert accepted is False
+
+
+@pytest.mark.parametrize(
+    ("module", "before", "after"),
+    [
+        ("/repo/core/pkg/__init__.py", ("python", "1.0.0"), None),
+        ("/repo/core/pkg/guide.md", ("frontmatter", "1.0.0"), None),
+        ("/repo/core/pkg/run.sh", ("shell", "1.0.0"), None),
+        ("/repo/core/pkg/module.py", ("python", "1.0.0"), ("python", "1.1.0")),
+        ("/repo/core/pkg/module.py", None, ("python", "1.0.0")),
+    ],
+)
+def test_package_drop_refuses_every_other_marker_edit_even_inside_a_package(
+    module, before, after
+):
+    accepted = commit_builder._is_package_submodule_marker_drop(
+        Path(module), before, after, is_file=_AnsweringIsFile(holds=True)
+    )
+
+    assert accepted is False
+
+
 def test_main_commit_may_move_a_marker_directly(tmp_path):
     target = _feature_repo_with_versioned_file(tmp_path)
     subprocess.run(
@@ -2136,12 +2489,11 @@ def test_merge_op_runs_git_no_ff_and_creates_merge_commit(tmp_path):
 # and a real merge unchanged, alongside the retained Claude and model-less
 # real-operation paths and the staged-set guard.
 
-def test_codex_model_commit_lands_canonical_trailers(tmp_path, monkeypatch):
+def test_codex_model_commit_lands_canonical_trailers(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -2208,13 +2560,12 @@ def test_codex_model_merge_lands_canonical_trailers(tmp_path):
     assert trailer_lines[merge_line + 2] == "Co-Authored-By: gpt-5.6-sol <noreply@openai.com>"
 
 
-def test_claude_and_model_less_builder_paths_remain_unchanged(tmp_path, monkeypatch):
+def test_claude_and_model_less_builder_paths_remain_unchanged(tmp_path):
     main_branch = _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
 
     # A real Claude-attributed commit keeps its supplied attribution.
     (tmp_path / "work.txt").write_text("work\n")
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -2230,7 +2581,7 @@ def test_claude_and_model_less_builder_paths_remain_unchanged(tmp_path, monkeypa
     # A real deterministic (model-less) commit still carries no
     # `Co-Authored-By:` at all.
     (tmp_path / "deterministic.txt").write_text("no model\n")
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "skeleton: the frame",
@@ -2255,7 +2606,7 @@ def test_claude_and_model_less_builder_paths_remain_unchanged(tmp_path, monkeypa
     git("commit", "-q", "-m", "feature: add a thing")
     git("checkout", "-q", main_branch)
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "merge",
         "--branch", "feature",
@@ -2312,16 +2663,15 @@ def test_codex_model_attribution_does_not_bypass_the_staged_set_guard(tmp_path, 
 # --skill and stay at the 4-line trailer block; the with-skill test below adds
 # the SKILL.md fixture and passes --skill to make the line appear.
 
-def test_end_to_end_actor_without_skill_omits_line(tmp_path, monkeypatch):
+def test_end_to_end_actor_without_skill_omits_line(tmp_path):
     # Explicit-only: a producing actor that passes NO --skill lands no
     # Skill-Version line, even with that actor's former default skill present on
     # disk. This is the exact case the retired actor-derivation stamped falsely.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_skill_fixture(tmp_path, "development-implementation", version="1.7.0")
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -2337,16 +2687,15 @@ def test_end_to_end_actor_without_skill_omits_line(tmp_path, monkeypatch):
     assert "Skill-Version:" not in _commit_body(tmp_path)
 
 
-def test_end_to_end_explicit_skill_lands_line(tmp_path, monkeypatch):
+def test_end_to_end_explicit_skill_lands_line(tmp_path):
     # An explicit --skill lands the provenance line last in the trailer block.
     _init_repo(tmp_path)
     # Pin skill resolution to the throwaway repo so the fixture below is the
     # one main() reads — resolution follows the instance repo, not --repo.
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_skill_fixture(tmp_path, "development-implementation", version="1.7.0")
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -2371,13 +2720,12 @@ def test_end_to_end_explicit_skill_lands_line(tmp_path, monkeypatch):
     assert trailer_block.splitlines()[-1] == matches[0]
 
 
-def test_end_to_end_explicit_skill_names_the_producing_skill(tmp_path, monkeypatch):
+def test_end_to_end_explicit_skill_names_the_producing_skill(tmp_path):
     # --actor cto --skill product-sdd-write must stamp product-sdd-write — the
     # skill actually named — not some other producing skill the cto also owns.
     # This is the exact commit the product-sdd-write check makes: a cto subagent
     # running product-sdd-write against an external product.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     # Both skills the cto owns exist on disk, so a wrong resolution would still
     # find *a* skill — the assertion pins the NAME, catching resolution of the
     # wrong one.
@@ -2385,7 +2733,7 @@ def test_end_to_end_explicit_skill_names_the_producing_skill(tmp_path, monkeypat
     _add_skill_fixture(tmp_path, "product-sdd-write", version="1.0.0")
     (tmp_path / "SDD.md").write_text("# SDD\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cto: draft the example-product SDD (round 1)",
@@ -2432,13 +2780,12 @@ def test_end_to_end_non_producing_actor_omits_line(tmp_path):
 # Same wiring as Skill-Version:, same instance-not---repo resolution, and the
 # two flags are independent — passing one says nothing about the other.
 
-def test_end_to_end_explicit_prompt_lands_line(tmp_path, monkeypatch):
+def test_end_to_end_explicit_prompt_lands_line(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_prompt_fixture(tmp_path, "cto_create_domain_doctrine", version="1.0.0")
     (tmp_path / "doctrine.md").write_text("# doctrine\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cto: the instance states its domain doctrine",
@@ -2465,15 +2812,14 @@ def test_end_to_end_explicit_prompt_lands_line(tmp_path, monkeypatch):
     assert "Skill-Version:" not in body
 
 
-def test_end_to_end_both_flags_land_both_lines(tmp_path, monkeypatch):
+def test_end_to_end_both_flags_land_both_lines(tmp_path):
     # The thin-skill-over-fat-prompt shape: both lines, skill then prompt.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_skill_fixture(tmp_path, "product-prd", version="4.11.0")
     _add_prompt_fixture(tmp_path, "cpo_create_prd", version="2.5.0")
     (tmp_path / "PRD.md").write_text("# PRD\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: draft the PRD",
@@ -2493,14 +2839,13 @@ def test_end_to_end_both_flags_land_both_lines(tmp_path, monkeypatch):
     assert re.match(r"^Prompt-Version: cpo_create_prd@\d+\.\d+\.\d+ [0-9a-f]{40}$", trailers[-1])
 
 
-def test_end_to_end_no_prompt_flag_omits_line(tmp_path, monkeypatch):
+def test_end_to_end_no_prompt_flag_omits_line(tmp_path):
     # A prompt present on disk does not stamp itself — explicit-only.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_prompt_fixture(tmp_path, "cto_create_domain_doctrine", version="1.0.0")
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "retire: shukuba/thing → trail/",
@@ -2515,7 +2860,7 @@ def test_end_to_end_no_prompt_flag_omits_line(tmp_path, monkeypatch):
     assert "Prompt-Version:" not in _commit_body(tmp_path)
 
 
-def test_end_to_end_prompt_resolves_against_instance_not_repo(tmp_path, monkeypatch):
+def test_end_to_end_prompt_resolves_against_instance_not_repo(tmp_path):
     # The reason the flag takes a name: the commit target is often NOT the
     # instance (an external product), and the prompt source lives only in the
     # instance. The line must resolve from the instance while the commit lands
@@ -2526,11 +2871,10 @@ def test_end_to_end_prompt_resolves_against_instance_not_repo(tmp_path, monkeypa
     product.mkdir()
     _init_repo(instance)
     _init_repo(product)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: instance)
     _add_prompt_fixture(instance, "cto_create_srs", version="3.5.0")
     (product / "SRS.md").write_text("# SRS\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(instance, [
         "--repo", str(product),
         "commit",
         "--subject", "cto: draft the SRS",
@@ -2573,14 +2917,13 @@ def _working_tree_clean(path: Path) -> bool:
     ).stdout.strip() == ""
 
 
-def test_commit_op_add_stages_unstaged_modification(tmp_path, monkeypatch):
+def test_commit_op_add_stages_unstaged_modification(tmp_path):
     # An unstaged modification the caller never `git add`ed lands in the commit
     # because --add stages it inside the builder.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "seed.txt").write_text("seed changed\n")  # modified, NOT staged
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: draft the PRD",
@@ -2596,18 +2939,17 @@ def test_commit_op_add_stages_unstaged_modification(tmp_path, monkeypatch):
     assert _working_tree_clean(tmp_path)  # nothing left unstaged
 
 
-def test_commit_op_rm_stages_removal(tmp_path, monkeypatch):
+def test_commit_op_rm_stages_removal(tmp_path):
     # --rm stages a deletion (and removes the working copy), so the file is gone
     # from the tree in the resulting commit — the open-issues deletion shape.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "open_issues.md").write_text("open\n")
     subprocess.run(["git", "-C", str(tmp_path), "add", "open_issues.md"], check=True)
     subprocess.run(
         ["git", "-C", str(tmp_path), "commit", "-q", "-m", "add open issues"], check=True
     )
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: close the round clean",
@@ -2623,13 +2965,12 @@ def test_commit_op_rm_stages_removal(tmp_path, monkeypatch):
     assert "D\topen_issues.md" in _name_status(tmp_path)
 
 
-def test_commit_op_rm_and_add_together_is_the_clean_round_commit(tmp_path, monkeypatch):
+def test_commit_op_rm_and_add_together_is_the_clean_round_commit(tmp_path):
     # The exact product-prd clean-round finishing commit: delete
     # docs/PRD_open_issues.md AND stage the updated docs/PRD.md in ONE builder
     # call. This is what replaces the `cd <repo> && git rm … && git add …`
     # compound that halted the run — both changes land in a single commit.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     docs = tmp_path / "docs"
     docs.mkdir()
     (docs / "PRD.md").write_text("v1\n")
@@ -2641,7 +2982,7 @@ def test_commit_op_rm_and_add_together_is_the_clean_round_commit(tmp_path, monke
     )
     (docs / "PRD.md").write_text("v2\n")  # round's PRD update, unstaged
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: fold owner answers, close round clean",
@@ -2661,17 +3002,16 @@ def test_commit_op_rm_and_add_together_is_the_clean_round_commit(tmp_path, monke
     assert _working_tree_clean(tmp_path)
 
 
-def test_commit_op_add_stages_only_named_not_other_dirty_files(tmp_path, monkeypatch):
+def test_commit_op_add_stages_only_named_not_other_dirty_files(tmp_path):
     # "Stage only what you touch": a dirty file the caller did NOT pass to --add
     # must stay OUT of the commit and stay dirty. This is the regression guard
     # against a `git add -A` / --add-all shape that sweeps the whole worktree —
     # the reason --add-all was rejected: staging must be by named path only.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "named.txt").write_text("named\n")      # will be --add-ed
     (tmp_path / "other.txt").write_text("unrelated\n")  # dirty, NOT named
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: draft the PRD",
@@ -2689,11 +3029,10 @@ def test_commit_op_add_stages_only_named_not_other_dirty_files(tmp_path, monkeyp
     assert not _working_tree_clean(tmp_path)  # other.txt is still dirty
 
 
-def test_commit_op_rm_failure_bails_without_committing(tmp_path, monkeypatch):
+def test_commit_op_rm_failure_bails_without_committing(tmp_path):
     # A staging failure (git rm on a nonexistent path) must return non-zero and
     # make NO commit — a staging failure never yields a partial commit.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
 
     def head(path: Path) -> str:
         return subprocess.run(
@@ -2702,7 +3041,7 @@ def test_commit_op_rm_failure_bails_without_committing(tmp_path, monkeypatch):
         ).stdout.strip()
 
     head_before = head(tmp_path)
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cpo: close the round clean",
@@ -2726,8 +3065,8 @@ def test_stage_helpers_empty_lists_are_noops():
     # stays true is narrower: passing no --add/--rm paths triggers no git
     # call from these two helpers. No repo needed: an empty list returns 0
     # before any subprocess.
-    assert commit_builder._run_git_rm("/nonexistent-repo", []) == 0
-    assert commit_builder._run_git_add("/nonexistent-repo", []) == 0
+    assert commit_builder._run_git_rm("/nonexistent-repo", [], git=_GIT) == 0
+    assert commit_builder._run_git_add("/nonexistent-repo", [], git=_GIT) == 0
 
 
 # ── the staged-set guard: the builder commits only what its caller declared ─
@@ -2826,20 +3165,19 @@ def test_empty_marker_sweep_refuses(tmp_path, capsys):
     assert "foreign.txt" in stderr
 
 
-def test_declared_prestage_commits_rename_and_added_file(tmp_path, monkeypatch):
+def test_declared_prestage_commits_rename_and_added_file(tmp_path):
     # The sanctioned pre-stage pattern: a rename staged by `git mv`, declared
     # via --staged with both halves, plus an --add file for something else
     # edited in the same commit — exit 0; the commit contains the rename AND
     # the added file; nothing else.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "old.md").write_text("content\n")
     _git_raw(tmp_path, "add", "old.md")
     _git_raw(tmp_path, "commit", "-q", "-m", "seed old.md")
     _git_raw(tmp_path, "mv", "old.md", "new.md")
     (tmp_path / "extra.txt").write_text("extra\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "pm: retire old -> new",
@@ -2859,11 +3197,10 @@ def test_declared_prestage_commits_rename_and_added_file(tmp_path, monkeypatch):
     assert "seed.txt" in tracked  # the repo's untouched pre-existing file
 
 
-def test_directory_prefix_coverage_commits_folder_move(tmp_path, monkeypatch):
+def test_directory_prefix_coverage_commits_folder_move(tmp_path):
     # A `git mv` of a whole folder, declared as --staged <old-folder>
     # <new-folder> (not every file underneath, one entry per side) — commits.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     folder = tmp_path / "docs" / "proposals" / "x"
     folder.mkdir(parents=True)
     (folder / "plan.md").write_text("plan\n")
@@ -2871,7 +3208,7 @@ def test_directory_prefix_coverage_commits_folder_move(tmp_path, monkeypatch):
     _git_raw(tmp_path, "commit", "-q", "-m", "seed docs/proposals/x")
     _git_raw(tmp_path, "mv", "docs/proposals/x", "docs/proposals/y")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "pm: retire docs/proposals/x -> y",
@@ -2919,7 +3256,7 @@ def test_directory_prefix_requires_slash_boundary_not_string_prefix(tmp_path, ca
     assert "docs/proposals/x/plan.md" in stderr
 
 
-def test_directory_prefix_with_trailing_slash_covers(tmp_path, monkeypatch):
+def test_directory_prefix_with_trailing_slash_covers(tmp_path):
     # The same folder move, declared with the trailing slash a caller naturally
     # types for a directory. `docs/proposals/x/` names exactly what
     # `docs/proposals/x` names, so it covers the same staged paths — before this
@@ -2927,7 +3264,6 @@ def test_directory_prefix_with_trailing_slash_covers(tmp_path, monkeypatch):
     # declaration was rejected as matching-nothing AND its paths reported
     # undeclared: two refusals for one correct call.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     folder = tmp_path / "docs" / "proposals" / "x"
     folder.mkdir(parents=True)
     (folder / "plan.md").write_text("plan\n")
@@ -2935,7 +3271,7 @@ def test_directory_prefix_with_trailing_slash_covers(tmp_path, monkeypatch):
     _git_raw(tmp_path, "commit", "-q", "-m", "seed docs/proposals/x")
     _git_raw(tmp_path, "mv", "docs/proposals/x", "docs/proposals/y")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "pm: retire docs/proposals/x -> y",
@@ -2989,17 +3325,16 @@ def test_staged_declaration_matching_nothing_refuses(tmp_path, capsys):
     assert "match" in stderr.lower()
 
 
-def test_take_index_accepts_whole_index(tmp_path, monkeypatch):
+def test_take_index_accepts_whole_index(tmp_path):
     # The escape hatch really is whole-index acceptance, not a softer check:
     # the foreign pre-staged file again, builder called with --take-index and
     # its own --add file — exit 0, the commit contains BOTH.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "foreign.txt").write_text("someone else's work\n")
     _git_raw(tmp_path, "add", "foreign.txt")
     (tmp_path / "own.txt").write_text("mine\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: my own change",
@@ -3017,13 +3352,12 @@ def test_take_index_accepts_whole_index(tmp_path, monkeypatch):
     assert "A\town.txt" in names
 
 
-def test_take_index_composes_with_allow_empty_marker(tmp_path, monkeypatch):
+def test_take_index_composes_with_allow_empty_marker(tmp_path):
     # --take-index + clean index + --allow-empty → an empty commit, exactly
     # as the clean-marker case; the hatch does not manufacture content.
     _init_repo(tmp_path)  # clean tree, nothing staged
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: <key> — implementation complete",
@@ -3234,13 +3568,12 @@ def test_end_to_end_merge_omits_line(tmp_path):
 # consistent while the commit is silently partial. Both call shapes must now
 # be correct: `--add a b` and `--add a --add b` both stage `a` and `b`.
 
-def test_repeated_add_flags_accumulate_and_commit_both(tmp_path, monkeypatch):
+def test_repeated_add_flags_accumulate_and_commit_both(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "a.txt").write_text("a\n")
     (tmp_path / "b.txt").write_text("b\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: add both via repeated flags",
@@ -3259,15 +3592,14 @@ def test_repeated_add_flags_accumulate_and_commit_both(tmp_path, monkeypatch):
     assert _working_tree_clean(tmp_path)
 
 
-def test_repeated_rm_flags_stage_both_deletions(tmp_path, monkeypatch):
+def test_repeated_rm_flags_stage_both_deletions(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "x.txt").write_text("x\n")
     (tmp_path / "y.txt").write_text("y\n")
     _git_raw(tmp_path, "add", "x.txt", "y.txt")
     _git_raw(tmp_path, "commit", "-q", "-m", "seed x.txt + y.txt")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: remove both via repeated flags",
@@ -3285,18 +3617,17 @@ def test_repeated_rm_flags_stage_both_deletions(tmp_path, monkeypatch):
     assert "D\ty.txt" in names
 
 
-def test_repeated_staged_flags_declare_both_for_the_guard(tmp_path, monkeypatch):
+def test_repeated_staged_flags_declare_both_for_the_guard(tmp_path):
     # Both --staged occurrences must accumulate so the guard sees both
     # declarations — otherwise a rename declared across two --staged flags
     # would refuse on whichever half the earlier occurrence dropped.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "old.md").write_text("content\n")
     _git_raw(tmp_path, "add", "old.md")
     _git_raw(tmp_path, "commit", "-q", "-m", "seed old.md")
     _git_raw(tmp_path, "mv", "old.md", "new.md")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "pm: retire old -> new",
@@ -3314,19 +3645,18 @@ def test_repeated_staged_flags_declare_both_for_the_guard(tmp_path, monkeypatch)
     assert "old.md" not in tracked
 
 
-def test_a_repo_that_is_a_subdirectory_declares_paths_relative_to_it(tmp_path, monkeypatch):
+def test_a_repo_that_is_a_subdirectory_declares_paths_relative_to_it(tmp_path):
     # `git -C <sub> add x` stages `<sub>/x`, but the staged set is read back
     # from the repo root — so a declaration relative to --repo must be read
     # the same way, or every commit from a product inside the instance repo
     # is refused (product-skeleton, tracker17, 2026-10-07).
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     product = tmp_path / "products" / "demo"
     (product / "tests").mkdir(parents=True)
     (product / "main.py").write_text("print()\n")
     (product / "tests" / "conftest.py").write_text("\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(product),
         "commit",
         "--subject", "skeleton: demo",
@@ -3342,18 +3672,17 @@ def test_a_repo_that_is_a_subdirectory_declares_paths_relative_to_it(tmp_path, m
     assert "products/demo/tests/conftest.py" in tracked
 
 
-def test_a_subdirectory_repo_still_refuses_staged_work_outside_it(tmp_path, monkeypatch):
+def test_a_subdirectory_repo_still_refuses_staged_work_outside_it(tmp_path):
     # The prefix applies to declarations only: the guard still reads the
     # whole index, so another session's staged file elsewhere is refused.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     product = tmp_path / "products" / "demo"
     product.mkdir(parents=True)
     (product / "main.py").write_text("print()\n")
     (tmp_path / "foreign.md").write_text("someone else's\n")
     _git_raw(tmp_path, "add", "foreign.md")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(product),
         "commit",
         "--subject", "skeleton: demo",
@@ -3403,7 +3732,7 @@ def test_repeated_branch_commits_flags_land_both_dash_lines(tmp_path):
     assert "-> l2" in body
 
 
-def test_single_flag_multi_path_form_unchanged(tmp_path, monkeypatch):
+def test_single_flag_multi_path_form_unchanged(tmp_path):
     # The plan's rationale asserts an existing test already pins `--add a b`
     # (multiple paths under one flag occurrence) — verified false this
     # session (no call site in the pre-existing suite passed more than one
@@ -3411,11 +3740,10 @@ def test_single_flag_multi_path_form_unchanged(tmp_path, monkeypatch):
     # behaviour — still correct, and the documented house style — has real
     # coverage instead of an assumed one (Implementer Review Notes).
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "a.txt").write_text("a\n")
     (tmp_path / "b.txt").write_text("b\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: add both via one flag",
@@ -3444,16 +3772,15 @@ def test_single_flag_multi_path_form_unchanged(tmp_path, monkeypatch):
 # the deferred migration prescribes `--staged <old> <new>` for
 # (rationale.md:339-341).
 
-def test_add_of_a_non_ascii_path_is_covered_by_its_own_flag(tmp_path, monkeypatch):
+def test_add_of_a_non_ascii_path_is_covered_by_its_own_flag(tmp_path):
     # The builder stages the path itself via --add, so the declaration and
     # the staged set are the same path by construction — the guard must pass
     # and the commit must land (ad_hoc_plan.md:202-205: cover by
     # --add ∪ --rm ∪ --staged; :221: uniform coverage semantics).
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "見本.md").write_text("a specimen\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: add a kana-named artifact",
@@ -3468,7 +3795,7 @@ def test_add_of_a_non_ascii_path_is_covered_by_its_own_flag(tmp_path, monkeypatc
     assert "見本.md" in _tracked_paths(tmp_path)
 
 
-def test_declared_prestage_of_a_non_ascii_rename_commits(tmp_path, monkeypatch):
+def test_declared_prestage_of_a_non_ascii_rename_commits(tmp_path):
     # The retire skills' migrated call shape (rationale.md:339-341) on a
     # kana-named file: `git mv` the file into trail/, declare both halves via
     # --staged. This is behaviour "The declared pre-stage commits"
@@ -3477,14 +3804,13 @@ def test_declared_prestage_of_a_non_ascii_rename_commits(tmp_path, monkeypatch):
     # --staged IS the remedy, and the only remaining flag, --take-index,
     # waives the guard wholesale rather than satisfying it.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     (tmp_path / "見本.md").write_text("a specimen\n")
     _git_raw(tmp_path, "add", "見本.md")
     _git_raw(tmp_path, "commit", "-q", "-m", "seed 見本.md")
     (tmp_path / "trail").mkdir()
     _git_raw(tmp_path, "mv", "見本.md", "trail/見本.md")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "retire: 見本 -> trail/",
@@ -4144,7 +4470,7 @@ def _write_finish_line(projects_root: Path, name: str) -> None:
 def test_resolve_finish_line_present_resolves(tmp_path):
     _write_finish_line(tmp_path / "system" / "projects", "doctrine")
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "doctrine")
+        commit_builder._resolve_finish_line(str(tmp_path), "doctrine", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4152,14 +4478,14 @@ def test_resolve_finish_line_present_resolves(tmp_path):
 def test_resolve_finish_line_project_dir_present_finish_line_absent_is_missing(tmp_path):
     (tmp_path / "system" / "projects" / "doctrine").mkdir(parents=True)
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "doctrine")
+        commit_builder._resolve_finish_line(str(tmp_path), "doctrine", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
 
 def test_resolve_finish_line_no_projects_root_is_uncheckable(tmp_path):
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "doctrine")
+        commit_builder._resolve_finish_line(str(tmp_path), "doctrine", files=_FILES)
         == commit_builder.DirectionalResolution.UNCHECKABLE
     )
 
@@ -4169,7 +4495,7 @@ def test_resolve_finish_line_observed_incident_versioning_against_doctrine_only_
     # project is `doctrine` — the incident this whole plan exists for.
     _write_finish_line(tmp_path / "system" / "projects", "doctrine")
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "versioning")
+        commit_builder._resolve_finish_line(str(tmp_path), "versioning", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4180,7 +4506,7 @@ def test_resolve_finish_line_token_with_dotdot_never_escapes_projects_dir(tmp_pa
     (tmp_path / "system" / "projects").mkdir(parents=True)
     (tmp_path / "system" / "finish_line.md").write_text("# not a project\n")
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "../")
+        commit_builder._resolve_finish_line(str(tmp_path), "../", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4192,7 +4518,7 @@ def test_resolve_finish_line_token_with_slash_never_escapes_projects_dir(tmp_pat
     (tmp_path / "system" / "projects").mkdir(parents=True)
     _write_finish_line(tmp_path / "system", "doctrine")
     assert (
-        commit_builder._resolve_finish_line(str(tmp_path), "../doctrine")
+        commit_builder._resolve_finish_line(str(tmp_path), "../doctrine", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4208,7 +4534,7 @@ def _write_michi(system_dir: Path, slugs: list[str]) -> None:
 def test_resolve_michi_declared_way_resolves(tmp_path):
     _write_michi(tmp_path / "system", ["sharpen-by-living", "nothing-unproven"])
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living")
+        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4216,14 +4542,14 @@ def test_resolve_michi_declared_way_resolves(tmp_path):
 def test_resolve_michi_undeclared_way_is_missing(tmp_path):
     _write_michi(tmp_path / "system", ["sharpen-by-living"])
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "not-a-real-way")
+        commit_builder._resolve_michi(str(tmp_path), "not-a-real-way", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
 
 def test_resolve_michi_file_absent_is_uncheckable(tmp_path):
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living")
+        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living", files=_FILES)
         == commit_builder.DirectionalResolution.UNCHECKABLE
     )
 
@@ -4238,7 +4564,7 @@ def test_resolve_michi_placeholder_with_no_ways_is_uncheckable_not_missing(tmp_p
         "> PLACEHOLDER — declare at instance setup.\n"
     )
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living")
+        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living", files=_FILES)
         == commit_builder.DirectionalResolution.UNCHECKABLE
     )
 
@@ -4257,7 +4583,7 @@ def test_resolve_michi_real_stamped_placeholder_is_uncheckable_not_missing(tmp_p
     system_dir.mkdir(parents=True)
     (system_dir / "michi.md").write_text(template.replace("<instance>", "kensaiapp-fresh"))
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living")
+        commit_builder._resolve_michi(str(tmp_path), "sharpen-by-living", files=_FILES)
         == commit_builder.DirectionalResolution.UNCHECKABLE
     )
 
@@ -4267,7 +4593,7 @@ def test_resolve_michi_several_ways_each_slug_resolves(tmp_path):
     _write_michi(tmp_path / "system", slugs)
     for slug in slugs:
         assert (
-            commit_builder._resolve_michi(str(tmp_path), slug)
+            commit_builder._resolve_michi(str(tmp_path), slug, files=_FILES)
             == commit_builder.DirectionalResolution.RESOLVES
         )
 
@@ -4278,7 +4604,7 @@ def test_resolve_michi_slug_only_in_prose_with_no_marker_is_missing(tmp_path):
     with (system_dir / "michi.md").open("a") as fh:
         fh.write("\nSee also the mention of `nothing-unproven` in this prose, with no marker.\n")
     assert (
-        commit_builder._resolve_michi(str(tmp_path), "nothing-unproven")
+        commit_builder._resolve_michi(str(tmp_path), "nothing-unproven", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4302,7 +4628,7 @@ def test_resolve_shukuba_bare_slug_at_root_resolves(tmp_path):
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4311,7 +4637,7 @@ def test_resolve_shukuba_full_dated_stem_at_root_resolves(tmp_path):
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "2026-08-24_x")
+        commit_builder._resolve_shukuba(str(tmp_path), "2026-08-24_x", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4320,7 +4646,7 @@ def test_resolve_shukuba_station_only_in_trail_resolves_the_close_case(tmp_path)
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x", lifecycle="trail")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4329,7 +4655,7 @@ def test_resolve_shukuba_station_only_in_parked_resolves_the_park_case(tmp_path)
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x", lifecycle="parked")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4338,7 +4664,7 @@ def test_resolve_shukuba_no_matching_station_is_missing(tmp_path):
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "not-a-real-slug")
+        commit_builder._resolve_shukuba(str(tmp_path), "not-a-real-slug", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4348,7 +4674,7 @@ def test_resolve_shukuba_resolves_regardless_of_which_project_owns_it(tmp_path):
     shukuba = tmp_path / "system" / "projects" / "some-other-project" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.RESOLVES
     )
 
@@ -4358,7 +4684,7 @@ def test_resolve_shukuba_readme_at_root_is_never_a_station(tmp_path):
     shukuba.mkdir(parents=True)
     (shukuba / "README.md").write_text("placeholder\n")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "README")
+        commit_builder._resolve_shukuba(str(tmp_path), "README", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4371,7 +4697,7 @@ def test_resolve_shukuba_instance_router_is_never_searched(tmp_path):
     (router / "x.md").write_text("# router station\n")
     (tmp_path / "system" / "projects").mkdir(parents=True)
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4379,14 +4705,14 @@ def test_resolve_shukuba_instance_router_is_never_searched(tmp_path):
 def test_resolve_shukuba_project_with_no_shukuba_folder_is_skipped_not_raised(tmp_path):
     (tmp_path / "system" / "projects" / "bare-project").mkdir(parents=True)
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
 
 def test_resolve_shukuba_no_projects_root_is_uncheckable(tmp_path):
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.UNCHECKABLE
     )
 
@@ -4395,11 +4721,13 @@ def test_resolve_shukuba_token_with_dotdot_or_slash_is_missing_not_a_read(tmp_pa
     shukuba = tmp_path / "system" / "projects" / "p" / "journey" / "shukuba"
     _write_station(shukuba, "2026-08-24_x")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "../x")
+        commit_builder._resolve_shukuba(str(tmp_path), "../x", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "p/journey/shukuba/2026-08-24_x")
+        commit_builder._resolve_shukuba(
+            str(tmp_path), "p/journey/shukuba/2026-08-24_x", files=_FILES
+        )
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4409,7 +4737,7 @@ def test_resolve_shukuba_non_md_file_matching_the_token_is_missing(tmp_path):
     shukuba.mkdir(parents=True)
     (shukuba / "x.txt").write_text("not a station\n")
     assert (
-        commit_builder._resolve_shukuba(str(tmp_path), "x")
+        commit_builder._resolve_shukuba(str(tmp_path), "x", files=_FILES)
         == commit_builder.DirectionalResolution.MISSING
     )
 
@@ -4424,12 +4752,12 @@ _REFUSAL_PREFIX = "commit_builder: refusing to commit —"
 
 
 def test_directional_refusal_none_when_unparseable():
-    assert commit_builder._directional_refusal(".", "Role: Developer") is None
+    assert commit_builder._directional_refusal(".", "Role: Developer", files=_FILES) is None
 
 
 def test_directional_refusal_none_when_reading_not_a_referent(tmp_path):
     assert commit_builder._directional_refusal(
-        str(tmp_path), "Shukuba: none — x"
+        str(tmp_path), "Shukuba: none — x", files=_FILES
     ) is None
 
 
@@ -4444,7 +4772,7 @@ def test_directional_refusal_when_shukuba_or_finish_line_names_nothing(tmp_path,
     # The 2026-10-24 tobiishi-open commit in a satellite wrote the first line,
     # and the panel could not place the change under its station. A Shukuba:
     # or Finish-line: line names its station or project before its reading.
-    refusal = commit_builder._directional_refusal(str(tmp_path), directional)
+    refusal = commit_builder._directional_refusal(str(tmp_path), directional, files=_FILES)
     assert refusal is not None
     assert refusal.splitlines()[0].startswith(_REFUSAL_PREFIX)
     form = directional.split(":")[0]
@@ -4455,9 +4783,13 @@ def test_directional_refusal_when_shukuba_or_finish_line_names_nothing(tmp_path,
 def test_directional_refusal_shukuba_naming_nothing_names_the_finish_line_fallback(tmp_path):
     # A committer who wrote `Shukuba: aside:` may have no station open; the
     # refusal names the line doctrine gives that case, not only a station.
-    refusal = commit_builder._directional_refusal(str(tmp_path), "Shukuba: aside: hygiene")
+    refusal = commit_builder._directional_refusal(
+        str(tmp_path), "Shukuba: aside: hygiene", files=_FILES
+    )
     assert "Finish-line: <project> — " in refusal
-    finish_line_refusal = commit_builder._directional_refusal(str(tmp_path), "Finish-line: aside: hygiene")
+    finish_line_refusal = commit_builder._directional_refusal(
+        str(tmp_path), "Finish-line: aside: hygiene", files=_FILES
+    )
     assert "With no station open" not in finish_line_refusal
 
 
@@ -4466,27 +4798,27 @@ def test_directional_refusal_shukuba_naming_nothing_names_the_finish_line_fallba
     "Finish-line: none — x",
 ])
 def test_directional_refusal_none_for_the_forms_that_name_nothing_legally(tmp_path, directional):
-    assert commit_builder._directional_refusal(str(tmp_path), directional) is None
+    assert commit_builder._directional_refusal(str(tmp_path), directional, files=_FILES) is None
 
 
 def test_directional_refusal_none_when_resolves(tmp_path):
     _write_finish_line(tmp_path / "system" / "projects", "doctrine")
     assert commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: doctrine — progress: x"
+        str(tmp_path), "Finish-line: doctrine — progress: x", files=_FILES
     ) is None
 
 
 def test_directional_refusal_none_when_uncheckable(tmp_path):
     # No system/projects/ at all — an external product repo.
     assert commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: doctrine — progress: x"
+        str(tmp_path), "Finish-line: doctrine — progress: x", files=_FILES
     ) is None
 
 
 def test_directional_refusal_message_when_missing(tmp_path):
     (tmp_path / "system" / "projects" / "doctrine").mkdir(parents=True)
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: versioning — progress: x"
+        str(tmp_path), "Finish-line: versioning — progress: x", files=_FILES
     )
     assert refusal is not None
     assert refusal != ""
@@ -4495,7 +4827,7 @@ def test_directional_refusal_message_when_missing(tmp_path):
 def test_directional_refusal_first_line_has_the_house_prefix(tmp_path):
     (tmp_path / "system" / "projects" / "doctrine").mkdir(parents=True)
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: versioning — progress: x"
+        str(tmp_path), "Finish-line: versioning — progress: x", files=_FILES
     )
     assert refusal.splitlines()[0].startswith(_REFUSAL_PREFIX)
 
@@ -4503,7 +4835,7 @@ def test_directional_refusal_first_line_has_the_house_prefix(tmp_path):
 def test_directional_refusal_finish_line_names_form_and_referent_and_path(tmp_path):
     (tmp_path / "system" / "projects" / "doctrine").mkdir(parents=True)
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: versioning — progress: x"
+        str(tmp_path), "Finish-line: versioning — progress: x", files=_FILES
     )
     assert "Finish-line" in refusal
     assert "versioning" in refusal
@@ -4513,7 +4845,7 @@ def test_directional_refusal_finish_line_names_form_and_referent_and_path(tmp_pa
 def test_directional_refusal_michi_names_form_and_referent_and_path(tmp_path):
     _write_michi(tmp_path / "system", ["sharpen-by-living"])
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Michi: not-a-real-way — serves: x"
+        str(tmp_path), "Michi: not-a-real-way — serves: x", files=_FILES
     )
     assert refusal is not None
     assert "Michi" in refusal
@@ -4524,7 +4856,7 @@ def test_directional_refusal_michi_names_form_and_referent_and_path(tmp_path):
 def test_directional_refusal_shukuba_names_form_referent_and_all_three_folders(tmp_path):
     (tmp_path / "system" / "projects" / "p").mkdir(parents=True)
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Shukuba: not-a-real-slug — progress: x"
+        str(tmp_path), "Shukuba: not-a-real-slug — progress: x", files=_FILES
     )
     assert refusal is not None
     assert "Shukuba" in refusal
@@ -4537,7 +4869,7 @@ def test_directional_refusal_shukuba_names_form_referent_and_all_three_folders(t
 def test_directional_refusal_never_says_directional_required_or_removable(tmp_path):
     (tmp_path / "system" / "projects" / "doctrine").mkdir(parents=True)
     refusal = commit_builder._directional_refusal(
-        str(tmp_path), "Finish-line: versioning — progress: x"
+        str(tmp_path), "Finish-line: versioning — progress: x", files=_FILES
     )
     lowered = refusal.lower()
     assert "required" not in lowered
@@ -4634,13 +4966,12 @@ def test_directional_wiring_cli_refusal_leaves_rm_target_on_disk_and_tracked(tmp
     assert tracked == "keep.txt"
 
 
-def test_directional_wiring_cli_good_referent_lands_canonical_trailers(tmp_path, monkeypatch):
+def test_directional_wiring_cli_good_referent_lands_canonical_trailers(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _write_finish_line(tmp_path / "system" / "projects", "tools")
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: real commit through the builder",
@@ -4672,12 +5003,11 @@ def test_directional_wiring_cli_good_referent_lands_canonical_trailers(tmp_path,
     "Michi: none — stamps the instance",
 ])
 def test_directional_wiring_cli_no_open_station_commits_with_finish_line_or_michi(
-        tmp_path, monkeypatch, directional):
+        tmp_path, directional):
     # With no station open, a commit names the project's finish line or the
     # instance's Michi instead; refusing a Shukuba: line that names no
     # station must leave every one of those forms committing.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _write_finish_line(tmp_path / "system" / "projects", "tools")
     shukuba = tmp_path / "system" / "projects" / "tools" / "journey" / "shukuba"
     shukuba.mkdir(parents=True)
@@ -4685,7 +5015,7 @@ def test_directional_wiring_cli_no_open_station_commits_with_finish_line_or_mich
     _write_michi(tmp_path / "system", ["sharpen"])
     (tmp_path / "work.txt").write_text("work\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "developer: work",
@@ -4975,7 +5305,9 @@ def test_resolve_workflow_version_format_and_full_sha(tmp_path):
     _init_repo(tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="2.1.0")
 
-    result = commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation")
+    result = commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    )
 
     assert result is not None
     assert re.match(r"^sdd-conversation@\d+\.\d+\.\d+ [0-9a-f]{40}$", result)
@@ -4985,16 +5317,22 @@ def test_resolve_workflow_version_no_name_returns_none(tmp_path):
     # Explicit-only. Nothing is inferred from the actor or from what is on disk.
     _init_repo(tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation")
-    assert commit_builder.resolve_workflow_version(str(tmp_path)) is None
-    assert commit_builder.resolve_workflow_version(str(tmp_path), None) is None
+    assert commit_builder.resolve_workflow_version(str(tmp_path), git=_GIT, files=_FILES) is None
+    assert commit_builder.resolve_workflow_version(
+        str(tmp_path), None, git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_workflow_version_unresolvable_returns_none(tmp_path):
     # Never fabricate, never raise. (a) absent; (b) present with no marker.
     _init_repo(tmp_path)
-    assert commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation") is None
+    assert commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    ) is None
     _add_workflow_fixture(tmp_path, "sdd-conversation", version=None)
-    assert commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation") is None
+    assert commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_workflow_version_uncommitted_source_returns_none(tmp_path):
@@ -5007,7 +5345,9 @@ def test_resolve_workflow_version_uncommitted_source_returns_none(tmp_path):
         "export const meta = { name: 'x' }\n\n// Version: 1.0.0\n"
     )
     # Deliberately NOT staged/committed.
-    assert commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation") is None
+    assert commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_resolve_workflow_version_names_the_workflow_not_another(tmp_path):
@@ -5016,7 +5356,9 @@ def test_resolve_workflow_version_names_the_workflow_not_another(tmp_path):
     _add_workflow_fixture(tmp_path, "development", version="1.0.0")
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="2.1.0")
 
-    result = commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation")
+    result = commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    )
 
     assert result is not None
     assert result.startswith("sdd-conversation@"), result
@@ -5026,13 +5368,17 @@ def test_resolve_workflow_version_sha_tracks_the_workflow_not_head(tmp_path):
     # The SHA is the workflow's last-modifying commit, never repo HEAD.
     _init_repo(tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="2.1.0")
-    before = commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation")
+    before = commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    )
     (tmp_path / "unrelated.txt").write_text("x\n")
     subprocess.run(["git", "-C", str(tmp_path), "add", "unrelated.txt"],
                    check=True, capture_output=True, text=True)
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "unrelated"],
                    check=True, capture_output=True, text=True)
-    after = commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation")
+    after = commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    )
     assert before == after
 
 
@@ -5046,7 +5392,9 @@ def test_workflow_marker_is_read_below_the_meta_block(tmp_path):
     # helper writes it there by default; this pins that the reader finds it.
     _init_repo(tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="3.2.1")
-    result = commit_builder.resolve_workflow_version(str(tmp_path), "sdd-conversation")
+    result = commit_builder.resolve_workflow_version(
+        str(tmp_path), "sdd-conversation", git=_GIT, files=_FILES
+    )
     assert result is not None and result.startswith("sdd-conversation@3.2.1 ")
 
 
@@ -5063,7 +5411,9 @@ def test_workflow_frontmatter_is_not_a_marker(tmp_path):
                    check=True, capture_output=True, text=True)
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "odd"],
                    check=True, capture_output=True, text=True)
-    assert commit_builder.resolve_workflow_version(str(tmp_path), "odd") is None
+    assert commit_builder.resolve_workflow_version(
+        str(tmp_path), "odd", git=_GIT, files=_FILES
+    ) is None
 
 
 def test_workflow_marker_first_match_wins(tmp_path):
@@ -5080,17 +5430,16 @@ def test_workflow_marker_first_match_wins(tmp_path):
                    check=True, capture_output=True, text=True)
     subprocess.run(["git", "-C", str(tmp_path), "commit", "-q", "-m", "two"],
                    check=True, capture_output=True, text=True)
-    result = commit_builder.resolve_workflow_version(str(tmp_path), "two")
+    result = commit_builder.resolve_workflow_version(str(tmp_path), "two", git=_GIT, files=_FILES)
     assert result is not None and result.startswith("two@1.2.3 "), result
 
 
-def test_end_to_end_explicit_workflow_lands_line(tmp_path, monkeypatch):
+def test_end_to_end_explicit_workflow_lands_line(tmp_path):
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="1.0.0")
     (tmp_path / "SDD.md").write_text("# SDD\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path),
         "commit",
         "--subject", "cto: the SDD lands out of the conversation",
@@ -5116,14 +5465,13 @@ def test_end_to_end_explicit_workflow_lands_line(tmp_path, monkeypatch):
     assert "Prompt-Version:" not in body
 
 
-def test_end_to_end_no_workflow_flag_omits_line(tmp_path, monkeypatch):
+def test_end_to_end_no_workflow_flag_omits_line(tmp_path):
     # A workflow present on disk does not stamp itself — explicit-only.
     _init_repo(tmp_path)
-    monkeypatch.setattr(commit_builder, "instance_repo_root", lambda: tmp_path)
     _add_workflow_fixture(tmp_path, "sdd-conversation", version="1.0.0")
     (tmp_path / "f.md").write_text("x\n")
 
-    exit_code = commit_builder.main([
+    exit_code = _main_in_instance(tmp_path, [
         "--repo", str(tmp_path), "commit",
         "--subject", "a commit with no workflow named",
         "--body", "b", "--role", "PM",
@@ -5186,16 +5534,24 @@ def test_read_marker_semver_reads_every_form(tmp_path):
     _shell_script(tmp_path / "script.sh", [("3.4.5", "the newest thing")])
     _workflow_script(tmp_path / "flow.js", "4.5.6")
 
-    assert commit_builder._read_marker_semver(tmp_path / "doctrine.md") == (
+    assert commit_builder._read_marker_semver(
+        tmp_path / "doctrine.md", read_marker_text=_READ_TEXT
+    ) == (
         "frontmatter", "1.2.0"
     )
-    assert commit_builder._read_marker_semver(tmp_path / "tool.py") == (
+    assert commit_builder._read_marker_semver(
+        tmp_path / "tool.py", read_marker_text=_READ_TEXT
+    ) == (
         "python", "2.3.4"
     )
-    assert commit_builder._read_marker_semver(tmp_path / "script.sh") == (
+    assert commit_builder._read_marker_semver(
+        tmp_path / "script.sh", read_marker_text=_READ_TEXT
+    ) == (
         "shell", "3.4.5"
     )
-    assert commit_builder._read_marker_semver(tmp_path / "flow.js") == (
+    assert commit_builder._read_marker_semver(
+        tmp_path / "flow.js", read_marker_text=_READ_TEXT
+    ) == (
         "workflow", "4.5.6"
     )
 
@@ -5207,15 +5563,21 @@ def test_read_marker_semver_takes_the_topmost_shell_entry(tmp_path):
         tmp_path / "script.sh",
         [("1.5.0", "newest"), ("1.4.0", "older"), ("1.0.0", "oldest")],
     )
-    assert commit_builder._read_marker_semver(tmp_path / "script.sh") == (
+    assert commit_builder._read_marker_semver(
+        tmp_path / "script.sh", read_marker_text=_READ_TEXT
+    ) == (
         "shell", "1.5.0"
     )
 
 
 def test_read_marker_semver_is_none_when_no_form_matches(tmp_path):
     (tmp_path / "plain.md").write_text("no marker of any kind here\n")
-    assert commit_builder._read_marker_semver(tmp_path / "plain.md") is None
-    assert commit_builder._read_marker_semver(tmp_path / "absent.md") is None
+    assert commit_builder._read_marker_semver(
+        tmp_path / "plain.md", read_marker_text=_READ_TEXT
+    ) is None
+    assert commit_builder._read_marker_semver(
+        tmp_path / "absent.md", read_marker_text=_READ_TEXT
+    ) is None
 
 
 def test_read_marker_semver_prefers_frontmatter_over_a_body_lookalike(tmp_path):
@@ -5226,7 +5588,7 @@ def test_read_marker_semver_prefers_frontmatter_over_a_body_lookalike(tmp_path):
         '---\nversion: "1.0.0"\n---\n\nThe Python form is:\n\n'
         '__version__ = "9.9.9"\n'
     )
-    assert commit_builder._read_marker_semver(tmp_path / "doc.md") == (
+    assert commit_builder._read_marker_semver(tmp_path / "doc.md", read_marker_text=_READ_TEXT) == (
         "frontmatter", "1.0.0"
     )
 
@@ -5395,7 +5757,9 @@ def test_a_plugin_marker_is_the_top_level_version_not_a_nested_one(tmp_path):
         "}\n"
     )
 
-    assert commit_builder._locate_marker(target) == ("plugin", 4, "1.2.0")
+    assert commit_builder._locate_marker(
+        target, read_marker_text=_READ_TEXT
+    ) == ("plugin", 4, "1.2.0")
 
 
 def test_merge_bump_of_a_plugin_moves_its_own_version_not_a_nested_one(tmp_path):
@@ -5425,7 +5789,7 @@ def test_a_plugin_marker_is_read_in_any_layout(tmp_path, text):
     target = tmp_path / "plugin.json"
     target.write_text(text)
 
-    located = commit_builder._locate_marker(target)
+    located = commit_builder._locate_marker(target, read_marker_text=_READ_TEXT)
     assert located is not None and located[0::2] == ("plugin", "1.0.0")
 
 
@@ -5438,21 +5802,21 @@ def test_a_plugin_manifest_without_a_top_level_semver_carries_no_marker(tmp_path
     target = tmp_path / "plugin.json"
     target.write_text(text)
 
-    assert commit_builder._locate_marker(target) is None
+    assert commit_builder._locate_marker(target, read_marker_text=_READ_TEXT) is None
 
 
 def test_a_json_file_not_named_plugin_json_carries_no_marker(tmp_path):
     target = tmp_path / "package.json"
     _plugin_manifest(target, "1.0.0")
 
-    assert commit_builder._locate_marker(target) is None
+    assert commit_builder._locate_marker(target, read_marker_text=_READ_TEXT) is None
 
 
 def test_a_plugin_manifest_that_does_not_parse_carries_no_marker(tmp_path):
     target = tmp_path / "plugin.json"
     target.write_text('{\n  "version": "1.0.0",\n')
 
-    assert commit_builder._locate_marker(target) is None
+    assert commit_builder._locate_marker(target, read_marker_text=_READ_TEXT) is None
 
 
 def test_merge_bump_prepends_a_shell_entry_and_keeps_the_old_one(tmp_path):
@@ -5515,7 +5879,7 @@ def test_a_note_that_is_only_a_change_name_leaves_a_bare_version_line(tmp_path):
     _scope_repo(tmp_path, {"core/githooks/hook.sh": _STAMPED_SHELL}, instance=True)
 
     note = commit_builder._version_note(
-        str(tmp_path), "core/githooks/hook.sh", "2026-10-26_some-slug"
+        str(tmp_path), "core/githooks/hook.sh", "2026-10-26_some-slug", reported=_REPORTED, git=_GIT
     )
 
     assert note == ""
@@ -5531,7 +5895,7 @@ def test_a_path_spelled_through_dot_segments_is_still_cleaned(tmp_path, repo_sub
 
     note = commit_builder._version_note(
         str(tmp_path / repo_sub) if repo_sub else str(tmp_path), path,
-        "the hooks move — tools change 2026-10-26_some-slug",
+        "the hooks move — tools change 2026-10-26_some-slug", reported=_REPORTED, git=_GIT,
     )
 
     assert note == "the hooks move"
@@ -5545,7 +5909,7 @@ def test_a_project_path_is_cleaned_from_a_subdirectory_repo(tmp_path):
 
     note = commit_builder._version_note(
         str(tmp_path / "core"), "githooks/hook.sh",
-        "the hooks move — see system/projects/alpha/project.md",
+        "the hooks move — see system/projects/alpha/project.md", reported=_REPORTED, git=_GIT,
     )
 
     assert note == "the hooks move"
@@ -5562,7 +5926,7 @@ def test_a_name_not_set_off_by_a_dash_drops_only_the_name(tmp_path, description,
     _scope_repo(tmp_path, {"core/githooks/hook.sh": _STAMPED_SHELL}, instance=True)
 
     assert commit_builder._version_note(
-        str(tmp_path), "core/githooks/hook.sh", description
+        str(tmp_path), "core/githooks/hook.sh", description, reported=_REPORTED, git=_GIT
     ) == note
 
 
@@ -5570,7 +5934,8 @@ def test_a_note_outside_the_scanned_roots_is_kept_whole(tmp_path):
     _scope_repo(tmp_path, {"system/tools/hook.sh": _STAMPED_SHELL}, instance=True)
 
     note = commit_builder._version_note(
-        str(tmp_path), "system/tools/hook.sh", "the hooks move — tools change 2026-10-26_some-slug"
+        str(tmp_path), "system/tools/hook.sh", "the hooks move — tools change 2026-10-26_some-slug",
+        reported=_REPORTED, git=_GIT,
     )
 
     assert note == "the hooks move — tools change 2026-10-26_some-slug"
@@ -5699,7 +6064,7 @@ def test_every_executable_marker_in_the_instance_is_reachable():
     assert len(executables) >= 45, len(executables)
     unreachable = [
         path for path in executables
-        if commit_builder._read_marker_semver(root / path) is None
+        if commit_builder._read_marker_semver(root / path, read_marker_text=_READ_TEXT) is None
     ]
     assert unreachable == [], (
         f"{len(unreachable)} marker-carrying files the merge still cannot "
@@ -5714,12 +6079,12 @@ def test_all_five_forms_are_represented_by_real_files_in_the_instance():
     root = commit_builder.instance_repo_root()
     forms = set()
     for path in _marker_carrying_executables():
-        marker = commit_builder._read_marker_semver(root / path)
+        marker = commit_builder._read_marker_semver(root / path, read_marker_text=_READ_TEXT)
         if marker is not None:
             forms.add(marker[0])
     assert {"python", "shell", "workflow", "plugin"} <= forms, forms
     assert commit_builder._read_marker_semver(
-        root / "core/doctrine/governance/versioning.md"
+        root / "core/doctrine/governance/versioning.md", read_marker_text=_READ_TEXT
     )[0] == "frontmatter"
 
 
@@ -5795,7 +6160,7 @@ def test_markers_reports_one_path_form_line_and_semver(tmp_path, capsys):
 
     assert exit_code == 0
     out = capsys.readouterr().out
-    form, index, semver = commit_builder._locate_marker(target)
+    form, index, semver = commit_builder._locate_marker(target, read_marker_text=_READ_TEXT)
     assert form == "frontmatter"
     assert semver == "1.2.3"
     assert str(target) in out
@@ -5873,7 +6238,7 @@ def test_markers_values_come_from_locate_marker_not_rederived(tmp_path, capsys):
     exit_code = commit_builder.main(["markers", str(target)])
 
     assert exit_code == 0
-    form, index, semver = commit_builder._locate_marker(target)
+    form, index, semver = commit_builder._locate_marker(target, read_marker_text=_READ_TEXT)
     assert form == "shell"
     out = capsys.readouterr().out.strip("\n")
     assert out == f"{target}: {form} line {index + 1} semver {semver}"
@@ -5890,7 +6255,7 @@ def test_markers_reports_the_workflow_form(tmp_path, capsys):
     exit_code = commit_builder.main(["markers", str(target)])
 
     assert exit_code == 0
-    located = commit_builder._locate_marker(target)
+    located = commit_builder._locate_marker(target, read_marker_text=_READ_TEXT)
     assert located == ("workflow", 1, "1.4.0")
     form, index, semver = located
     out = capsys.readouterr().out.strip("\n")
@@ -5954,7 +6319,7 @@ def test_markers_reports_a_marker_less_file_without_raising(tmp_path, capsys):
 
     assert exit_code == 0
     out = capsys.readouterr().out.strip("\n")
-    assert commit_builder._locate_marker(target) is None
+    assert commit_builder._locate_marker(target, read_marker_text=_READ_TEXT) is None
     assert out == f"{target}: no marker"
 
 
@@ -5965,29 +6330,24 @@ def test_markers_reports_an_absent_path_without_raising(tmp_path, capsys):
 
     assert exit_code == 0
     out = capsys.readouterr().out.strip("\n")
-    assert commit_builder._locate_marker(target) is None
+    assert commit_builder._locate_marker(target, read_marker_text=_READ_TEXT) is None
     assert out == f"{target}: no marker"
 
 
 def test_markers_reports_an_unreadable_path_without_raising(tmp_path, capsys):
     target = tmp_path / "locked.py"
     target.write_text('__version__ = "1.0.0"\n')
-    asked: list[Path] = []
-
-    def refusing_reader(path: Path) -> str:
-        asked.append(path)
-        raise PermissionError(13, "Permission denied", str(path))
+    files = create_autospec(commit_builder.Files, spec_set=True, instance=True)
+    files.read_text.side_effect = PermissionError(13, "Permission denied", str(target))
 
     exit_code = commit_builder._main(
-        ["markers", str(target)], read_body_file=commit_builder._read_body_file,
-        read_marker_text=refusing_reader, gate_run_records=None,
-        branch_observer=commit_builder.GitBranchObserver(),
+        ["markers", str(target)], **_real_collaborators(files=files)
     )
 
     assert exit_code == 0
     out = capsys.readouterr().out.strip("\n")
     assert out == f"{target}: no marker"
-    assert asked == [target]
+    assert files.mock_calls == [call.read_text(target)]
 
 
 def test_locate_marker_reads_the_text_its_reader_returns(tmp_path):
@@ -6060,7 +6420,7 @@ def test_locate_marker_at_ref_answers_the_marker_as_it_stood_there(tmp_path):
         check=True,
     )
 
-    located = commit_builder._locate_marker_at_ref(str(tmp_path), "a.py", first_sha)
+    located = commit_builder._locate_marker_at_ref(str(tmp_path), "a.py", first_sha, git=_GIT)
 
     assert located == ("python", 0, "1.0.0")
 
@@ -6084,11 +6444,11 @@ def test_locate_marker_at_ref_never_re_derives_locate_markers_answer(tmp_path):
         capture_output=True, text=True, check=True,
     ).stdout.strip()
 
-    located = commit_builder._locate_marker_at_ref(str(tmp_path), "deep.md", ref)
+    located = commit_builder._locate_marker_at_ref(str(tmp_path), "deep.md", ref, git=_GIT)
 
     twin = tmp_path / "twin.md"
     twin.write_text(content)
-    assert located == commit_builder._locate_marker(twin)
+    assert located == commit_builder._locate_marker(twin, read_marker_text=_READ_TEXT)
 
 
 def test_locate_marker_at_ref_answers_no_marker_for_a_path_absent_at_that_ref(tmp_path):
@@ -6104,7 +6464,7 @@ def test_locate_marker_at_ref_answers_no_marker_for_a_path_absent_at_that_ref(tm
         ["git", "-C", str(tmp_path), "commit", "-q", "-m", "add new.py"], check=True,
     )
 
-    located = commit_builder._locate_marker_at_ref(str(tmp_path), "new.py", first_sha)
+    located = commit_builder._locate_marker_at_ref(str(tmp_path), "new.py", first_sha, git=_GIT)
 
     assert located is None
 
@@ -6113,7 +6473,7 @@ def test_locate_marker_at_ref_refuses_an_unresolvable_ref_by_name(tmp_path):
     _init_repo(tmp_path)
 
     with pytest.raises(commit_builder.UnknownRefError) as exc_info:
-        commit_builder._locate_marker_at_ref(str(tmp_path), "a.py", "not-a-real-ref")
+        commit_builder._locate_marker_at_ref(str(tmp_path), "a.py", "not-a-real-ref", git=_GIT)
 
     assert "not-a-real-ref" in str(exc_info.value)
 
@@ -6340,7 +6700,7 @@ def test_locate_marker_at_ref_answers_no_marker_for_a_binary_blob(tmp_path):
     )
     ref = _base_sha(tmp_path)
 
-    assert commit_builder._locate_marker_at_ref(str(tmp_path), "logo.png", ref) is None
+    assert commit_builder._locate_marker_at_ref(str(tmp_path), "logo.png", ref, git=_GIT) is None
 
 
 # ── a binary in a branch's diff — every commit on the branch walks it ───────
@@ -7206,7 +7566,7 @@ def test_guard_passes_an_added_copy_identical_to_a_file_at_the_source(tmp_path):
     _add_to_branch(receiving, "core/run_usage.py", _COPY_BYTES)
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is None
@@ -7220,7 +7580,7 @@ def test_guard_refuses_a_copy_one_byte_away_from_the_source(tmp_path):
     _add_to_branch(receiving, "core/run_usage.py", _COPY_BYTES.replace("VALUE = 1", "VALUE = 2"))
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is not None
@@ -7237,7 +7597,7 @@ def test_guard_refuses_an_added_file_with_no_match_at_the_source(tmp_path):
     _add_to_branch(receiving, "core/run_usage.py", _COPY_BYTES)
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is not None
@@ -7254,7 +7614,9 @@ def test_guard_names_a_source_that_does_not_resolve(tmp_path):
     absent_sha = "0" * 40
 
     for declared in ((str(source), absent_sha), (str(tmp_path / "gone"), absent_sha)):
-        refusal = commit_builder._branch_marker_refusal(str(receiving), "main", [declared])
+        refusal = commit_builder._branch_marker_refusal(
+            str(receiving), "main", [declared], observer=_real_marker_observer()
+        )
 
         assert refusal is not None
         assert "core/run_usage.py" in refusal
@@ -7273,7 +7635,9 @@ def test_guard_passes_a_copy_on_one_source_when_another_does_not_resolve(tmp_pat
         [(str(tmp_path / "gone"), "0" * 40), (str(source), sha)],
         [(str(source), sha), (str(tmp_path / "gone"), "0" * 40)],
     ):
-        assert commit_builder._branch_marker_refusal(str(receiving), "main", sources) is None
+        assert commit_builder._branch_marker_refusal(
+            str(receiving), "main", sources, observer=_real_marker_observer()
+        ) is None
 
 
 def test_guard_still_refuses_an_edited_marker_on_an_existing_artifact_with_a_source_declared(
@@ -7288,7 +7652,7 @@ def test_guard_still_refuses_an_edited_marker_on_an_existing_artifact_with_a_sou
     subprocess.run(["git", "-C", str(receiving), "add", "core/versioned.py"], check=True)
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is not None
@@ -7311,7 +7675,7 @@ def test_guard_still_refuses_a_rename_that_changes_the_marker_with_a_source_decl
     subprocess.run(["git", "-C", str(receiving), "add", "core/renamed.py"], check=True)
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is not None
@@ -7324,7 +7688,9 @@ def test_guard_with_no_sources_refuses_above_creation_version_and_names_the_flag
     _feature_repo_with_versioned_file(tmp_path)
     _add_to_branch(tmp_path, "core/added.py", '__version__ = "1.2.0"\n')
 
-    refusal = commit_builder._branch_marker_refusal(str(tmp_path), "main")
+    refusal = commit_builder._branch_marker_refusal(
+        str(tmp_path), "main", observer=_real_marker_observer()
+    )
 
     assert refusal is not None
     assert "core/added.py: new artifact starts at 1.0.0, found 1.2.0" in refusal
@@ -7337,7 +7703,9 @@ def test_guard_hint_is_absent_when_only_an_edited_marker_is_refused(tmp_path):
     target.write_text('__version__ = "1.1.0"\n', encoding="utf-8")
     subprocess.run(["git", "-C", str(tmp_path), "add", "core/versioned.py"], check=True)
 
-    refusal = commit_builder._branch_marker_refusal(str(tmp_path), "main")
+    refusal = commit_builder._branch_marker_refusal(
+        str(tmp_path), "main", observer=_real_marker_observer()
+    )
 
     assert refusal is not None
     assert "--copied-from" not in refusal
@@ -7512,7 +7880,7 @@ def test_guard_judges_an_added_copy_by_the_bytes_the_commit_carries(tmp_path):
     (receiving / "core/run_usage.py").write_text(_COPY_BYTES, encoding="utf-8")
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source), sha)]
+        str(receiving), "main", [(str(source), sha)], observer=_real_marker_observer()
     )
 
     assert refusal is not None
@@ -7573,7 +7941,8 @@ def test_guard_matches_a_copy_anywhere_in_a_source_named_by_a_subdirectory(tmp_p
     _add_to_branch(receiving, "core/run_usage.py", _COPY_BYTES)
 
     refusal = commit_builder._branch_marker_refusal(
-        str(receiving), "main", [(str(source / "docs"), sha)]
+        str(receiving), "main", [(str(source / "docs"), sha)],
+        observer=_real_marker_observer(),
     )
 
     assert refusal is None
@@ -7633,7 +8002,9 @@ def test_is_kensaiapp_path_reads_the_instance_and_the_layer(tmp_path, instance, 
     if instance:
         (tmp_path / "kensaiapp.md").write_text("# an instance\n")
 
-    assert commit_builder._is_kensaiapp_path(str(tmp_path), path) is expected
+    assert commit_builder._is_kensaiapp_path(
+        str(tmp_path), path, git=_GIT, files=_FILES
+    ) is expected
 
 
 def test_a_product_repo_branch_may_set_its_own_version(tmp_path):
@@ -7730,7 +8101,9 @@ def test_the_guard_still_refuses_with_repo_at_a_subdirectory_of_an_instance(tmp_
     (tmp_path / "core/tools/tool.py").write_text('__version__ = "1.0.1"\n')
     _stage(tmp_path, "core/tools/tool.py")
 
-    assert commit_builder._branch_marker_refusal(str(tmp_path / "products/app")) is not None
+    assert commit_builder._branch_marker_refusal(
+        str(tmp_path / "products/app"), observer=_real_marker_observer()
+    ) is not None
 
 
 def test_merge_refuses_a_bump_that_climbs_out_of_a_layer(tmp_path, capsys):
@@ -7739,7 +8112,7 @@ def test_merge_refuses_a_bump_that_climbs_out_of_a_layer(tmp_path, capsys):
     )
 
     refusal = commit_builder._bump_refusal(
-        str(tmp_path), ["core/../products/app/app/__init__.py=minor"]
+        str(tmp_path), ["core/../products/app/app/__init__.py=minor"], git=_GIT, files=_FILES
     )
 
     assert refusal is not None and "not a kensaiapp artifact" in refusal
@@ -7891,9 +8264,9 @@ def test_missing_or_unreadable_body_file_refuses_before_staging(tmp_path, capsys
         raise PermissionError(13, "Permission denied", path)
 
     present = _body_file(tmp_path, "text\n")
-    exit_code = commit_builder.main(
+    exit_code = commit_builder._main(
         _commit_argv(tmp_path, "--add", "work.txt", "--body-file", str(present)),
-        read_body_file=unreadable)
+        **_real_collaborators(read_body_file=unreadable))
     stderr = capsys.readouterr().err
     assert exit_code != 0
     assert stderr.splitlines()[0] == (
@@ -7991,17 +8364,15 @@ def test_commit_hook_rejection_retains_body_file(tmp_path):
     assert source.read_bytes() == b"rejected body\n"
 
 
-def test_a_body_file_that_cannot_be_removed_is_reported_after_the_commit_lands(
-        tmp_path, capsys, monkeypatch):
+def test_a_body_file_that_cannot_be_removed_is_reported_after_the_commit_lands(tmp_path, capsys):
     _init_repo(tmp_path)
     source = _body_file(tmp_path, "body\n")
 
     def refuse(path):
         raise PermissionError(13, "Permission denied", str(path))
 
-    monkeypatch.setattr(commit_builder.os, "remove", refuse)
-    exit_code = commit_builder.main(_commit_argv(
-        tmp_path, "--add", _new_file(tmp_path), "--body-file", str(source)))
+    argv = _commit_argv(tmp_path, "--add", _new_file(tmp_path), "--body-file", str(source))
+    exit_code = commit_builder._main(argv, **_real_collaborators(remove_file=refuse))
 
     assert exit_code == 0
     assert _commit_body(tmp_path).startswith("developer: work\n\nbody\n\n")
@@ -8041,825 +8412,59 @@ def test_body_file_does_not_extend_other_builder_operations(tmp_path, operation,
     assert "--body-file" in capsys.readouterr().err
 
 
-# ── a closing marker matches this change's last gate run ────────────────────
-# A commit whose subject says `implementation complete` is compared, before anything is staged,
-# with what the gate tool last printed for the change the commit is on: its `Environment:` lines
-# and its `Failing:` lines. With no gate run on record the builder commits as it always did.
+# ── a closing marker is committed as any empty commit is (CP-2217) ──────────
 
-import gate_suite  # noqa: E402  (this section's own collaborator)
-
-CHANGE_KEY = "2026-10-22_x"
-MARKER_SUBJECT = f"developer: {CHANGE_KEY} — implementation complete"
-GATE_ENVIRONMENT = "Environment: container — python:3.12, arm64"
-OTHER_ENVIRONMENT = "Environment: owners-mac — no CI"
-REFUSAL_FIRST_LINE = (
-    "commit_builder: refusing to commit — the closing marker does not match this change's "
-    "last gate run.")
+CLOSING_KEY = "2026-11-28_x"
+CLOSING_SUBJECT = f"developer: {CLOSING_KEY} — implementation complete"
 
 
-def _change_repo(path: Path, key: str = CHANGE_KEY) -> Path:
-    """A throwaway repo checked out on the change branch `key`."""
+def _closing_repo(path: Path) -> Path:
+    """A throwaway repo checked out on the change branch."""
     path.mkdir(parents=True, exist_ok=True)
     _init_repo(path)
-    subprocess.run(["git", "-C", str(path), "checkout", "-q", "-b", key], check=True)
+    subprocess.run(["git", "-C", str(path), "checkout", "-q", "-b", CLOSING_KEY], check=True)
     return path
 
 
-def _gate_store(tmp_path: Path) -> gate_suite.FileRunRecords:
-    return gate_suite.FileRunRecords(tmp_path / "gate-runs")
-
-
-def _record_gate_run(store, repo: Path, *, key: str = CHANGE_KEY,
-                     environment: str | None = GATE_ENVIRONMENT, status: int = 0,
-                     stdout: str | None = None, stderr: str = "", also=()) -> None:
-    printed = stdout if stdout is not None else (
-        (f"{environment}\n" if environment else "") + "5 passed\n")
-    store.publish(
-        gate_suite.GateRun(key=key, checkout=str(repo), environment_line=environment,
-                           stdout=printed, stderr=stderr, status=status),
-        [str(repo), *map(str, also)])
-
-
-def _marker_body(*lines: str) -> str:
-    return "\n".join(lines) + "\n"
-
-
-def _close(repo: Path, store, body_args: list[str], *extra: str,
-           subject: str = MARKER_SUBJECT, allow_empty: bool = True) -> int:
-    flags = [*extra, *(["--allow-empty"] if allow_empty else [])]
-    return commit_builder.main(
-        _commit_argv(repo, *flags, *body_args, subject=subject), gate_run_records=store)
-
-
-def _refusal_lines(capsys) -> list[str]:
-    return capsys.readouterr().err.splitlines()
-
-
-def _state(repo: Path) -> tuple[str, str, str]:
-    return (_head(repo), _git_out(repo, "diff", "--cached", "--name-only"),
-            _git_out(repo, "status", "--porcelain"))
-
-
-@pytest.mark.parametrize("route", ["inline", "file"])
-def test_matching_green_marker_commits_with_either_body_input(tmp_path, route):
-    body = _marker_body("Suite: green", GATE_ENVIRONMENT, "", "Developer Review Notes: none.")
-    store = _gate_store(tmp_path)
-    recorded, twin = _change_repo(tmp_path / "recorded"), _change_repo(tmp_path / "twin")
-    _record_gate_run(store, recorded)
-    source = _body_file(tmp_path, body)
-
-    args = ["--body-file", str(source)] if route == "file" else ["--body", body.rstrip("\n")]
-    assert _close(recorded, store, args) == 0
-    assert _close(twin, _gate_store(tmp_path / "empty"),
-                  ["--body", body.rstrip("\n")]) == 0
-
-    assert _commit_body(recorded) == _commit_body(twin)
-    assert source.exists() is (route == "inline")
-
-
-@pytest.mark.parametrize("take_index", [False, True])
-@pytest.mark.parametrize("marker_lines, shown", [
-    ([OTHER_ENVIRONMENT], [OTHER_ENVIRONMENT]),
-    (["Suite: green"], None),
-])
-def test_marker_environment_mismatch_refuses_without_mutation(
-        tmp_path, capsys, take_index, marker_lines, shown):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo)
-    (repo / "staged.txt").write_text("staged\n")
-    subprocess.run(["git", "-C", str(repo), "add", "staged.txt"], check=True)
-    (repo / "candidate.txt").write_text("candidate\n")
-    source = _body_file(tmp_path, _marker_body("Suite: green", *marker_lines))
-    before = _state(repo)
-    flags = ["--take-index"] if take_index else ["--staged", "staged.txt"]
-
-    exit_code = _close(repo, store, ["--body-file", str(source)], "--add", "candidate.txt",
-                       *flags, allow_empty=False)
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0
-    assert lines[0] == REFUSAL_FIRST_LINE
-    if shown is None:
-        assert lines[1:3] == ["The marker has no Environment: line. The gate run printed:",
-                              f"  {GATE_ENVIRONMENT}"]
-    else:
-        assert lines[1:4] == ["The marker's Environment: line differs from the one the gate "
-                              "run printed.", f"  marker:   {OTHER_ENVIRONMENT}",
-                              f"  gate run: {GATE_ENVIRONMENT}"]
-    assert lines[-3:-1] == [
-        "Nothing was staged and no commit was made. HEAD and the index are as they were.",
-        f"The body file '{source}' is left in place."]
-    assert "Ways out: take the Environment: line" in lines[-1]
-    assert _state(repo)[:2] == before[:2]
-    assert (repo / "candidate.txt").exists()
-    assert source.read_bytes() == _marker_body("Suite: green", *marker_lines).encode()
-
-
-def test_marker_refusal_records_no_copy_declaration(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    source_repo, sha = _copy_source_repo(tmp_path, {"lib/x.py": "x\n"})
-    _record_gate_run(store, repo)
-    (repo / "x.py").write_text("x\n")
-
-    exit_code = _close(
-        repo, store, ["--body", _marker_body(OTHER_ENVIRONMENT)], "--add", "x.py",
-        "--copied-from", str(source_repo), sha, allow_empty=False)
-
-    assert exit_code != 0
-    assert _recorded_sources(repo, commit_builder._copy_source_key(CHANGE_KEY)) == []
-    assert _git_out(repo, "diff", "--cached", "--name-only") == ""
-
-
-def test_all_environment_declarations_must_match(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo)
-
-    several = _marker_body(f"**`{GATE_ENVIRONMENT}`**", f"  _{GATE_ENVIRONMENT}_  ",
-                           GATE_ENVIRONMENT)
-    assert _close(repo, store, ["--body", several]) == 0
-
-    other = _change_repo(tmp_path / "other")
-    _record_gate_run(store, other)
-    wrapped_bad = f"**`{OTHER_ENVIRONMENT}`**"
-    before = _state(other)
-    exit_code = _close(other, store,
-                       ["--body", _marker_body(GATE_ENVIRONMENT, wrapped_bad, GATE_ENVIRONMENT)])
-    lines = _refusal_lines(capsys)
-    assert exit_code != 0 and _state(other) == before
-    assert f"  marker:   {wrapped_bad}" in lines
-    assert f"  marker:   {GATE_ENVIRONMENT}" not in lines
-
-    mention = _change_repo(tmp_path / "mention")
-    _record_gate_run(store, mention)
-    away = f"See {GATE_ENVIRONMENT} for the run"
-    assert _close(mention, store, ["--body", _marker_body(away)]) != 0
-    assert "The marker has no Environment: line. The gate run printed:" in _refusal_lines(capsys)
-
-
-def test_green_gate_rejects_every_failure_declaration(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=0,
-                     stdout=f"{GATE_ENVIRONMENT}\ntests/test_a.py::test_one PASSED\n")
-    first, second = "Failing: tests/test_a.py::test_one — task 1", "**Failing: tests/other.py**"
-    before = _state(repo)
-
-    exit_code = _close(repo, store,
-                       ["--body", _marker_body(GATE_ENVIRONMENT, first, second)])
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0 and _state(repo) == before
-    at = lines.index("The gate run exited 0, so the marker must carry no Failing: line. "
-                     "It carries:")
-    assert lines[at + 1:at + 3] == [f"  {first}", f"  {second}"]
-
-
-def test_red_gate_accepts_only_literal_reported_case_ids(tmp_path, capsys):
-    stdout = (f"{GATE_ENVIRONMENT}\nFAILED tests/test_a.py::test_one - boom\n"
-              "case a — b broke\n tests/test_[x].py::t\n")
-    ok = ["Failing: tests/test_a.py::test_one — task 1",
-          "Failing: tests/test_c.py::test_three",
-          "Failing:   tests/test_a.py::test_one   — task 2",
-          "Failing: case a — b — task 3",
-          "**Failing: tests/test_[x].py::t — task 4**"]
-    repo, store = _change_repo(tmp_path / "ok"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=1, stdout=stdout,
-                     stderr="ERROR tests/test_c.py::test_three\n")
-    assert _close(repo, store, ["--body", _marker_body(GATE_ENVIRONMENT, *ok)]) == 0
-
-    bad = ["Failing: tests/test_b.py::test_two — task 5",
-           "Failing: tests/*.py::test_one — task 6",
-           "Failing: case a — c — task 7",
-           "Failing:"]
-    other = _change_repo(tmp_path / "bad")
-    _record_gate_run(store, other, status=1, stdout=stdout,
-                     stderr="ERROR tests/test_c.py::test_three\n")
-    before = _state(other)
-    exit_code = _close(other, store, ["--body", _marker_body(GATE_ENVIRONMENT, *bad)])
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0 and _state(other) == before
-    at = lines.index("These Failing: lines name a case that appears nowhere in the gate run's "
-                     "output:")
-    assert lines[at + 1:at + 9] == [
-        f"  {bad[0]}", "    case id looked for: tests/test_b.py::test_two",
-        f"  {bad[1]}", "    case id looked for: tests/*.py::test_one",
-        f"  {bad[2]}", "    case id looked for: case a — c",
-        f"  {bad[3]}", "    case id looked for: "]
-
-
-# Only the first run of consecutive `Environment:` / `Failing:` lines is the marker's declaration
-# (CP-854, CP-855): a later prose line opening with the quoted prefix is not read.
-
-MENTION_OF_ENVIRONMENT = "`Environment:` lines are the bare lines at the top of this record."
-MENTION_OF_FAILING = "`Failing:` lines name each failing case, one per line."
-
-
-def test_a_marker_block_followed_by_a_wrapped_environment_mention_commits(tmp_path):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo)
-
-    body = _marker_body("Suite: green", GATE_ENVIRONMENT, "", "The marker's head is read by the",
-                        MENTION_OF_ENVIRONMENT)
-
-    assert _close(repo, store, ["--body", body]) == 0
-
-
-def test_a_mismatching_environment_line_inside_the_run_is_still_refused(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo)
-    before = _state(repo)
-
-    exit_code = _close(repo, store, ["--body", _marker_body(
-        "Suite: green", GATE_ENVIRONMENT, OTHER_ENVIRONMENT, "", MENTION_OF_ENVIRONMENT)])
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0 and _state(repo) == before
-    assert lines[0] == REFUSAL_FIRST_LINE
-    assert f"  marker:   {OTHER_ENVIRONMENT}" in lines
-    assert f"  gate run: {GATE_ENVIRONMENT}" in lines
-
-
-def test_an_environment_line_after_the_run_is_not_read_even_if_it_mismatches(tmp_path):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo)
-
-    body = _marker_body("Suite: green", GATE_ENVIRONMENT, "", "A note.", OTHER_ENVIRONMENT)
-
-    assert _close(repo, store, ["--body", body]) == 0
-
-
-def test_a_failing_mention_after_the_run_on_a_red_gate_commits(tmp_path):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=1,
-                     stdout=f"{GATE_ENVIRONMENT}\nFAILED tests/test_a.py::test_one - boom\n")
-
-    body = _marker_body(GATE_ENVIRONMENT, "Failing: tests/test_a.py::test_one — task 1", "",
-                        "Every red case is named; the", MENTION_OF_FAILING)
-
-    assert _close(repo, store, ["--body", body]) == 0
-
-
-def test_a_failing_mention_that_opens_a_green_markers_only_block_is_still_refused(
-        tmp_path, capsys):
-    # The rule's limit (change_spec.md, Out of Scope): with no real `Failing:` line before it, a
-    # prose line opening with the quoted prefix is the first match and starts the run.
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=0)
-
-    exit_code = _close(repo, store, ["--body", _marker_body(
-        "Suite: green", GATE_ENVIRONMENT, "", MENTION_OF_FAILING)])
-
-    assert exit_code != 0
-    assert ("The gate run exited 0, so the marker must carry no Failing: line. It carries:"
-            in _refusal_lines(capsys))
-
-
-def test_a_failing_line_inside_the_run_naming_an_absent_case_is_still_refused(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=1,
-                     stdout=f"{GATE_ENVIRONMENT}\nFAILED tests/test_a.py::test_one - boom\n")
-    before = _state(repo)
-
-    exit_code = _close(repo, store, ["--body", _marker_body(
-        GATE_ENVIRONMENT, "Failing: tests/test_a.py::test_one — task 1",
-        "Failing: tests/test_gone.py::test_two — task 2", "", MENTION_OF_FAILING)])
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0 and _state(repo) == before
-    at = lines.index("These Failing: lines name a case that appears nowhere in the gate run's "
-                     "output:")
-    assert lines[at + 1:at + 3] == ["  Failing: tests/test_gone.py::test_two — task 2",
-                                    "    case id looked for: tests/test_gone.py::test_two"]
-
-
-def test_marker_refusal_reports_all_failed_checks(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=2, stdout=f"{GATE_ENVIRONMENT}\nFAILED t.py::good\n")
-
-    exit_code = _close(repo, store, ["--body", _marker_body(
-        OTHER_ENVIRONMENT, "Failing: t.py::good — task 1", "Failing: t.py::gone — task 2",
-        "Failing: t.py::also_gone")])
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0
-    assert lines[0] == REFUSAL_FIRST_LINE
-    assert f"  marker:   {OTHER_ENVIRONMENT}" in lines
-    assert "  Failing: t.py::gone — task 2" in lines
-    assert "  Failing: t.py::also_gone" in lines
-    assert "  Failing: t.py::good — task 1" not in lines
-    assert lines.count("    case id looked for: t.py::gone") == 1
-    assert lines.count("    case id looked for: t.py::also_gone") == 1
-
-
-def test_matching_refused_gate_environment_can_commit(tmp_path):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    refused = "Environment: unresolved — the CI file is unreadable"
-    _record_gate_run(store, repo, environment=refused, status=1, stdout=f"{refused}\n",
-                     stderr="why\n")
-
-    assert _close(repo, store, ["--body", _marker_body("Suite: red", refused)]) == 0
-
-
-def test_marker_uses_latest_completed_run_at_any_gate(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, environment=OTHER_ENVIRONMENT)
-    _record_gate_run(store, repo, environment=GATE_ENVIRONMENT, status=3,
-                     stdout=f"{GATE_ENVIRONMENT}\nFAILED a::b\n")
-
-    assert _close(repo, store, ["--body", _marker_body(OTHER_ENVIRONMENT)]) != 0
-    assert f"  gate run: {GATE_ENVIRONMENT}" in _refusal_lines(capsys)
-    assert _close(repo, store, ["--body", _marker_body(GATE_ENVIRONMENT, "Failing: a::b")]) == 0
-
-
-def test_marker_ignores_other_changes_gate_records(tmp_path):
-    store = _gate_store(tmp_path)
-    stale = _marker_body(OTHER_ENVIRONMENT, "Suite: red", "Failing: t.py::x — task 1")
-
-    other_key = _change_repo(tmp_path / "other-key")
-    _record_gate_run(store, other_key, key="another-change")
-    assert _close(other_key, store, ["--body", stale]) == 0
-
-    other_instance = _change_repo(tmp_path / "other-instance")
-    elsewhere = _change_repo(tmp_path / "elsewhere")
-    _record_gate_run(store, elsewhere)
-    assert _close(other_instance, store, ["--body", stale]) == 0
-
-
-def test_marker_resolves_aliases_and_the_separate_code_checkout(tmp_path, capsys):
-    store = _gate_store(tmp_path)
-    pipeline = _change_repo(tmp_path / "pipeline")
-    code = _change_repo(tmp_path / "code")
-    _record_gate_run(store, pipeline, also=[code])
-    link = tmp_path / "code-link"
-    link.symlink_to(code)
-
-    assert _close(link, store, ["--body", _marker_body(OTHER_ENVIRONMENT)]) != 0
-    assert f"  gate run: {GATE_ENVIRONMENT}" in _refusal_lines(capsys)
-    assert _close(code, store, ["--body", _marker_body(GATE_ENVIRONMENT)]) == 0
-
-
-def test_a_subdirectory_repo_argument_is_compared_at_its_worktree_root(tmp_path, capsys):
-    store = _gate_store(tmp_path)
-    repo = _change_repo(tmp_path / "repo")
-    (repo / "sub").mkdir()
-    _record_gate_run(store, repo)
-
-    assert _close(repo / "sub", store, ["--body", _marker_body(OTHER_ENVIRONMENT)]) != 0
-    assert _refusal_lines(capsys)[0] == REFUSAL_FIRST_LINE
-
-
-def test_nonclosing_and_no_record_markers_retain_existing_behaviour(tmp_path):
-    store = _gate_store(tmp_path)
-    stale = _marker_body(OTHER_ENVIRONMENT, "Failing: t.py::x")
-
-    paused = _change_repo(tmp_path / "paused")
-    _record_gate_run(store, paused)
-    assert _close(paused, store, ["--body", stale],
-                  subject=f"developer: {CHANGE_KEY} — implementation paused after task 2") == 0
-
-    empty = _change_repo(tmp_path / "empty")
-    assert _close(empty, store, ["--body", "Developer Review Notes: none."]) == 0
-
-    taken = _change_repo(tmp_path / "taken")
-    (taken / "staged.txt").write_text("s\n")
-    subprocess.run(["git", "-C", str(taken), "add", "staged.txt"], check=True)
-    assert _close(taken, store, ["--body", stale], "--take-index", allow_empty=False) == 0
-
-
-def test_marker_check_does_not_expand_suite_or_failure_contract(tmp_path):
-    store = _gate_store(tmp_path)
-    nonzero = dict(status=1, stdout=f"{GATE_ENVIRONMENT}\nFAILED a::b\nFAILED a::c\n")
-
-    omitted = _change_repo(tmp_path / "omitted")
-    _record_gate_run(store, omitted, **nonzero)
-    assert _close(omitted, store, ["--body", _marker_body("Suite: red", GATE_ENVIRONMENT)]) == 0
-
-    subset = _change_repo(tmp_path / "subset")
-    _record_gate_run(store, subset, **nonzero)
-    assert _close(subset, store, ["--body", _marker_body(
-        "Suite: green", GATE_ENVIRONMENT, "Failing: a::b")]) == 0
-
-
-def test_a_commit_without_a_gate_record_store_reads_the_real_default(tmp_path, monkeypatch):
-    repo = _change_repo(tmp_path / "repo")
-    real = _gate_store(tmp_path)
-    _record_gate_run(real, repo)
-    monkeypatch.setattr(gate_suite, "default_run_records", lambda: real)
-
-    assert commit_builder.main(_commit_argv(
-        repo, "--allow-empty", "--body", _marker_body(OTHER_ENVIRONMENT),
-        subject=MARKER_SUBJECT)) != 0
-
-
-# ── the refusals' words, whole (change_text.md § The builder's refusal messages) ─────────────
-# Each refusal is published text, printed line by line exactly as written; these pin every line,
-# not only the first, so a reworded or dropped line is a red test rather than a quiet drift.
-
-MARKER_WAYS_OUT = (
-    "Ways out: take the Environment: line and each failing case id from this change's last gate "
-    "run, then commit again. If the body was read from a file, check that this run wrote it. A "
-    "body another change left behind carries that change's lines, not this one's.")
-NOTHING_STAGED_MARKER = (
-    "Nothing was staged and no commit was made. HEAD and the index are as they were.")
-NO_GATE_ENVIRONMENT = "(the gate run printed no Environment: line)"
-
-
-def test_the_body_file_refusals_print_their_whole_text(tmp_path, capsys):
-    _init_repo(tmp_path)
-    _new_file(tmp_path)
-    source = _body_file(tmp_path, "the body\n")
-
-    assert commit_builder.main(_commit_argv(
-        tmp_path, "--add", "work.txt", "--body", "", "--body-file", str(source))) != 0
-    assert _refusal_lines(capsys) == [
-        "commit_builder: refusing to commit — --body and --body-file were both given.",
-        "A commit takes its body from one of the two, so the builder will not guess which one "
-        "you meant.",
-        f"Nothing was staged and no commit was made. The body file '{source}' is left in place.",
-        'Ways out: pass only one of the two. An empty --body "" still counts as given.',
-    ]
-
-    missing = tmp_path / "gone" / "body"
-    assert commit_builder.main(_commit_argv(
-        tmp_path, "--add", "work.txt", "--body-file", str(missing))) != 0
-    assert _refusal_lines(capsys) == [
-        f"commit_builder: refusing to commit — the body file '{missing}' does not exist.",
-        "Nothing was staged and no commit was made.",
-        "Ways out: check the path given to --body-file. The builder removes a body file once its "
-        "commit lands, so if this path was already used for a commit, write the body to a new "
-        "file from mktemp.",
-    ]
-
-    def unreadable(path: str) -> str:
-        raise PermissionError(13, "Permission denied", path)
-
-    assert commit_builder.main(
-        _commit_argv(tmp_path, "--add", "work.txt", "--body-file", str(source)),
-        read_body_file=unreadable) != 0
-    assert _refusal_lines(capsys) == [
-        f"commit_builder: refusing to commit — the body file '{source}' cannot be read: "
-        "Permission denied.",
-        "Nothing was staged and no commit was made. The body file is left in place.",
-        "Ways out: make the file readable as text, or write the body to a new file from mktemp.",
-    ]
-    assert source.read_bytes() == b"the body\n"
-
-
-def test_a_marker_refusal_from_a_body_file_prints_its_whole_text(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=0)
-    wrapped = f"**{OTHER_ENVIRONMENT}**"
-    failing = "Failing: tests/test_a.py::test_one — task 1"
-    source = _body_file(tmp_path, _marker_body("Suite: green", wrapped, failing))
-
-    assert _close(repo, store, ["--body-file", str(source)]) != 0
-
-    assert _refusal_lines(capsys) == [
-        REFUSAL_FIRST_LINE,
-        "The marker's Environment: line differs from the one the gate run printed.",
-        f"  marker:   {wrapped}",
-        f"  gate run: {GATE_ENVIRONMENT}",
-        "The gate run exited 0, so the marker must carry no Failing: line. It carries:",
-        f"  {failing}",
-        NOTHING_STAGED_MARKER,
-        f"The body file '{source}' is left in place.",
-        MARKER_WAYS_OUT,
-    ]
-
-
-def test_an_inline_marker_refusal_names_no_body_file(tmp_path, capsys):
-    repo, store = _change_repo(tmp_path / "repo"), _gate_store(tmp_path)
-    _record_gate_run(store, repo, status=1, stdout=f"{GATE_ENVIRONMENT}\nFAILED a::b\n")
-
-    body = _marker_body("Suite: red", "Failing: a::c — task 1")
-    assert _close(repo, store, ["--body", body]) != 0
-
-    assert _refusal_lines(capsys) == [
-        REFUSAL_FIRST_LINE,
-        "The marker has no Environment: line. The gate run printed:",
-        f"  {GATE_ENVIRONMENT}",
-        "These Failing: lines name a case that appears nowhere in the gate run's output:",
-        "  Failing: a::c — task 1",
-        "    case id looked for: a::c",
-        NOTHING_STAGED_MARKER,
-        MARKER_WAYS_OUT,
-    ]
-
-
-def test_a_gate_run_that_printed_no_environment_line_is_shown_as_such(tmp_path, capsys):
-    # A run that stopped on a handled error after its checkout was known is on record with no
-    # `Environment:` line (gate_suite `_main_run`). CP-758 still holds the marker to it: a marker
-    # line has no printed line to match, and a marker with none "differs" by the rule's own words.
-    store = _gate_store(tmp_path)
-    declared = _change_repo(tmp_path / "declared")
-    _record_gate_run(store, declared, environment=None, status=2, stdout="",
-                     stderr="gate_suite: the inputs file is malformed\n")
-    assert _close(declared, store, ["--body", _marker_body(GATE_ENVIRONMENT)]) != 0
-    assert _refusal_lines(capsys)[1:4] == [
-        "The marker's Environment: line differs from the one the gate run printed.",
-        f"  marker:   {GATE_ENVIRONMENT}",
-        f"  gate run: {NO_GATE_ENVIRONMENT}",
-    ]
-
-    bare = _change_repo(tmp_path / "bare")
-    _record_gate_run(store, bare, environment=None, status=2, stdout="",
-                     stderr="gate_suite: the inputs file is malformed\n")
-    before = _state(bare)
-    assert _close(bare, store, ["--body", _marker_body("Suite: red")]) != 0
-    assert _refusal_lines(capsys)[1:3] == [
-        "The marker has no Environment: line. The gate run printed:",
-        f"  {NO_GATE_ENVIRONMENT}",
-    ]
-    assert _state(bare) == before
-
-
-# ── a closing marker against a run of several containers (change_text.md § The closing-marker
-# refusal messages) ──────────────────────────────────────────────────────────────────────────────
-# A run that printed two or more `Environment:` lines is closed by a marker that carries every one
-# of them: the builder compares the marker's lines with the run's as sets, names each line missing
-# and each line the run did not print, and changes nothing when it refuses.
-
-CELLS = [f"Environment: container — python:{tag}, arm64" for tag in ("3.11", "3.12", "3.13")]
-MATRIX_WAYS_OUT = (
-    "Ways out: take every Environment: line and each failing case id from this change's last "
-    "gate run, then commit again. If the body was read from a file, check that this run wrote it. "
-    "A body another change left behind carries that change's lines, not this one's.")
-
-
-def _record_matrix_run(store, repo: Path, lines=CELLS, *, status: int = 0,
-                       stdout: str | None = None, stderr: str = "",
-                       key: str = CHANGE_KEY) -> None:
-    printed = stdout if stdout is not None else (
-        "".join(f"{line}\n" for line in lines) + "5 passed\n")
-    store.publish(
-        gate_suite.GateRun(key=key, checkout=str(repo), environment_line=None, stdout=printed,
-                           stderr=stderr, status=status, environment_lines=tuple(lines)),
-        [str(repo)])
-
-
-def _matrix_close(tmp_path, name: str, body: str, route: str = "inline", *extra: str,
-                  stdout: str | None = None, stderr: str = "", status: int = 0, record=None):
-    repo, store = _change_repo(tmp_path / name), _gate_store(tmp_path / name)
-    if record is not None:
-        record(store, repo)
-    else:
-        _record_matrix_run(store, repo, stdout=stdout, stderr=stderr, status=status)
-    source = _body_file(tmp_path, body, name=f"{name}.txt")
-    args = ["--body-file", str(source)] if route == "file" else ["--body", body.rstrip("\n")]
-    return repo, source, _close(repo, store, args, *extra)
-
-
-@pytest.mark.parametrize("route", ["inline", "file"])
-def test_three_cell_marker_matches_and_missing_or_different_cell_never_commits(
-        tmp_path, capsys, route):
-    repo, source, exit_code = _matrix_close(
-        tmp_path, "whole", _marker_body("Suite: green", *CELLS), route)
-    assert exit_code == 0 and all(line in _commit_body(repo) for line in CELLS)
-    assert _git_out(repo, "log", "-1", "--format=%s").strip() == MARKER_SUBJECT
-    assert source.exists() is (route == "inline")
-
-    different = [CELLS[0], CELLS[1], "Environment: container — python:3.14, arm64"]
-    for name, lines in (("missing", CELLS[:2]), ("different", different)):
-        repo, source, exit_code = _matrix_close(
-            tmp_path, name, _marker_body("Suite: green", *lines), route)
-        assert exit_code != 0
-        assert _git_out(repo, "log", "--format=%s").count("implementation complete") == 0
-        assert route == "inline" or source.exists()
-    capsys.readouterr()
-
-
-def test_marker_set_equality_ignores_order_duplicates_and_markup(tmp_path):
-    shuffled = _marker_body(f"**`{CELLS[2]}`**", f"  _{CELLS[0]}_  ", CELLS[1], CELLS[0],
-                            CELLS[2], "Suite: green")
-    repo, _, exit_code = _matrix_close(tmp_path, "markup", shuffled)
-    assert exit_code == 0
-
-
-def _matrix_refusal(tmp_path, capsys, name, marker_lines, *, take_index=False, route="file",
-                    stdout=None, stderr="", status=0, extra_lines=(), record=None):
-    repo, store = _change_repo(tmp_path / name), _gate_store(tmp_path / name)
-    if record is not None:
-        record(store, repo)
-    else:
-        _record_matrix_run(store, repo, stdout=stdout, stderr=stderr, status=status)
-    (repo / "staged.txt").write_text("staged\n")
-    subprocess.run(["git", "-C", str(repo), "add", "staged.txt"], check=True)
-    (repo / "candidate.txt").write_text("candidate\n")
-    body = _marker_body("Suite: green", *marker_lines, *extra_lines)
-    source = _body_file(tmp_path, body, name=f"{name}.txt")
-    args = ["--body-file", str(source)] if route == "file" else ["--body", body.rstrip("\n")]
-    before = _state(repo)
-    index_bytes = _git_out(repo, "diff", "--cached")
-    flags = ["--take-index"] if take_index else ["--staged", "staged.txt"]
-
-    exit_code = _close(repo, store, args, "--add", "candidate.txt", *flags, allow_empty=False)
-    lines = _refusal_lines(capsys)
-
-    assert exit_code != 0 and lines[0] == REFUSAL_FIRST_LINE
-    assert _state(repo)[:2] == before[:2] and _git_out(repo, "diff", "--cached") == index_bytes
-    assert (repo / "candidate.txt").read_text() == "candidate\n"
-    if route == "file":
-        assert source.read_bytes() == body.encode()
-    return lines, source
-
-
-def printed(lines: list[str]) -> list[str]:
-    return [f"  {line}" for line in lines]
-
-
-def closing_lines(source: Path | None) -> list[str]:
-    return [NOTHING_STAGED_MARKER,
-            *([f"The body file '{source}' is left in place."] if source is not None else []),
-            MATRIX_WAYS_OUT]
-
-
-@pytest.mark.parametrize("take_index", [False, True])
-def test_marker_refusal_names_every_cause_and_changes_nothing(tmp_path, capsys, take_index):
-    lines, source = _matrix_refusal(tmp_path, capsys, "none", [], take_index=take_index)
-    assert lines == [REFUSAL_FIRST_LINE, "The marker has no Environment: line. The gate run "
-                     "printed these 3:", *printed(CELLS), *closing_lines(source)]
-
-    lines, source = _matrix_refusal(tmp_path, capsys, "one", [CELLS[0], CELLS[2]],
-                                    take_index=take_index)
-    assert lines == [REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing "
-                     "from the marker:", *printed([CELLS[1]]), *closing_lines(source)]
-
-    lines, source = _matrix_refusal(tmp_path, capsys, "several", [CELLS[1]], route="inline",
-                                    take_index=take_index)
-    assert lines == [REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing "
-                     "from the marker:", *printed([CELLS[0], CELLS[2]]), *closing_lines(None)]
-
-    stray = "Environment: container — python:3.14, arm64"
-    wrapped = f"**`{stray}`**"
-    lines, source = _matrix_refusal(tmp_path, capsys, "extra", [*CELLS, wrapped, wrapped, stray],
-                                    take_index=take_index)
-    assert lines == [REFUSAL_FIRST_LINE, "These Environment: lines in the marker are not ones the "
-                     "gate run printed:", *printed([wrapped, stray]), *closing_lines(source)]
-
-    lines, source = _matrix_refusal(tmp_path, capsys, "both", [CELLS[0], stray],
-                                    take_index=take_index)
-    assert lines == [
-        REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing from the "
-        "marker:", *printed(CELLS[1:]), "These Environment: lines in the marker are not ones the "
-        "gate run printed:", *printed([stray]), *closing_lines(source)]
-
-
-NOT_READY_RUN = ["Environment: container — python:3.12, arm64",
-                 "Environment: not-ready — python:3.12, arm64 — the test command exited 127, "
-                 "the status the shell gives a command it cannot find"]
-
-
-def _record_not_ready_run(store, repo: Path) -> None:
-    _record_matrix_run(store, repo, NOT_READY_RUN, status=1,
-                       stdout="".join(f"{line}\n" for line in NOT_READY_RUN) + "suite out\n",
-                       stderr="sh: 1: pytest: not found\n")
-
-
-def test_a_marker_leaving_out_the_not_ready_line_is_refused(tmp_path, capsys):
-    # CP-838: a single environment that was not ready printed two lines, and the builder refuses a
-    # marker that carries the environment's own line but not the `not-ready` one.
-    lines, source = _matrix_refusal(tmp_path, capsys, "left-out", NOT_READY_RUN[:1],
-                                    record=_record_not_ready_run)
-    assert lines == [REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing "
-                     "from the marker:", *printed(NOT_READY_RUN[1:]), *closing_lines(source)]
-
-    repo, _, exit_code = _matrix_close(tmp_path, "both-lines",
-                                       _marker_body("Suite: red", *NOT_READY_RUN),
-                                       record=_record_not_ready_run)
-    assert exit_code == 0 and all(line in _commit_body(repo) for line in NOT_READY_RUN)
-
-
-def test_legacy_marker_refusal_text_is_unchanged(tmp_path, capsys):
-    # A run of one container, or of none: the refusals read as they always did.
-    repo, store = _change_repo(tmp_path / "one"), _gate_store(tmp_path / "one")
-    _record_matrix_run(store, repo, [GATE_ENVIRONMENT])
-    source = _body_file(tmp_path, _marker_body(OTHER_ENVIRONMENT), name="one.txt")
-    assert _close(repo, store, ["--body-file", str(source)]) != 0
-    assert _refusal_lines(capsys) == [
-        REFUSAL_FIRST_LINE,
-        "The marker's Environment: line differs from the one the gate run printed.",
-        f"  marker:   {OTHER_ENVIRONMENT}", f"  gate run: {GATE_ENVIRONMENT}",
-        NOTHING_STAGED_MARKER, f"The body file '{source}' is left in place.", MARKER_WAYS_OUT]
-
-    bare, store = _change_repo(tmp_path / "bare"), _gate_store(tmp_path / "bare")
-    _record_matrix_run(store, bare, [])
-    assert _close(bare, store, ["--body", _marker_body("Suite: green")]) != 0
-    assert _refusal_lines(capsys) == [
-        REFUSAL_FIRST_LINE, "The marker has no Environment: line. The gate run printed:",
-        f"  {NO_GATE_ENVIRONMENT}", NOTHING_STAGED_MARKER, MARKER_WAYS_OUT]
-
-
-def test_failing_cases_are_checked_across_every_cells_streams(tmp_path, capsys):
-    stdout = "".join(f"{line}\n" for line in CELLS) + "FAILED tests/a.py::one\n"
-    stderr = "ERROR tests/b.py::two\n"
-    ok = ["Failing: tests/a.py::one — task 1", "Failing: tests/b.py::two — task 2"]
-    repo, _, exit_code = _matrix_close(
-        tmp_path, "ok", _marker_body("Suite: red", *CELLS, *ok), stdout=stdout, stderr=stderr,
-        status=1)
-    assert exit_code == 0
-
-    # Aggregate success rejects any Failing: line.
-    lines, source = _matrix_refusal(tmp_path, capsys, "green", CELLS, extra_lines=ok[:1],
-                                    stdout=stdout)
-    at = lines.index("The gate run exited 0, so the marker must carry no Failing: line. "
-                     "It carries:")
-    assert lines[at + 1] == f"  {ok[0]}" and lines[-1] == MATRIX_WAYS_OUT
-
-    # An absent id, a blank one, and a missing environment line are named together.
-    bad = ["Failing: tests/c.py::three — task 3", "Failing:"]
-    lines, source = _matrix_refusal(tmp_path, capsys, "absent", CELLS[:2], extra_lines=bad,
-                                    stdout=stdout, stderr=stderr, status=1)
-    assert lines == [
-        REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing from the "
-        "marker:", f"  {CELLS[2]}",
-        "These Failing: lines name a case that appears nowhere in the gate run's output:",
-        f"  {bad[0]}", "    case id looked for: tests/c.py::three", f"  {bad[1]}",
-        "    case id looked for: ", *closing_lines(source)]
-
-    # A failing case alone on a multi-cell run still gets the plural way out.
-    lines, source = _matrix_refusal(tmp_path, capsys, "case-only", CELLS, extra_lines=bad[:1],
-                                    stdout=stdout, stderr=stderr, status=1)
-    assert lines[-1] == MATRIX_WAYS_OUT and lines[1].startswith("These Failing: lines")
-
-
-# ── a closing marker against a mixed run: containers and macOS guests (CP-801, design T13) ──────
-# The run is a real completed one: the gate's own recording layer kept it, and the builder reads it
-# back from that store. Only the host under the gate is a fake.
-
-import dataclasses  # noqa: E402
-import test_gate_suite as gate_tests  # noqa: E402
-
-MIXED_CELLS = [*gate_tests.LINUX_LINES, *gate_tests.GUEST_LINES]
-
-
-def _record_completed_mixed_run(store, repo: Path, *, results=None, key: str = CHANGE_KEY) -> None:
-    """Run the mixed gate on the fake host with `store` as its run store, then keep what it stored
-    for this change's checkout, as the gate does for a real one."""
-    harness = gate_tests.mixed_harness(store=store, results=results)
-    status = gate_tests.run_recorded(
-        harness, inputs=gate_tests.mixed_raw(versions=gate_tests.MIXED_VERSIONS))
-    stored = store.latest(gate_tests.WORKTREE, "key1")
-    assert stored.environment_lines == tuple(MIXED_CELLS) and stored.status == status
-    store.publish(dataclasses.replace(stored, key=key), [str(repo)])
-
-
-@pytest.mark.parametrize("route", ["inline", "file"])
-@pytest.mark.parametrize("failed", [False, True], ids=["passed", "completed-failed"])
-def test_mixed_run_marker_with_every_declaration_commits(tmp_path, route, failed):
-    # CP-801/T13: all three declarations, the one guest's among them, close the change by the
-    # inline and the file route, whether the run passed or completed with a failed cell.
-    results = {"guest-0": gate_suite.Completed(3, "guest-0 failed\n", "")} if failed else None
-    repo, source, exit_code = _matrix_close(
-        tmp_path, "mixed", _marker_body("Suite: green", *MIXED_CELLS), route,
-        record=lambda store, repo: _record_completed_mixed_run(store, repo, results=results))
-
-    assert exit_code == 0
-    assert all(line in _commit_body(repo) for line in MIXED_CELLS)
-    assert _git_out(repo, "log", "-1", "--format=%s").strip() == MARKER_SUBJECT
-    assert source.exists() is (route == "inline")
-
-
-@pytest.mark.parametrize("route", ["inline", "file"])
-def test_missing_guest_version_declaration_refuses_without_mutation(tmp_path, capsys, route):
-    # The guest's line is omitted and the container lines stay: the refusal names that line alone,
-    # and repeating a retained line does not stand in for it.
-    lost = gate_tests.GUEST_LINES[0]
-    for name, lines in (("omitted", MIXED_CELLS[:2]),
-                        ("repeated", [*MIXED_CELLS[:2], MIXED_CELLS[1], MIXED_CELLS[1]])):
-        lines_out, source = _matrix_refusal(
-            tmp_path, capsys, name, lines, route=route, record=_record_completed_mixed_run)
-        assert lines_out == [
-            REFUSAL_FIRST_LINE, "These Environment: lines from the gate run are missing from "
-            "the marker:", *printed([lost]),
-            *closing_lines(source if route == "file" else None)]
-
-
-def test_a_matrix_marker_block_followed_by_a_wrapped_environment_mention_commits(tmp_path):
-    # CP-854 on the several-container path, the shape the real report had: the run's lines as one
-    # block, then prose whose wrapped line opens with the quoted prefix. The mention is not read,
-    # so it is not a line "the gate run did not print".
-    body = _marker_body("Suite: green", *CELLS, "", "The marker's head is read by the",
-                        MENTION_OF_ENVIRONMENT)
-    for route in ("inline", "file"):
-        _, _, exit_code = _matrix_close(tmp_path, f"mention-{route}", body, route)
-        assert exit_code == 0, route
-
-
-def test_mixed_marker_preserves_set_comparison(tmp_path, capsys):
-    # Order, repetition and the markup the builder already strips keep their meaning; a line the
-    # run did not print still refuses, and is named as one.
-    first, second, third = MIXED_CELLS
-    shuffled = _marker_body(f"**`{third}`**", f"  _{first}_  ", second, first, second, third,
-                            "Suite: green")
-    _, _, exit_code = _matrix_close(tmp_path, "markup", shuffled,
-                                    record=_record_completed_mixed_run)
-    assert exit_code == 0
-
-    stray = f"Environment: macos-guest {gate_tests.DASH} {gate_tests.GUEST_NAME}, toolchain 3.12"
-    lines, source = _matrix_refusal(tmp_path, capsys, "extra", [*MIXED_CELLS, stray],
-                                    record=_record_completed_mixed_run)
-    assert lines == [REFUSAL_FIRST_LINE, "These Environment: lines in the marker are not ones the "
-                     "gate run printed:", *printed([stray]), *closing_lines(source)]
+def _assert_one_empty_commit(repo: Path, before: str) -> None:
+    assert _git_out(repo, "rev-parse", "HEAD~1").strip() == before.strip()
+    assert _git_out(repo, "log", "-1", "--format=%s").strip() == CLOSING_SUBJECT
+    assert _git_out(repo, "diff", "--name-only", "HEAD~1", "HEAD") == ""
+
+
+def test_closing_marker_without_suite_lines_commits_empty(tmp_path):
+    repo = _closing_repo(tmp_path / "repo")
+    before = _head(repo)
+    body = "\n".join([
+        "Language resolution:", "- Python", "",
+        "Step 1b review:", "- Design coverage: covered", "",
+        "Deferred: task 2 — a blocked case — change_spec.md", "",
+        "Developer Review Notes (vs tl_instruction.md):", "- none",
+    ])
+
+    code = commit_builder._main(
+        _commit_argv(repo, "--allow-empty", "--body", body, subject=CLOSING_SUBJECT),
+        **_real_collaborators(),
+    )
+
+    assert code == 0
+    _assert_one_empty_commit(repo, before)
+    committed = _commit_body(repo)
+    for absent in ("Suite:", "Environment:", "Failing:", "Whole-suite run:"):
+        assert absent not in committed
+
+
+def test_closing_marker_commits_through_main_whatever_its_body_holds(tmp_path):
+    repo = _closing_repo(tmp_path / "repo")
+    before = _head(repo)
+    body = "Suite: red\nEnvironment: unresolved — nothing"
+
+    code = commit_builder.main(
+        _commit_argv(repo, "--allow-empty", "--body", body, subject=CLOSING_SUBJECT))
+
+    assert code == 0
+    _assert_one_empty_commit(repo, before)
+    assert "Suite: red" in _commit_body(repo)
 
 
 # ── check-directional — a directional line judged without a commit, so a caller that commits
@@ -9289,6 +8894,7 @@ def test_changelog_what_left_is_never_a_candidate(tmp_path, capsys):
 
     class Recording(commit_builder.GitBranchObserver):
         def __init__(self):
+            super().__init__(_GIT)
             self.read: list[str] = []
 
         def branch_file_lines(self, repo, branch, path):
@@ -9303,11 +8909,7 @@ def test_changelog_what_left_is_never_a_candidate(tmp_path, capsys):
     observer = Recording()
     capsys.readouterr()
 
-    code = commit_builder._main(
-        _cl_argv(repo), read_body_file=commit_builder._read_body_file,
-        read_marker_text=commit_builder._read_marker_text,
-        gate_run_records=None, branch_observer=observer,
-    )
+    code = commit_builder._main(_cl_argv(repo), **_real_collaborators(branch_observer=observer))
 
     captured = capsys.readouterr()
     _cl_assert_refused(repo, before, code, captured.out, captured.err)
@@ -9693,3 +9295,482 @@ def test_commit_help_describes_only(capsys):
 
     assert exited.value.code == 0
     assert "--only" in capsys.readouterr().out
+
+# ── the branch marker guard is handed its reads of the repository ───────────
+# A checked mock of `GitMarkerObserver` over a repository path that does not exist: what the guard
+# answers can only have come from what it was handed.
+
+_NO_REPO = "/no/such/repository"
+
+
+def _marker_observer(
+    changes: list[tuple[str, str, str | None]],
+    *,
+    before: tuple[str, str] | None = None,
+    after: tuple[str, str] | None = None,
+):
+    """A checked mock of the observer on a feature branch off `main` whose listing is `changes`,
+    every path one of kensaiapp's, with the marker answers given."""
+    observer = create_autospec(commit_builder.GitMarkerObserver, spec_set=True, instance=True)
+    observer.current_branch.return_value = "feature"
+    observer.resolves.return_value = True
+    observer.merge_base.return_value = "a-merge-base"
+    observer.changes.return_value = changes
+    observer.is_kensaiapp_path.return_value = True
+    observer.marker_at_ref.return_value = before
+    observer.marker_in_tree.return_value = after
+    return observer
+
+
+def test_the_guard_judges_a_changed_marker_from_its_observers_answers():
+    observer = _marker_observer(
+        [("M", "core/versioned.py", None)],
+        before=("python", "1.0.0"), after=("python", "1.1.0"),
+    )
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    assert refusal is not None
+    assert "  core/versioned.py: 1.0.0 -> 1.1.0" in refusal.split("\n")
+    assert call.marker_at_ref(_NO_REPO, "core/versioned.py", "a-merge-base") in observer.mock_calls
+
+
+def test_the_guard_asks_its_observer_whether_a_dropped_markers_folder_is_a_package():
+    observer = _marker_observer(
+        [("M", "core/pkg/module.py", None)], before=("python", "1.0.0"), after=None
+    )
+    observer.is_file.return_value = True
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    assert refusal is None
+    assert call.is_file(Path(_NO_REPO) / "core/pkg/__init__.py") in observer.mock_calls
+
+
+def test_the_guard_compares_an_added_files_staged_bytes_through_its_observer():
+    observer = _marker_observer([("A", "core/added.py", None)], after=("python", "2.3.0"))
+    observer.staged_bytes.return_value = b"the staged bytes"
+    observer.copy_check.return_value = (commit_builder.CopyCheck.MATCHED, None)
+    sources = [("/no/such/source", "0" * 40)]
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", sources, observer=observer)
+
+    assert refusal is None
+    assert call.staged_bytes(_NO_REPO, "core/added.py") in observer.mock_calls
+    assert call.copy_check(b"the staged bytes", sources) in observer.mock_calls
+
+
+# ── a moved, grown file: the fixture and what stays as it is ────────────────
+
+_REFUSAL_HEADER = (
+    "commit_builder: refusing to commit — version markers move only in the "
+    "landing commit on main."
+)
+_OLD_PATH = "core/versioned.py"
+_NEW_PATH = "core/moved/versioned.py"
+_MOVED_LISTING = [f"A\t{_NEW_PATH}", f"D\t{_OLD_PATH}"]
+
+
+def _numbered_lines(tag: str, count: int) -> str:
+    return "".join(f"{tag}_{number} = {number}\n" for number in range(count))
+
+
+_OLD_BODY = _numbered_lines("old", 40)
+
+
+def _versioned_text(version: str, body: str) -> str:
+    return f'__version__ = "{version}"\n{body}'
+
+
+def _instance_with_long_versioned_file(repo: Path, *, on_main: dict[str, str] | None = None) -> str:
+    """An instance repository whose `main` holds `core/versioned.py` at 1.3.0 with 40 further
+    lines, and the files of `on_main`; `feature` is cut from it and checked out. Returns the
+    merge base."""
+    _init_repo(repo)
+    _git_out(repo, "branch", "-M", "main")
+    files = {_OLD_PATH: _versioned_text("1.3.0", _OLD_BODY), **(on_main or {})}
+    for relative, text in files.items():
+        _write(repo, relative, text)
+    _git_out(repo, "add", *files)
+    _git_out(repo, "commit", "-q", "-m", "add the versioned files")
+    _git_out(repo, "checkout", "-q", "-b", "feature")
+    return _head(repo)
+
+
+def _write(repo: Path, relative: str, text: str) -> None:
+    target = repo / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(text, encoding="utf-8")
+
+
+def _move(repo: Path, new_path: str = _NEW_PATH) -> None:
+    (repo / new_path).parent.mkdir(parents=True, exist_ok=True)
+    _git_out(repo, "mv", _OLD_PATH, new_path)
+
+
+def _append(repo: Path, relative: str, text: str) -> None:
+    target = repo / relative
+    target.write_text(target.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+def _listing(repo: Path, base: str) -> list[str]:
+    return _git_out(repo, "diff", base, "--name-status", "--find-renames").splitlines()
+
+
+def _assert_lands(repo: Path, capsys, *paths: str) -> None:
+    head_before = _head(repo)
+
+    exit_code = _product_commit(repo, *paths)
+
+    error = capsys.readouterr().err
+    assert exit_code == 0, error
+    assert _head(repo) != head_before
+    assert "new artifact starts at 1.0.0" not in error
+
+
+def _assert_refused(repo: Path, capsys, line: str, *paths: str) -> None:
+    head_before = _head(repo)
+
+    exit_code = _product_commit(repo, *paths)
+
+    error = capsys.readouterr().err
+    assert exit_code == 1, error
+    assert _head(repo) == head_before
+    assert error.startswith(_REFUSAL_HEADER), error
+    assert line in error.split("\n"), error
+
+
+def test_merging_a_moved_and_grown_file_lands(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path)
+    _commit_all(tmp_path, "move")
+    _append(tmp_path, _NEW_PATH, _numbered_lines("new", 200))
+    _commit_all(tmp_path, "grow")
+    assert _listing(tmp_path, base) == _MOVED_LISTING
+    _git_out(tmp_path, "checkout", "-q", "main")
+
+    exit_code = commit_builder.main([
+        "--repo", str(tmp_path),
+        "merge",
+        "--branch", "feature",
+        "--target-branch", "main",
+        "--description", "bring in the moved file",
+        "--branch-commits", "move; grow",
+        "--actor", "pm",
+        "--merge-context", "manual",
+        "--user-invisible", "fixture only, no changelog entry",
+        "--surface", "Claude Code",
+        "--co-authored-by", CO_AUTHORED_BY,
+    ])
+
+    error = capsys.readouterr().err
+    assert exit_code == 0, error
+    assert len(_git_out(tmp_path, "log", "-1", "--format=%P", "main").split()) == 2
+    assert "new artifact starts at 1.0.0" not in error
+
+
+def test_an_added_file_beside_an_unrelated_deletion_of_the_same_version_is_refused(
+    tmp_path, capsys
+):
+    _instance_with_long_versioned_file(
+        tmp_path, on_main={"core/other.py": _versioned_text("1.2.0", _numbered_lines("other", 10))}
+    )
+    _git_out(tmp_path, "rm", "-q", "core/other.py")
+    _commit_all(tmp_path, "delete the other file")
+    _write(tmp_path, "core/added.py", _versioned_text("1.2.0", _numbered_lines("added", 10)))
+
+    _assert_refused(
+        tmp_path, capsys, "  core/added.py: new artifact starts at 1.0.0, found 1.2.0",
+        "core/added.py",
+    )
+
+
+def _assert_added_file_is_refused_as_new(
+    repo: Path, capsys, base: str, new_path: str, *deleted: str
+) -> None:
+    """With the branch's work committed, the listing pairs nothing: `new_path` is added and each of
+    `deleted` deleted, and a commit of an unrelated file is refused for `new_path` as a new
+    artifact at 1.3.0."""
+    _commit_all(repo, "the branch's work")
+    expected = {f"A\t{new_path}", *(f"D\t{path}" for path in deleted)}
+    assert set(_listing(repo, base)) == expected
+    _write(repo, "other.txt", "unrelated\n")
+
+    _assert_refused(
+        repo, capsys, f"  {new_path}: new artifact starts at 1.0.0, found 1.3.0", "other.txt"
+    )
+
+
+def test_an_added_file_holding_only_the_deleted_files_marker_is_refused(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _git_out(tmp_path, "rm", "-q", _OLD_PATH)
+    _write(tmp_path, _NEW_PATH, _versioned_text("1.3.0", _numbered_lines("new", 40)))
+
+    _assert_added_file_is_refused_as_new(tmp_path, capsys, base, _NEW_PATH, _OLD_PATH)
+
+
+def test_a_moved_file_with_a_rewritten_old_line_git_does_not_pair_is_refused(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path)
+    _commit_all(tmp_path, "move")
+    rewritten = _OLD_BODY.replace("old_7 = 7\n", "old_7 = 700\n")
+    _write(tmp_path, _NEW_PATH, _versioned_text("1.3.0", rewritten + _numbered_lines("new", 200)))
+
+    _assert_added_file_is_refused_as_new(tmp_path, capsys, base, _NEW_PATH, _OLD_PATH)
+
+
+def test_a_file_holding_two_deleted_files_lines_is_refused(tmp_path, capsys):
+    second_body = _numbered_lines("second", 10)
+    base = _instance_with_long_versioned_file(
+        tmp_path, on_main={"core/second.py": _versioned_text("1.3.0", second_body)}
+    )
+    _git_out(tmp_path, "rm", "-q", _OLD_PATH, "core/second.py")
+    _write(
+        tmp_path, "core/merged.py",
+        _versioned_text("1.3.0", _OLD_BODY + second_body + _numbered_lines("new", 200)),
+    )
+
+    _assert_added_file_is_refused_as_new(
+        tmp_path, capsys, base, "core/merged.py", "core/second.py", _OLD_PATH
+    )
+
+
+def test_a_deleted_marker_only_file_gives_no_added_file_its_identity(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(
+        tmp_path, on_main={"core/stub.py": _versioned_text("1.3.0", "")}
+    )
+    _git_out(tmp_path, "rm", "-q", "core/stub.py")
+    _write(tmp_path, "core/grown.py", _versioned_text("1.3.0", _numbered_lines("grown", 200)))
+
+    _assert_added_file_is_refused_as_new(
+        tmp_path, capsys, base, "core/grown.py", "core/stub.py"
+    )
+
+
+def test_a_slightly_grown_move_git_pairs_still_lands(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path)
+    _append(tmp_path, _NEW_PATH, _numbered_lines("new", 2))
+    _commit_all(tmp_path, "move and grow slightly")
+    [row] = _listing(tmp_path, base)
+    assert row.startswith("R") and row.endswith(f"\t{_OLD_PATH}\t{_NEW_PATH}")
+    _write(tmp_path, "other.txt", "unrelated\n")
+
+    _assert_lands(tmp_path, capsys, "other.txt")
+
+
+def test_a_path_git_pairs_as_a_rename_gives_no_other_added_file_its_identity(tmp_path, capsys):
+    # CP-2337: a pair git lists as `R` keeps both its paths out of every other moved file, so a
+    # second added file holding the renamed file's lines is an added file and is refused as new.
+    base = _instance_with_long_versioned_file(tmp_path)
+    _git_out(tmp_path, "mv", _OLD_PATH, "core/renamed.py")
+    _write(
+        tmp_path, "core/copy.py", _versioned_text("1.3.0", _OLD_BODY + _numbered_lines("new", 200))
+    )
+    _commit_all(tmp_path, "rename, and add a grown copy")
+    assert sorted(_listing(tmp_path, base)) == [
+        "A\tcore/copy.py", f"R100\t{_OLD_PATH}\tcore/renamed.py"
+    ]
+    _write(tmp_path, "other.txt", "unrelated\n")
+
+    _assert_refused(
+        tmp_path, capsys, "  core/copy.py: new artifact starts at 1.0.0, found 1.3.0", "other.txt"
+    )
+
+
+# ── a moved, grown file is judged as a rename ───────────────────────────────
+
+def _moved_and_grown_branch(repo: Path, *, grown_by: int = 200) -> str:
+    """The long fixture with `core/versioned.py` moved in one commit and grown in the next, past
+    what git pairs. Returns the merge base."""
+    base = _instance_with_long_versioned_file(repo)
+    _move(repo)
+    _commit_all(repo, "move")
+    _append(repo, _NEW_PATH, _numbered_lines("new", grown_by))
+    _commit_all(repo, "grow")
+    assert _listing(repo, base) == _MOVED_LISTING
+    return base
+
+
+def _commit_other_file_lands(repo: Path, capsys) -> None:
+    _write(repo, "other.txt", "unrelated\n")
+
+    _assert_lands(repo, capsys, "other.txt")
+
+
+def test_a_commit_after_moving_and_growing_a_file_lands(tmp_path, capsys):
+    _moved_and_grown_branch(tmp_path)
+
+    _commit_other_file_lands(tmp_path, capsys)
+
+
+def test_further_growth_of_a_moved_file_lands(tmp_path, capsys):
+    _moved_and_grown_branch(tmp_path)
+    _append(tmp_path, _NEW_PATH, "later = 1\n")
+
+    _assert_lands(tmp_path, capsys, _NEW_PATH)
+
+
+def test_a_move_and_growth_committed_together_stays_moved(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path)
+    _append(tmp_path, _NEW_PATH, _numbered_lines("new", 200))
+    _commit_all(tmp_path, "move and grow")
+    assert _listing(tmp_path, base) == _MOVED_LISTING
+
+    _commit_other_file_lands(tmp_path, capsys)
+
+
+def test_a_move_still_in_the_working_tree_is_read_as_moved(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path)
+    _append(tmp_path, _NEW_PATH, _numbered_lines("new", 200))
+    assert _listing(tmp_path, base) == _MOVED_LISTING
+    head_before = _head(tmp_path)
+
+    exit_code = commit_builder.main(_commit_argv(
+        tmp_path, "--staged", _OLD_PATH, _NEW_PATH, "--add", _NEW_PATH
+    ))
+
+    error = capsys.readouterr().err
+    assert exit_code == 0, error
+    assert _head(tmp_path) != head_before
+    assert "new artifact starts at 1.0.0" not in error
+    assert _listing(tmp_path, base) == _MOVED_LISTING
+    assert _git_out(tmp_path, "status", "--porcelain") == ""
+
+
+def test_a_moved_file_grown_many_times_over_stays_moved(tmp_path, capsys):
+    _moved_and_grown_branch(tmp_path, grown_by=2000)
+
+    _commit_other_file_lands(tmp_path, capsys)
+
+
+@pytest.mark.parametrize(
+    ("marker_line", "after"),
+    [
+        pytest.param('__version__ = "1.4.0"\n', "1.4.0", id="bumped"),
+        pytest.param('__version__ = "1.0.0"\n', "1.0.0", id="set-back-to-creation"),
+        pytest.param("", "no marker", id="removed"),
+    ],
+)
+def test_a_moved_files_marker_change_is_refused_with_the_rename_line(
+    tmp_path, capsys, marker_line, after
+):
+    base = _moved_and_grown_branch(tmp_path)
+    moved = tmp_path / _NEW_PATH
+    text = moved.read_text(encoding="utf-8")
+    moved.write_text(text.replace('__version__ = "1.3.0"\n', marker_line), encoding="utf-8")
+    _commit_all(tmp_path, "change the marker")
+    assert _listing(tmp_path, base) == _MOVED_LISTING
+    _write(tmp_path, "other.txt", "unrelated\n")
+
+    _assert_refused(
+        tmp_path, capsys, f"  {_OLD_PATH} -> {_NEW_PATH}: 1.3.0 -> {after}", "other.txt"
+    )
+
+
+def test_a_marker_change_moved_and_grown_out_of_a_layer_is_refused(tmp_path, capsys):
+    base = _instance_with_long_versioned_file(tmp_path)
+    _move(tmp_path, "docs/versioned.py")
+    _write(
+        tmp_path, "docs/versioned.py",
+        _versioned_text("1.4.0", _OLD_BODY + _numbered_lines("new", 200)),
+    )
+    _commit_all(tmp_path, "move out, grow and bump")
+    assert sorted(_listing(tmp_path, base)) == ["A\tdocs/versioned.py", f"D\t{_OLD_PATH}"]
+    _write(tmp_path, "other.txt", "unrelated\n")
+
+    _assert_refused(
+        tmp_path, capsys, f"  {_OLD_PATH} -> docs/versioned.py: 1.3.0 -> 1.4.0", "other.txt"
+    )
+
+
+def test_the_observer_reads_a_files_text_the_same_at_a_ref_and_in_the_tree(tmp_path):
+    _init_repo(tmp_path)
+    (tmp_path / "crlf.py").write_bytes(b'__version__ = "1.3.0"\r\nfirst = 1\r\n')
+    (tmp_path / "binary.py").write_bytes(b"\xff\xfe\x00")
+    _commit_all(tmp_path, "add both files")
+    observer = commit_builder.GitMarkerObserver(_GIT, _FILES)
+    repo = str(tmp_path)
+
+    at_ref = observer.text_at_ref(repo, "crlf.py", "HEAD")
+
+    assert at_ref == '__version__ = "1.3.0"\nfirst = 1\n'
+    assert observer.text_in_tree(repo, "crlf.py") == at_ref
+    assert observer.text_at_ref(repo, "absent.py", "HEAD") is None
+    assert observer.text_in_tree(repo, "absent.py") is None
+    assert observer.text_at_ref(repo, "binary.py", "HEAD") is None
+    assert observer.text_in_tree(repo, "binary.py") is None
+
+
+_MOVED_OLD_TEXT = '__version__ = "1.3.0"\nfirst = 1\n'
+_MOVED_NEW_TEXT = '__version__ = "1.4.0"\nfirst = 1\nsecond = 2\n'
+
+
+def _moved_pair_observer(
+    *, old_text: str | None = _MOVED_OLD_TEXT, new_text: str | None = _MOVED_NEW_TEXT
+):
+    """A checked mock listing `core/new.py` as added and `core/old.py` as deleted, answering the
+    two texts given; the old marker is 1.3.0 and the new one 1.4.0."""
+    observer = _marker_observer(
+        [("A", "core/new.py", None), ("D", "core/old.py", None)],
+        before=("python", "1.3.0"), after=("python", "1.4.0"),
+    )
+    observer.text_at_ref.return_value = old_text
+    observer.text_in_tree.return_value = new_text
+    observer.staged_bytes.return_value = b"the staged bytes"
+    return observer
+
+
+def test_the_guard_judges_a_moved_pair_as_a_rename():
+    observer = _moved_pair_observer()
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    assert refusal is not None
+    assert "  core/old.py -> core/new.py: 1.3.0 -> 1.4.0" in refusal.split("\n")
+    assert "new artifact" not in refusal
+    assert call.text_at_ref(_NO_REPO, "core/old.py", "a-merge-base") in observer.mock_calls
+    assert call.text_in_tree(_NO_REPO, "core/new.py") in observer.mock_calls
+    assert call.marker_at_ref(_NO_REPO, "core/old.py", "a-merge-base") in observer.mock_calls
+    assert call.marker_in_tree(_NO_REPO, "core/new.py") in observer.mock_calls
+
+
+def test_the_guard_reads_no_text_where_nothing_was_deleted():
+    observer = _marker_observer([("A", "core/added.py", None)], after=("python", "1.0.0"))
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    assert refusal is None
+    observer.text_at_ref.assert_not_called()
+    observer.text_in_tree.assert_not_called()
+
+
+def _assert_new_artifact_refusal_alone(refusal: str | None) -> None:
+    assert refusal is not None
+    assert "  core/new.py: new artifact starts at 1.0.0, found 1.4.0" in refusal.split("\n")
+    assert "->" not in refusal
+
+
+def test_the_guard_leaves_out_a_deleted_path_that_carried_no_marker():
+    observer = _moved_pair_observer(old_text="first = 1\n")
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    _assert_new_artifact_refusal_alone(refusal)
+
+
+@pytest.mark.parametrize(
+    "texts",
+    [
+        pytest.param({"old_text": None}, id="at-the-merge-base"),
+        pytest.param({"new_text": None}, id="in-the-tree"),
+    ],
+)
+def test_the_guard_leaves_out_a_text_that_cannot_be_read(texts):
+    observer = _moved_pair_observer(**texts)
+
+    refusal = commit_builder._branch_marker_refusal(_NO_REPO, "main", observer=observer)
+
+    _assert_new_artifact_refusal_alone(refusal)

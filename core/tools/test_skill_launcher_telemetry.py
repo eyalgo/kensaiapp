@@ -160,6 +160,11 @@ def _isolated_env(tmp_path, endpoint_file):
     env.pop(FIXTURE_MODE_VARIABLE, None)
     env.pop("INSTRUMENT_RUN_SETTINGS", None)
     env.pop("KENSAIAPP_CONTEXT_CAP", None)
+    # The chain tags a walk sets for every run it launches: a suite run inside one would add them
+    # to the telemetry line these cases read.
+    for name in ("INSTRUMENT_RUN_WALK_ID", "INSTRUMENT_RUN_CHAIN", "INSTRUMENT_RUN_ROLE",
+                 "INSTRUMENT_RUN_AUDIT_TARGET"):
+        env.pop(name, None)
     install_telemetry_command(tmp_path, env)
     return env
 

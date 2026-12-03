@@ -21,7 +21,7 @@ description: |
   "the station isn't reached but I need the slot", "shukuba-park".
 license: MIT
 metadata:
-  version: "3.9.0"
+  version: "3.11.0"
   category: journey
   risk: safe
   created: "2026-08-03"
@@ -63,6 +63,12 @@ built — lives in `<CORE>/docs/journey_move.md`. Read it; this file names the s
 leaning on at each step rather than restating any of it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 say the posture is wrong, and name the way in. The seat's contract is `<CORE>/roles/loaders/pm_global.md`,
@@ -166,7 +172,9 @@ shared file forbids.
 ### Step 6 — Commit
 
 One commit, carrying the station's rename and — only if Step 4 found something — its content
-correction. Per `<CORE>/docs/journey_move.md` § The commit:
+correction. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Per
+`<CORE>/docs/journey_move.md` § The commit:
 
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
@@ -175,7 +183,8 @@ correction. Per `<CORE>/docs/journey_move.md` § The commit:
   --subject "park shukuba: <YYYY-MM-DD>_<slug> → parked/, unreached" \
   <--actor pm as the pm subagent | --role PM from a pm: session> \
   --directional "Shukuba: <YYYY-MM-DD>_<slug> — aside: <why it is being parked>" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 The shared file owns the identity flag, the `--add`-only-if-you-edited rule (Step 4 changes nothing in the common

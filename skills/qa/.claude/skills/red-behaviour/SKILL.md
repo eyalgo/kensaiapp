@@ -23,7 +23,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.3.1"
+  version: "1.5.0"
   created: "2026-11-13"
   category: execution
   tags: behave, scenarios, qa, red, pipeline
@@ -43,6 +43,12 @@ Write the Behave scenarios one change needs, from its spec, before its design is
 **Whether QA's step applies to a change is not this skill's call.** One function in the chain decides it, from the project card's Behave line and the spec's Behaviour line, and the run asks it in Step 3. This skill reads neither line itself to decide it. The NFDR's own `**Behave:**` line is read for one thing only, finding the way in (`prompts/rich.md` § *The way in*).
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" qa`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **QA only.** Run in a `qa:` session or as the `qa` subagent. Invoked from anywhere else, the run reads no input and ends with the posture refusal below.
 
@@ -136,11 +142,11 @@ The first line it prints is the answer. Act on it as `prompts/rich.md` § *Askin
 
 On `qa red: no reach — …` there is no red to commit. Skip this step and go to Step 10.
 
-Only on `qa red: accepted`, or on an answer that begins `main is red`. Commit through the shared builder: read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables. `<repo>` is the `worktree` Step 4 printed. The files to stage are the paths under its `scenario_folder`, each given relative to that repository, and no other path. Pass `--actor qa` and `--skill red-behaviour`. The subject is `qa: <key> — red scenarios`. Never hand-write `git commit` or a trailer. Write down the red commit's full hash.
+Only on `qa red: accepted`, or on an answer that begins `main is red`. Commit through the shared builder: read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables. `<repo>` is the `worktree` Step 4 printed. The files to stage are the paths under its `scenario_folder`, each given relative to that repository, and no other path. Pass `--actor qa`, `--skill red-behaviour` and `--reasoning-effort`. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The subject is `qa: <key> — red scenarios`. Never hand-write `git commit` or a trailer. Write down the red commit's full hash.
 
 ### Step 10 — Write and commit QA's record
 
-Finish QA's record at the `record` path Step 4 printed: fill `Base commit:` from the verdict's last answer, and, in a red record, `Red commit:` with the red commit's full hash. Commit it through the shared builder the same way, with `<repo>` the change's worktree, `$WORKTREE`, the record as the one file to stage, `--actor qa`, `--skill red-behaviour`, and the subject `qa: <key> — QA record`.
+Finish QA's record at the `record` path Step 4 printed: fill `Base commit:` from the verdict's last answer, and, in a red record, `Red commit:` with the red commit's full hash. Commit it through the shared builder the same way, with `<repo>` the change's worktree, `$WORKTREE`, the record as the one file to stage, `--actor qa`, `--skill red-behaviour`, `--reasoning-effort`, and the subject `qa: <key> — QA record`.
 
 A no-reach record is committed the same way, alone, with no red commit before it.
 

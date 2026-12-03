@@ -7,7 +7,7 @@ description: |
   Trigger phrases: "run development-audit", "audit the flow output", "audit the change_spec / change_design / tl_instruction", "development-auditing", "check this step's output for flow issues".
 license: MIT
 metadata:
-  version: "1.15.0"
+  version: "1.17.0"
   category: quality
   risk: safe
 ---
@@ -91,7 +91,7 @@ Read the produced artifact **and** the input contract it was supposed to honor:
 | `development-design` | `change_design.md` | `change_spec.md`; `docs/adr/`, `docs/nfdr.md`, `docs/fdr.md` **when present** |
 | `development-plan` | `tl_instruction.md` | `change_design.md` + `change_spec.md`; `docs/adr/`, `docs/nfdr.md`, `docs/fdr.md` **when present** |
 | `development-content` | `change_text.md` | `change_spec.md`; `change_design.md` (its `Publishes text:` line names the places); `docs/CONTENT.md` **when present**; `system/doctrine/writing_bar.md`; the product's existing strings under `$PROJECT_ROOT` |
-| `development-implementation` | the code + tests + closing commit | `tl_instruction.md`; `change_design.md`; `docs/SDD.md` § 3 **when present**; `code-integrity-report.md`; `system/projects/<project>/project.md` — its `Test command:` and `Execution type:` are the run's commands, and its `Languages:` is what the language resolution must match |
+| `development-implementation` | the code + tests + closing commit | `tl_instruction.md` and `change_design.md`, or, on a change whose `change_design.md` reads `**Needs a plan:** no`, `change_design.md` alone, with no `tl_instruction.md` to read; `docs/SDD.md` § 3 **when present**; `code-integrity-report.md`; `system/projects/<project>/project.md` — its `Test command:` and `Execution type:` are the run's commands, and its `Languages:` is what the language resolution must match |
 
 > **FDR-optional.** `development-specs` no longer requires `docs/fdr.md` — a project with no FDR yet is the
 > normal starting case, not an error. When it is absent, cross-check the `change_spec.md` against the
@@ -167,13 +167,13 @@ If a lens finds nothing across the whole artifact, say so explicitly (`Clean`) �
 
 ## Commit the findings
 
-After writing your file, commit `flow_findings/<step>.md` on **this auditor's own branch** (`$AUDIT_BRANCH`, in `$AUDIT_WORKTREE`) through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = `$AUDIT_WORKTREE`, `<staged file(s)>` = `flow_findings/<step>.md` (stage **only** that — never the audited artifact, a decision file, or anything else), plus subject / body / **`--actor kensaiapp-auditor`** (the agent `launcher.md` launches this skill as — name it, never derive it: the builder refuses a token with no `AGENT_ROLE` row, and a run that retries under another seat's token commits under that seat's `Role:`) / `--skill development-audit` (this skill's own name, so `Skill-Version:` records what ran) / directional. Never `$WORKTREE` — that is the change branch's own worktree, and a commit there from a concurrent auditor is exactly the shared-index collision Step 0 exists to avoid. `tobiishi-seal` merges `$AUDIT_BRANCH` into the change branch before the seal's own bookkeeping commit, which is what carries the audit trail into the eventual `--no-ff` merge to `main`. Never hand-write `git commit` or a trailer.
+After writing your file, commit `flow_findings/<step>.md` on **this auditor's own branch** (`$AUDIT_BRANCH`, in `$AUDIT_WORKTREE`) through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its variables: `<repo>` = `$AUDIT_WORKTREE`, `<staged file(s)>` = `flow_findings/<step>.md` (stage **only** that — never the audited artifact, a decision file, or anything else), plus subject / body / **`--actor kensaiapp-auditor`** (the agent `launcher.md` launches this skill as — name it, never derive it: the builder refuses a token with no `AGENT_ROLE` row, and a run that retries under another seat's token commits under that seat's `Role:`) / `--skill development-audit` (this skill's own name, so `Skill-Version:` records what ran) / `--reasoning-effort` / directional. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Never `$WORKTREE` — that is the change branch's own worktree, and a commit there from a concurrent auditor is exactly the shared-index collision Step 0 exists to avoid. `tobiishi-seal` merges `$AUDIT_BRANCH` into the change branch before the seal's own bookkeeping commit, which is what carries the audit trail into the eventual `--no-ff` merge to `main`. Never hand-write `git commit` or a trailer.
 
 Stage **only** `flow_findings/<step>.md` — never the audited artifact, a decision file, or any other file (audit, never fix). One commit per audited step, on that step's own branch, each one writing its own file under `flow_findings/`; no commit can touch a sibling step's file.
 
 ## Critical Rules
 
-- **Audit, never fix.** Emit findings only; never edit the artifact, decision files, or any skill body. The single file you write **and commit** is `flow_findings/<step>.md` — your own output, committed as `--actor kensaiapp-auditor` and no other token.
+- **Audit, never fix.** Emit findings only; never edit the artifact, decision files, or any skill body. The single file you write **and commit** is `flow_findings/<step>.md` — your own output, committed as `--actor kensaiapp-auditor` and no other token, with `--reasoning-effort` as § *Commit the findings* says.
 - **Flow-issues only.** Judge the pipeline's output quality, not product correctness. Tag each finding `change-local` vs `skill-general`; raise every `skill-general` finding as a kaizen item too.
 - **One file per step.** Each audited step writes its own `flow_findings/<step>.md`; a step's write cannot reach another step's file.
 - **Fresh eyes.** Do not assume the producing step was right; read the artifact cold against its input contract.

@@ -3,6 +3,7 @@
 # launcher.sh (change) — the owner's one command for the change pipeline, walked
 # as a chain of step launchers.
 #
+# Version: 1.12.1 — the close runs the card's whole test suite once per change, and no other step runs it or reads its result
 # Version: 1.12.0 — development becomes change and the walk launcher's walk is walk; the step that opens a change is open; the panel's first line is the change's title
 # Version: 1.11.1 — chain-product becomes product-docs and chain-agari becomes prd-and-dod; no launcher's old name is read any more
 # Version: 1.11.0 — chain-development becomes development and chain-change becomes walk; a report naming an old launcher still runs
@@ -66,7 +67,7 @@
 #                   launched and the walk goes on in the detached runs. Each step launcher already
 #                   owns the mechanism through core/tools/detach_watcher.sh.
 #     --gate-owners-mac
-#                   the owner's ask to run the card's test command on the owner's Mac in the walk's developer, code-integrity, security and seal runs, in place of the environment the product resolves to. Without it, those runs use the owner's Mac only when the product has no CI. No card field, product record or exported variable sets it. The ask is kept on the walk's state, so an advance, a resume or a recovery keeps it.
+#                   the owner's ask to run the card's test command on the owner's Mac in the walk's close, in place of the environment the product resolves to. Without it, the close's run uses the owner's Mac only where the gate defaults choose it: the product has no CI, or its decision files choose it. No card field, product record or exported variable sets it. The ask is kept on the walk's state, so an advance, a resume or a recovery keeps it.
 #
 #   <CORE>/launchers/change/launcher.sh <project> --stop
 #     --stop        stop the walk: the engine stops every run in flight, watcher first, signalling

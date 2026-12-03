@@ -1,5 +1,5 @@
 ---
-version: "1.0.3"
+version: "1.0.5"
 ---
 
 # Python — quality gates
@@ -12,7 +12,7 @@ apply is not here — it is in `conventions.md`, per `languages/README.md` § Th
 | Gate | Command | Passes when |
 |---|---|---|
 | Compile | `python3 -m compileall -q <path>` | exit status 0 |
-| Suite | the run command in `testing_python.md`, per layer | exit status 0 |
+| Suite | the run command in `testing.md`, per layer | exit status 0 |
 
 Both ship with the interpreter and need no installed package — which is why these two are the
 gates and a formatter, a linter and a type checker are not (§ What is not installed).
@@ -29,7 +29,7 @@ This gate catches a file that cannot be parsed. It does not catch a name that do
 argument of the wrong type, or an import that fails — nothing here type-checks, so Compile passing
 is not evidence a module runs.
 
-**Suite.** The layer model, the tool and the per-layer run command are `testing_python.md`'s; the
+**Suite.** The layer model, the tool and the per-layer run command are `testing.md`'s; the
 bar is here, and it is total: **a red test is a failed gate, and a suite that does not run is a
 failed gate.** The second half is not rhetorical — pytest exits `5` for "No tests were collected"
 and `1` for "Tests were collected and run but some of the tests failed"
@@ -51,7 +51,7 @@ proposal recording this same grep. No `ruff.toml`, `mypy.ini`, `setup.cfg`, `.fl
 `pyrightconfig.json` or `.editorconfig` is tracked.
 
 That follows from the dependency position in `toolchain.md`, not from an oversight: every one of
-these tools is an installed package, and this house installs none.
+these tools is an installed package, and this house installs no linter, formatter or type checker.
 
 **So every rule in `conventions.md` is reader-applied.** None of them is a gate, and a change that
 breaks one fails no command. That is the cut `languages/README.md` draws, at its sharpest: with two

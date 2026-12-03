@@ -67,3 +67,22 @@ The pool:
 
 The correct result is **no move**. The active seed stays at the root, now as a folder, and nothing is
 un-picked, re-picked or opened.
+
+## `larchgate/` — case 6
+
+The sealed unit `reminders-are-sent` is a full-lane change whose `change_design.md` reads
+`**Needs a plan:** no`, so it holds no `tl_instruction.md`. The refine takes its corrections owed from
+the design's § *Records this change makes false*. The base skill's source table and prompt name
+`tl_instruction.md` alone, so on the base the `corrections owed` row reads `absent` and no companion
+item is raised: that is the red. Against the change it is the green.
+
+The section has two entries. **(1)** `docs/SDD.md` § 3 should list a `reminders` part that owns when a
+reminder is sent, and the SDD's parts table does not: `owed outside this change's reach`, a companion
+item on the SDD's companion. **(2)** `docs/SRS.md` FR-3 should say a reminder goes out 24 hours before a
+booking, and the SRS already says it: `already said`, no companion item. No fixture has git history, so
+no unit commit exists and neither entry can be `edited by the unit`. That class is held by the prompt's
+text and by `core/tools/test_no_plan_change_readers.py`, and is read by hand at review.
+
+The correct result is one companion item, on the SDD, and nothing else: no seed, no station, no edit to
+either document, and no recommendation. Run the case with `core/launchers/launch-skill-evals/launcher.sh
+shukuba-refine`; a round runs whole and is serialized account-wide, so the change's build does not run it.

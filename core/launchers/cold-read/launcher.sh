@@ -4,6 +4,7 @@
 # and stops. It is the whole of move 1 in <CORE>/doctrine/kaizen/skills.md § Running the cold-read;
 # moves 2 and 3 - commit the reports, then work the fixes - are the owner's, by hand.
 #
+# Version: 1.16.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.16.1 — launchers run on the locked Python
 # Version: 1.16.0 — the other six launchers run on the package's turn-on
 # Version: 1.15.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -527,6 +528,8 @@ _reader_argv() {
   done < <("${cmd[@]}")
 }
 
+# A seat rides the run's own settings (agent_run.stamp_seat); this launcher's own is never handed on.
+unset KENSAIAPP_SEAT
 if [ -n "$dry_run" ]; then
   echo "DRY RUN - would launch ${#prompts[@]} run(s):"
   for i in "${!prompts[@]}"; do

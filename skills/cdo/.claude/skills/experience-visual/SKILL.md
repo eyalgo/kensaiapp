@@ -4,7 +4,7 @@ description: CDO-posture skill that authors a kensaiapp instance's visual experi
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.7.0"
+  version: "1.9.0"
   created: "2026-08-12"
   category: instance-setup
   tags: experience-layer, instance-setup, cdo, visual, ordered-pair
@@ -45,6 +45,12 @@ in an interactive `cdo:` session.
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cdo`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CDO role required.** If invoked outside CDO posture (neither a `cdo:` session nor the `cdo`
 subagent), stop and say: *"experience-visual requires CDO posture. Switch? (Open a session with the
@@ -263,7 +269,9 @@ linted.
 ### Step 4 — Commit through the builder
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
-its variables. The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+its variables. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+The builder stages, derives `Role:`, and lays the whole trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
 *shape*. What follows is only the values this skill feeds it.
 
@@ -287,7 +295,7 @@ changed neither document, and has nothing to stage, make no file change at all. 
 
 **Actor:** `--actor cdo --skill experience-visual` when running as the `cdo` agent; from an
 interactive `cdo:` session with no agent named, `--role CDO --skill experience-visual` instead. Both
-derive `Role: CDO`.
+derive `Role: CDO`, and either one goes with `--reasoning-effort`, as above.
 
 **The directional is `Michi:`, not `Shukuba:` or `Finish-line:`.** This commit touches no single project —
 it is instance-level, and the directional trailer follows the commit's scope rather than what kind

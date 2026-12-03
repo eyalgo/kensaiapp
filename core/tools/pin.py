@@ -16,7 +16,10 @@ pin a launch runs in is decided by the rules in `core/tools/pin_run.sh`; a
 `build-idea` start inside a pin takes a new pin when the host has changed since that pin was made.
 
 `make` copies a host's working tree as it stands, never a commit — an uncommitted edit rides
-along, because that is what the owner is actually running. `of_core` and `inherited` answer
+along, because that is what the owner is actually running. It lists the files and `HEAD` through
+git and hands that listing to `make_listed`, which writes a pin from any listing its caller has and
+starts no process. This module imports the standard library only, because it is also run as a copy
+of this one file, with nothing else of the repository beside it. `of_core` and `inherited` answer
 whether a given `core/` or environment names a pin at all, both refusing a directory that carries
 no manifest as firmly as one that does not exist. `pin.json`, written last, is what makes a pin
 found: a copy still in flight has no manifest yet and is invisible to both.
@@ -38,11 +41,13 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
-__version__ = "1.7.0"
+__version__ = "1.8.0"
 
 _TREES = ("core", ".claude", "skills")
 # Each is copied only where the host has it; a host missing one still pins, without that file.
 _ROOT_FILES = (".python-version", "pyproject.toml", "uv.lock")
+# Everything a pin holds beside its manifest: the names a listing for a pin is taken under.
+PINNED_NAMES: tuple[str, ...] = (*_TREES, *_ROOT_FILES)
 
 
 class PinMissing(Exception):
@@ -72,6 +77,42 @@ class Pin:
     source_head: str | None = None
 
 
+class PinFiles:
+    """The disk a pin is written to."""
+
+    def create_directory(self, path: Path) -> None:
+        """Make `path` and any missing folder above it. Raises `FileExistsError` when something
+        is already at `path`."""
+        path.mkdir(parents=True)
+
+    def ensure_directory(self, path: Path) -> None:
+        """Make `path` and any missing folder above it, leaving one that is already there."""
+        path.mkdir(parents=True, exist_ok=True)
+
+    def copy_entry(self, source: Path, destination: Path) -> bool:
+        """Copy what is at `source` to `destination`, whose folder the caller has made: a file
+        with its bytes and mode, a link as a link. `False` when nothing is at `source`."""
+        try:
+            # A link is copied as a link, its target text unchanged, so a relative link
+            # resolves inside the pin. Following it would put a second copy of its target
+            # where the host holds one, and fails outright on a link to a directory.
+            shutil.copy2(source, destination, follow_symlinks=False)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def write_text(self, path: Path, text: str) -> None:
+        path.write_text(text)
+
+
+class PinClock:
+    """The clock a pin is stamped from."""
+
+    def now(self) -> datetime:
+        """The present moment, in UTC and carrying that zone."""
+        return datetime.now(timezone.utc)
+
+
 def pins_home(environ: Mapping[str, str]) -> Path:
     """Where pins live: `KENSAIAPP_PINS_HOME`, else `~/.kensaiapp/pins`, created on first use."""
     override = environ.get("KENSAIAPP_PINS_HOME")
@@ -80,9 +121,10 @@ def pins_home(environ: Mapping[str, str]) -> Path:
     return home
 
 
-def _new_id() -> str:
-    """A UTC timestamp plus a random suffix, so two makes in the same second are still two ids."""
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+def _new_id(moment: datetime) -> str:
+    """`moment`, a UTC one, as a timestamp plus a random suffix, so two makes in the same second
+    are still two ids."""
+    stamp = moment.strftime("%Y%m%dT%H%M%SZ")
     suffix = "".join(random.choices(string.ascii_lowercase + string.digits, k=6))
     return f"{stamp}-{suffix}"
 
@@ -167,12 +209,52 @@ def _host_head(host_root: Path) -> str | None:
     return sha
 
 
+def make_listed(
+    host_root: Path,
+    pins_home: Path,
+    *,
+    relpaths: Iterable[str],
+    source_head: str | None,
+    files: PinFiles,
+    clock: PinClock,
+) -> Pin:
+    """Copy `relpaths` of `host_root`, a path the caller has resolved, into a new directory under
+    `pins_home`. Each file's mode travels with it, a link is copied as a link with its target
+    text unchanged, and a path with nothing at it is skipped. `pin.json` is written last — a pin
+    without it is incomplete, and neither `of_core` nor `inherited` will find one. It records
+    `source_head` only when one is given."""
+    pin_id = _new_id(clock.now())
+    root = Path(pins_home) / pin_id
+    files.create_directory(root)
+
+    for relpath in relpaths:
+        destination = root / relpath
+        files.ensure_directory(destination.parent)
+        # A `False` here is a file gone between the listing and this copy — another live
+        # process's own scratch file, deleted after the listing saw it. The pin is a snapshot of
+        # a moving tree; a file that vanished mid-snapshot is absent from it exactly as if the
+        # snapshot had landed a moment earlier.
+        files.copy_entry(host_root / relpath, destination)
+
+    manifest = {
+        "id": pin_id,
+        "source_host_root": str(host_root),
+        "created": clock.now().isoformat(),
+    }
+    if source_head is not None:
+        manifest["source_head"] = source_head
+    files.write_text(root / "pin.json", json.dumps(manifest, indent=2) + "\n")
+
+    return Pin(
+        root=root, core=root / "core", source_host_root=host_root, id=pin_id,
+        source_head=source_head,
+    )
+
+
 def make(host_root: Path, pins_home: Path) -> Pin:
     """Copy `host_root`'s `core/`, `.claude/` and `skills/` trees and its root `.python-version`,
     `pyproject.toml` and `uv.lock` (each only where the host has it), as they stand right now, into
-    a new directory under `pins_home`. Each file's mode travels with it, and a link is copied as
-    a link with its target text unchanged. `pin.json` is written
-    last — a pin without it is incomplete, and neither `of_core` nor `inherited` will find one.
+    a new directory under `pins_home`, as `make_listed` writes a pin.
 
     Also records the host's `HEAD` at this moment as `source_head` — the revision a later `git
     log` against `source_host_root` restricts itself to, so a commit made to the host *after* the
@@ -183,39 +265,13 @@ def make(host_root: Path, pins_home: Path) -> Pin:
     is_work_tree = is_git_work_tree(host_root)
     relpaths = host_files(host_root)
     source_head = _host_head(host_root) if is_work_tree else None
-
-    pin_id = _new_id()
-    root = Path(pins_home) / pin_id
-    root.mkdir(parents=True)
-
-    for relpath in relpaths:
-        src = host_root / relpath
-        dst = root / relpath
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            # A link is copied as a link, its target text unchanged, so a relative link
-            # resolves inside the pin. Following it would put a second copy of its target
-            # where the host holds one, and fails outright on a link to a directory.
-            shutil.copy2(src, dst, follow_symlinks=False)
-        except FileNotFoundError:
-            # Gone between the listing above and this copy — another live process's own
-            # scratch file, deleted after `git ls-files` saw it and before this line ran. The
-            # pin is a snapshot of a moving tree; a file that vanished mid-snapshot is absent
-            # from it exactly as if the snapshot had landed a moment earlier.
-            continue
-
-    manifest = {
-        "id": pin_id,
-        "source_host_root": str(host_root),
-        "created": datetime.now(timezone.utc).isoformat(),
-    }
-    if source_head is not None:
-        manifest["source_head"] = source_head
-    (root / "pin.json").write_text(json.dumps(manifest, indent=2) + "\n")
-
-    return Pin(
-        root=root, core=root / "core", source_host_root=host_root, id=pin_id,
+    return make_listed(
+        host_root,
+        pins_home,
+        relpaths=relpaths,
         source_head=source_head,
+        files=PinFiles(),
+        clock=PinClock(),
     )
 
 

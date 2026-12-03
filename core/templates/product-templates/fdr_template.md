@@ -1,5 +1,5 @@
 ---
-version: "1.1.3"
+version: "1.2.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -29,9 +29,9 @@ version: "1.1.3"
          a why with no inline home to "the section the template fixes for exactly this". This file is
          what fixes it.
        - The typed IDs and the inline trace tag are THIS TEMPLATE'S OWN. Nothing upstream fixes their
-         letters. They exist because the prompt requires every rule to name which of three upstream
-         documents it realizes, and because an acceptance criterion, a change spec and a later revision
-         each need to cite one entry rather than a paragraph.
+         letters. They exist because the prompt requires every rule to name the document it realizes,
+         and because an acceptance criterion, a change spec and a later revision each need to cite one
+         entry rather than a paragraph.
 
      PROVENANCE — the shape is OURS. No vendor publishes an FDR schema, so there is no external format
      to track and no linter to run a filled-in one against.
@@ -58,7 +58,7 @@ version: "1.1.3"
      THERE IS NO `## Traceability` SECTION EITHER, for a different reason, and it is stated because an
      unstated absence reads as an oversight. Three of the six carry one as a table mapping each entry to
      its single upstream source. Every entry here already carries that inline, as its trace tag, and an
-     FDR traces to three sources rather than one — so a table would hold the same fact in a second home
+     FDR traces to more than one source — so a table would hold the same fact in a second home
      that drifts from the first, and would be a section no arrow of the prompt's lens points at.
 
      THE FIVE SECTIONS BELOW SURVIVE FROM THE SHAPE THIS TEMPLATE CARRIED BEFORE IT MOVED HERE —
@@ -74,28 +74,42 @@ version: "1.1.3"
 **Owner:** Principal PM
 **Version:** <n> — <one-line note on what this revision changed **about the product's behaviour or its
 product decisions** — not the authoring cycle; no "folded in the answer / retired the companion">
-**Inputs read:** PRD <status> · SRS <status> · SDD <status>
+**Inputs read:** PRD <status> · Finish line <status> · <Source material entry> <status> · SRS <status> · SDD <status> · fdr_decisions.md <status> · <further input> <status>
 <!-- `**Inputs read:**` IS A HEADER LINE OF THIS DOCUMENT, AND ITS FORM IS NOT THIS FILE'S TO
      STATE. `<CORE>/doctrine/governance/unsettled_inputs.md` owns the rule and the form, for every
      document in the chain rather than this one — write the line from there. **Every input this
      revision read, not only the unsettled ones**: a line that appears only when something was
-     `Draft` is indistinguishable from a run that forgot it. -->
+     `Draft` is indistinguishable from a run that forgot it.
+
+     WHICH ENTRIES APPEAR, AND WHEN. `PRD` and `Finish line` lead the line on every revision,
+     because every run reads both. Each other entry appears only where its condition holds:
+       - One entry for each entry the project card's `Source material:` line holds, named as the
+         card writes it. A `Source material:` line that is absent, empty or `<blank>` adds none.
+       - `SRS` and `SDD`, each only where the product has that document.
+       - `fdr_decisions.md` only where this revision read an existing one. A first run has none
+         to read.
+       - One entry for each further document this revision read to write the FDR, such as the
+         product's UXD. -->
 
 > The FDR is the product's **behavioural contract**: what the product does, and the product decisions
-> every change after it is built against. It is written once per product from the PRD, the SRS and the
-> SDD, and read cold by the Principal Architect (ADR / NFDR), the PM, the Product Owner specifying a
-> change, and the QA seat deriving acceptance. It is updated in place with versioning (bump the line
-> above on each material change); every delta in a revision traces to an owner answer or directive, or
-> to a change in one of the three upstream documents.
+> every change after it is built against. It is written once per product from the PRD, the project's
+> finish line and the documents the project card's `Source material:` line names, and from the SRS
+> and the SDD where the product has them. Where a rule needs a decision that none of those documents
+> states, the Principal PM writes it into the decisions document, `fdr_decisions.md`. The FDR is read
+> cold by the Principal Architect (ADR / NFDR), the PM, the Product Owner specifying a change, and the
+> QA seat deriving acceptance. It is updated in place with versioning (bump the line above on each
+> material change). Every delta in a revision traces to an owner answer or directive, or to a change
+> in one of the documents the FDR was written from.
 > **Keep the *how* out.** Module names, layer names, file paths, class and method names, protocols and
 > data-structure design belong to the SDD and to the Principal Architect's ADR;
 > `<CORE>/../skills/principal-pm/.claude/skills/product-fdr/prompts/rich.md` § The altitude test owns the test that draws the line.
 > **Every entry carries a stable typed ID** — `R-n` a rule, `PD-n` a product decision, `OOS-n` an
 > out-of-scope entry, `RN-n` a review note — so an acceptance criterion, a change spec, or a later
 > revision cites one entry rather than a paragraph. An ID is never reused and never renumbered.
-> **Every rule and product decision carries an inline trace tag** naming which upstream document it
-> realizes and where: `*(traces to: SRS § 3.1 FR-2)*`, `*(traces to: PRD § Core Features)*`,
-> `*(traces to: SDD § 4)*`.
+> **Every rule and product decision carries an inline trace tag** naming the document it traces to
+> and where in it. The document is one the Principal PM read — `*(traces to: SRS § 3.1 FR-2)*`,
+> `*(traces to: PRD § Core Features)*`, `*(traces to: SDD § 4)*` — or the decisions document, whose
+> tag names the entry: `*(traces to: fdr_decisions.md D-<n>)*`.
 > Omit a section only when it genuinely does not apply; do not pad one to fill it.
 
 ---
@@ -161,15 +175,17 @@ below serves.>
 
 ## FDR Review Notes
 
-<!-- This section is the FDR's **creation trail**: the run's own divergences from its three upstream
-     documents, and every load-bearing *why* that has no inline home. A rule whose why is "it realizes
-     an upstream item" carries that why inline as its trace tag and needs no note here. Everything else
-     does — an owner's answer folded from the companion, a best-effort choice the owner confirmed, a
-     value derived with a basis, or a place where this document departed from a source.
+<!-- This section is the FDR's **creation trail**: the run's own divergences from the documents
+     the FDR was written from, and every load-bearing *why* that has no inline home. A rule whose
+     why is "it realizes an upstream item" carries that why inline as its trace tag and needs no
+     note here. Everything else does — an owner's answer folded from the companion, a best-effort
+     choice the owner confirmed, a value derived with a basis, or a place where this document
+     departed from a source.
 
-     Each note names its **relation to the source**: *added* (the FDR states something none of the three
-     upstream documents does) or *changed* (it departs from what one of them says). A **suggest-remove**
-     never appears here — it is a scope call and goes to the companion as a choice to confirm.
+     Each note names its **relation to the source**: *added* (the FDR states something none of the
+     documents it was written from does) or *changed* (it departs from what one of them says). A
+     **suggest-remove** never appears here — it is a scope call and goes to the companion as a choice
+     to confirm.
 
      Which whys are legitimate, and that the why is the gate on making a change rather than a caption
      added to one, are `<CORE>/../skills/principal-pm/.claude/skills/product-fdr/prompts/rich.md` § The why is the gate — creation
@@ -177,7 +193,7 @@ below serves.>
      discharge; it does not restate them.
 
      Omit this section only when every element's why is already carried inline by its trace tag and the
-     run added no decision beyond a faithful read of the three upstream documents. -->
+     run added no decision beyond a faithful read of the documents the FDR was written from. -->
 
 - **RN-1:** *(added | changed)* <what this FDR added beyond, or changed from, its sources> — *because* <reason> *(re: R-n / PD-n; source: SRS § 3.1 FR-2)*
 - **RN-2:** ...

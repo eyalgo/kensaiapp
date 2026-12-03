@@ -20,7 +20,7 @@ description: |
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.3.0"
+  version: "1.5.0"
   created: "2026-09-19"
   category: journey
   risk: safe
@@ -50,6 +50,12 @@ call and is named at the end, never performed here.
 this file names the section it leans on at each step and restates none of it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent. Invoked from anywhere else, halt at once,
 change nothing, say the posture is wrong, and name both ways in: open a `pm:` session, or launch the
@@ -103,6 +109,9 @@ Per `<CORE>/docs/journey_move.md` § *The commit* and `<CORE>/doctrine/governanc
 - **Subject** `drop: <key>`. **Body** the reason, verbatim. When the reason holds a backtick, pass it
   through a file rather than the command line.
 - **`--actor pm`, and no `--skill`.** A move commits nothing a skill produced.
+- **`--reasoning-effort`.** Pass `--reasoning-effort` exactly as the run's bootstrap names the level,
+  and omit it when the bootstrap names none
+  (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 - **`--directional`** is `Shukuba: <open station> — aside: dropped <key>` when a station is open at the
   project's `journey/shukuba/` root, else `Finish-line: <project> — aside: dropped <key>`. A drop sets work
   down, and a set-down reads `aside:`, never `progress:`.

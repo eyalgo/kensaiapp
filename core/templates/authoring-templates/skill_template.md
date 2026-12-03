@@ -1,5 +1,5 @@
 ---
-version: "1.7.0"
+version: "1.8.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the authored skill. Nor is
      any comment block in this file.
@@ -263,7 +263,9 @@ intake.>
 ### Step 3 — Commit through the builder
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
-its variables. The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+its variables. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+The builder stages, derives `Role:`, and lays the whole trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
 *shape*. What follows is only the values <skill-name> feeds it.
 
@@ -276,7 +278,7 @@ answered companion.>
 
 **Actor:** `--actor <role> --skill <skill-name>` when running as the `<role>` agent; from an
 interactive `<role>:` session with no agent named, `--role "<Role Title>" --skill <skill-name>`
-instead.
+instead. Either one goes with `--reasoning-effort`, as above.
 
 **The directional** is `<Finish-line: | Shukuba: | Michi:>` — <which, and why, resolved against
 `<CORE>/doctrine/governance/commit_format.md` § Directional trailer, whose rule is that the trailer

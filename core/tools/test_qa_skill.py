@@ -214,8 +214,8 @@ def test_the_stage_table_holds_a_red_behaviour_row_between_the_product_owners_an
             if line.startswith("| ") and "`development-specs`" in line
             or line.startswith(("| 1a |", "| 2 |"))]
 
-    assert [row.split("|")[1].strip() for row in rows] == ["1", "1a", "2"]
-    assert "`red-behaviour`" in rows[1] and "QA" in rows[1]
+    assert [row.split("|")[1].strip() for row in rows] == ["1", "1f", "1a", "2"]
+    assert "`red-behaviour`" in rows[2] and "QA" in rows[2]
 
 
 def test_the_halts_table_holds_a_row_for_each_of_the_six_halt_names():
@@ -354,7 +354,9 @@ def _files_under(folder: Path) -> list[Path]:
 
 def _the_five_edited_prose_files() -> list[Path]:
     seats = (folder / "SKILL.md" for folder in _SEAT_SKILLS)
-    return [_QA_LOADER, _SKILL / "SKILL.md", _FLOW, *seats]
+    # A seat whose skill is split by phase keeps its prose in its prompts too.
+    prompts = (path for folder in _SEAT_SKILLS for path in sorted(folder.glob("prompts/*.md")))
+    return [_QA_LOADER, _SKILL / "SKILL.md", _FLOW, *seats, *prompts]
 
 
 def test_the_qa_loader_says_each_seats_skill_makes_its_ask_and_red_behaviour_reads_the_reason():

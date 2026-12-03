@@ -1,5 +1,5 @@
 ---
-version: "2.10.0"
+version: "2.13.4"
 name: testing-doctrine
 description: 7-layer test pyramid. Layers 1–5 are code-time TDD (Tech Lead and Developer each add tests as they see fit). Layers 6–7 are ATDD, written by the QA role before code — layer 7 after the spec, before the design, and layer 6 from the design — using ArchUnit-style and BDD + AI reasoning.
 ---
@@ -63,7 +63,27 @@ Both Tech Lead and Developer add tests as they see fit. Tests precede the code.
 
 ---
 
+## Below end-to-end, a test's double is the language's checked library mock
+
+**At layers 1 to 4, a test's double is the language's mock library in its checked form.** This section binds no test at layer 5, End-to-End, or at layers 6 and 7 above it.
+
+**A checked mock is built from the real interface, refuses a call to a method that interface lacks, and refuses a call with an argument that interface lacks.** A mock that lacks any of the three properties is not a checked mock. The refusal may be made when the test runs or by the language's own check before it runs, a compile or a type-check included.
+
+**A bare mock, one that accepts any method or any argument, is refused at layers 1 to 4.** It answers a call the real collaborator would reject, so a test can pass against an interface no production code offers.
+
+**A hand-written fake is allowed in exactly two cases, and refused outside them.** A hand-written fake is a double whose methods the test's author writes, as a class, an object or a function, where a checked mock is one the mock library builds from the interface. The first case is a language that has no mock library. The second case, in any language, is a port that keeps state or drives time, such as the clock, the file system or a running process's handle. A port is in the second case by having that property, whether or not it is one of those examples. Where a hand-written fake is allowed, § *A fake is verified against its port's contract* states where it lives and how it is verified.
+
+**The language's mock library is the one that language's testing file chooses.** The library may come from outside the language's standard library and be installed for tests. A language counts as having no mock library where no library available to it offers a checked form. Each language's testing file — `languages/<language>/testing.md` — names its mock library, the library's checked form and how a test imports it, or says the language has none.
+
+**The double reaches the unit through the unit's own inputs.** A checked mock is handed in through the seam the bullet *Reach a collaborator through a seam; never patch the subject* above describes, as any double is. A mock library used to replace a name inside the module under test is patching the subject, and that bullet refuses it whatever builds the replacement.
+
+**This section is the one statement of the rule.** A language's testing file points here and restates none of it.
+
+---
+
 ## A unit test hands its unit fakes and touches nothing real
+
+"Fake" in this section, in the layer-1 row of the table under § *Layers 1–5 — Code-Time (TDD)* and in the bullet *Reach a collaborator through a seam; never patch the subject* means any double: the language's checked library mock, or a hand-written fake where § *Below end-to-end, a test's double is the language's checked library mock* allows one.
 
 **A layer-1 unit test hands the unit a fake for every collaborator, through the same seam production wires the real collaborator through, and keeps the subject real.** The seam is the door the bullet *Reach a collaborator through a seam; never patch the subject* above describes. The form that door takes in each language is that language's `conventions.md` and `testing.md`, under `<CORE>/doctrine/engineering/languages/`.
 
@@ -79,13 +99,16 @@ Both Tech Lead and Developer add tests as they see fit. Tests precede the code.
 
 ## A fake is verified against its port's contract
 
-**A port has one fake, written once in a test-support module owned with the port and changed with it
-— never in what a release build compiles, and never redefined in a test.** A test that needs
-behaviour the fake lacks adds it to the fake, with that behaviour's case in the contract suite
-below. Each test makes its own instance and configures it — seeding what it returns — and the
+**A port has a hand-written fake only where § *Below end-to-end, a test's double is the language's
+checked library mock* allows one.** A port that has one has exactly one, written once in a
+test-support module owned with the port and changed with it — never in what a release build
+compiles, and never redefined in a test. A test that needs behaviour the hand-written fake lacks
+adds it to the fake, with that behaviour's case in the contract suite below. Each test makes its own instance and configures it — seeding what it returns — and the
 instance records what it received, so it serves as the stub and as the spy.
 
-**A port has one contract suite, run against the real adapter and against the fake.** The suite
+**A port with a hand-written fake has one contract suite, run against the real adapter and against
+the fake.** A port with no hand-written fake owes no contract suite of its own against the real
+adapter alone. The suite
 states the port's behaviour once, as tests written against the port alone. One run hands it the real
 adapter and the other hands it the fake. Both runs are layer 2 and are filed with layer 2's tests,
 because the suite's subject is the boundary the adapter crosses. The real run still obeys § *A test
@@ -93,14 +116,14 @@ reads nothing of the machine it runs on*: it works inside a temporary folder the
 only a program the test wrote or the suite's own interpreter, and reaches only a server the test
 started on loopback.
 
-**A fake that fails its contract suite fails the test run**, as any failing test does. That is what
+**A hand-written fake that fails its contract suite fails the test run**, as any failing test does. That is what
 makes the fake verified: it cannot drift from the adapter it stands in for, so a layer-1 test that
-passes on the fake says something about the real adapter too. A stand-in no contract suite checks
+passes on the fake says something about the real adapter too. A hand-written fake no contract suite checks
 proves only itself.
 
 **A language whose tests have no layer 2 has no contract suite**, since the suite's runs are layer
-2; its fakes are unverified, and its testing file says so. **This section is the one statement of
-the rule.** Each language's testing file states its form of a contract suite and where its fakes
+2; its hand-written fakes are unverified, and its testing file says so. **This section is the one statement of
+the rule.** Each language's testing file states its form of a contract suite and where its hand-written fakes
 live, says whether the language has a unit-tier sandbox — a guard that, while a unit test runs,
 refuses the real resources § *A unit test hands its unit fakes and touches nothing real* forbids —
 and points here.
@@ -137,6 +160,21 @@ what the test does instead:
   Preparing a pin, the copy of the host's `<CORE>` that a launch runs on, can download a Python.
   Instead, a test that makes a pin hands it a Python already on the machine, or a fake uv.
 
+**One exception, for the end-to-end layer** — the owner's call, 2026-11-17. An end-to-end test may
+drive a browser installed on the machine where the product's requirements name the released browser,
+the one its users run. The automation tool keeps that browser, or its driver, in a folder under the
+home. That folder is toolchain, not something the test reads, and the empty home carries it across as
+it carries `uv`'s cache. `<CORE>/tools/empty_home.py` names Selenium Manager's driver folder for
+this. A suite that drives released browsers through another tool needs that tool's folder named
+there too, which is a change raised against `<CORE>`, not one a product's suite makes. The test
+still reads nothing else under the home, and the exception covers no other layer: a unit or
+integration test still fakes every process the code starts.
+
+Playwright's browser folder is carried across on a different ground, and this exception does not
+cover it. The browsers in it are the ones Playwright downloads for itself, not the released browsers
+a product's users run, and Playwright fails at once when it cannot find them, so the folder is
+toolchain in the same way `uv`'s cache is.
+
 A test that depends on any of the seven things this section forbids passes on a machine where that
 thing is as the test expects, and proves nothing anywhere else. A
 skip when the thing is missing is not a fix: the skip hides the dependency instead of removing it.
@@ -149,7 +187,7 @@ its inputs and expected outputs are committed as data.
 **Two places check three of this section's seven rules** — the owner's call, 2026-10-29, after the
 rule, written down only as a note to the model, was broken again:
 
-- **At commit time**, `<CORE>/tools/check_test_isolation.py` reads every test file a commit carries and
+- **At commit time**, `<CORE>/tools/testing/check_test_isolation.py` reads every test file a commit carries and
   refuses the commit when one names the home folder, looks the home up, names a real path in a
   project's folder from a test that travels without it, or hands a real commit to git. Comments
   and docstrings are not read: a citation reads nothing. It runs from `<CORE>/githooks/pre-commit`,
@@ -160,11 +198,14 @@ rule, written down only as a note to the model, was broken again:
   violation fixes it, on the branch they are on** — at commit, or on running the check with
   `--all` — whether they wrote the line or not (`<CORE>/doctrine/governance/found_while_walking.md`).
 - **While tests run**, a test gets an empty home of its own. A Python suite under `<CORE>/` and an
-  instance's own `system/tests/` run inside `<CORE>/tools/pytest_guardrails.py`, whose guard 7 gives
-  one to every test. A product's suite run on the owner's Mac gets one from
+  instance's own `system/tests/` run inside
+  `<CORE>/tools/testing/pytest_guardrails.py`, whose guard 7 gives one to every test. A product's
+  suite run on the owner's Mac gets one from
   `<CORE>/tools/gate_suite.py`, in any language. A suite run in a container or the macOS guest
   already has a home that is not the owner's. Both keep each toolchain's own folders where they
   are (`<CORE>/tools/empty_home.py`), so the tools work and nothing the test reads comes across.
+  On macOS both also put the real `git` first on PATH, in place of Apple's `/usr/bin/git`
+  wrapper, which runs an Xcode license check before every call under an empty home.
 
 Which place checks which rule:
 
@@ -180,6 +221,24 @@ Which place checks which rule:
 
 Who runs it, the system's own tools, the system's terminal and the network are held by neither place.
 Neither place refuses a commit, or makes a test fail, because the test depends on one of these four.
+
+---
+
+## A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit
+
+This section binds a test at layer 2, Integration, or layer 5, End-to-End, and no test at any other layer.
+
+**A test that waits for something real to happen waits on the event itself.** It waits until that thing has happened, such as a process exiting, a file appearing or a server answering. It never judges that thing by whether it happened inside a time window. It never sleeps for a time and then checks.
+
+**A test's only deadline is the suite's one hang limit.** The test sets no time limit of its own on a wait for something to happen. The suite's one hang limit is the single per-test limit, set once for the whole suite, at which the test runner stops a test that hangs. It is the backstop, and never a test's own wait.
+
+**A read that proves something is absent comes after a short settle.** The test calls it a settle by name, so a reader can tell it from a deadline. A read proves an absence where it shows that something did not happen or was not written. The settle is used only before such a read, and never in place of waiting for something to happen. A settle is not a wait for something to happen, so neither the rule that a test waits on the event nor the rule that its only deadline is the suite's one hang limit reaches it.
+
+**A record passed between processes is renamed into place.** The process that writes it gives it its final name, the one the reader reads it by, only through a rename, so no reader sees it half-written.
+
+**A real tool the test runs is given settings the test wrote, never settings inherited from the machine.** The rule binds only a tool the test already runs, and lets no test run one that § *A test reads nothing of the machine it runs on* has it fake.
+
+**No test is run again to pass.** The rule covers a rerun by hand and an automatic retry alike. It has no exception.
 
 ---
 

@@ -1,5 +1,5 @@
 ---
-version: "1.3.1"
+version: "1.5.0"
 ---
 
 # companion-self-answer — the answering lens
@@ -124,6 +124,19 @@ the item's cooperation:
   overruled is not**, because that is true of every item on the file, and a test every item passes is a
   test that decides nothing. If you cannot say what you are missing, you are not missing it — you are
   reluctant, and reluctance is not a seat.
+
+**Three kinds of item are never "Nobody's but the owner's".** They are **file housekeeping**, such as a
+card path that does not resolve or a status line the file's template does not have; **kensaiapp's own
+rules**; and **a technical choice another step owns**. An item you can tell is of one of the three is not
+the owner's to decide, so it is never the third outcome. You answer it: its slot does not stay at its
+placeholder, your answer is not handed to the owner in the report as an item left for them, and its
+verdict is not *left for the owner*. Where the answer is written is what the first two outcomes already
+say. It goes in the item's slot, or, where the change it calls for lands on another document (*Where
+would the change land?*), on that document's companion, with this slot saying the change is carried
+there. Either way you write the slot. This does not change how the first and second outcomes are chosen
+between. A question about what the product does for its user is not one of the three kinds and stays the
+owner's, even where the item also touches one of them: the three tests above decide its seat as they
+would without this paragraph.
 
 **The third outcome is earned, not chosen.** You may leave an item for the owner only after you have
 answered it: run checks 2, 3 and 4, reach the answer you would have given, and hand *that* to them.
@@ -419,7 +432,14 @@ six verdicts or in a report to the owner, and the run continues to the next item
 - An **upstream** item has its change raised on the document that owes it.
 - An item **left for the owner** stays open, with its reason and your answer, and blocks nothing else.
 
-An item you cannot decide is a decision — *left for the owner* — not a stop.
+An item you cannot decide is a decision — *left for the owner* — not a stop. An item of the three kinds
+that you cannot settle in full is still a decision and not a stop: you answer it as the paragraph on the
+three kinds in check 1 says, and its *why* names what your answer does not settle.
+
+**Every answer this run writes into a slot carries `(stand-in answer, not the owner's)`**, because the
+record that folds it must be able to tell a stand-in's answer from a ruling the owner made. A slot left
+at its placeholder for the owner carries no mark and no hedge, because an unanswered slot is what keeps
+the item open through the fold.
 
 **That an item is left costs the chain nothing, and that is not this prompt's doing.** The gates
 downstream are being changed to read an unsettled document (the owner's call, 2026-08-29); a document

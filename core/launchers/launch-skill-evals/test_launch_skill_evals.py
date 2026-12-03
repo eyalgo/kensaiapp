@@ -87,8 +87,12 @@ if "--list-ids" in sys.argv:
 else:
     print("watcher-stub: stdout line")
     print("watcher-stub: stderr line", file=sys.stderr)
-    with open(__import__("os").environ["WATCHER_ARGV_LOG"], "w") as fh:
+    # Written beside the record and renamed onto it, so the record exists only once it is whole:
+    # a reader that saw it the moment `open` made it read an empty file under a loaded run.
+    record = __import__("os").environ["WATCHER_ARGV_LOG"]
+    with open(record + ".partial", "w") as fh:
         fh.write("\\n".join(sys.argv[1:]))
+    __import__("os").replace(record + ".partial", record)
 """
 
 NOTIFIER_STUB = """#!/usr/bin/env bash
@@ -170,13 +174,15 @@ def run(tmp_path):
     def _launched_argv():
         return argv_log.read_text().splitlines() if argv_log.exists() else []
 
-    def _watcher_argv():
-        # The launcher detaches the watcher with `&`, so it may still be starting when the
-        # launcher exits. Give it a moment before concluding it never ran.
-        for _ in range(50):
+    def _watcher_argv(wait=None):
+        # A watcher that was started records once it runs, so its record is waited for with no
+        # deadline of this file's own — the suite's per-test timeout bounds it. A launch that
+        # started no watcher never will, so its absence is read after `wait`, a short settle.
+        while wait is None or wait > 0:
             if watcher_log.exists():
                 return watcher_log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
     def _no_notifier():
@@ -584,7 +590,7 @@ def test_the_variable_is_no_force_and_the_command_is_unchanged(run):
 def test_dry_run_spawns_no_watcher(run):
     run.skill("demo-skill")
     run("demo-skill", "--dry-run")
-    assert run.watcher_argv() == []
+    assert run.watcher_argv(wait=0.5) == []
 
 
 def test_dry_run_is_not_blocked_by_a_live_round(run):

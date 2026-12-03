@@ -4,6 +4,7 @@
 import json
 import os
 import subprocess
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -22,22 +23,33 @@ def claude_text_call(prompt: str, model: str) -> str:
     Raises ``RuntimeError`` on a failed call (non-zero exit, empty output, or
     output that is not the expected JSON) so a broken call is loud rather than a
     silent empty description.
+
+    This is the edge, and the only part that reaches the machine: it runs what
+    ``claude_text_request`` builds and hands the result to ``claude_text_result``.
+    The two halves are tested without running anything.
     """
+    command, options = claude_text_request(prompt, model, os.environ)
+    return claude_text_result(subprocess.run(command, **options))
+
+
+def claude_text_request(
+    prompt: str, model: str, environ: Mapping[str, str]
+) -> tuple[list[str], dict]:
+    """The command ``claude_text_call`` runs and the options it runs it with, built from the
+    `environ` it is handed. Touches nothing, so a test reads what would be run."""
     command = ["claude", "-p", "--output-format", "json", "--model", model]
 
     # Drop CLAUDECODE so `claude -p` can run nested inside a Claude Code session.
     # The guard exists for interactive-terminal conflicts; a subprocess is safe.
     # This mirrors run_eval.py's env handling.
-    env = {key: value for key, value in os.environ.items() if key != "CLAUDECODE"}
+    env = {key: value for key, value in environ.items() if key != "CLAUDECODE"}
 
-    completed = subprocess.run(
-        command,
-        input=prompt,
-        capture_output=True,
-        text=True,
-        env=env,
-    )
+    return command, {"input": prompt, "capture_output": True, "text": True, "env": env}
 
+
+def claude_text_result(completed: subprocess.CompletedProcess) -> str:
+    """The assistant text out of a finished ``claude -p`` call, or ``RuntimeError`` when the
+    call failed or produced nothing usable. Reads only what it is handed."""
     if completed.returncode != 0:
         raise RuntimeError(
             f"`claude -p` exited with status {completed.returncode}: "

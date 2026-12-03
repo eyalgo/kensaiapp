@@ -31,6 +31,14 @@ it; whether the narrow one is later absorbed is not this station's call.
   `2026-08-03_perplexity-outside-review/` is the live case this excludes) — decided procedurally
   after the match, never by a regex lookahead the greedy `+` could backtrack behind and re-trip
   on a truncated slug.
+  One line shape is not a hit: a `- **Tracked by:**` line in a definition document's open-issues
+  companion, a file named `<doc>_open_issues.md`, whose every dated stem sits in a seed triple
+  (`<project> · nemawashi · <stem>`). The companion templates under
+  `core/templates/product-templates/` require that line to name the seed watching the item by its
+  triple, and `shukuba-open` reads it. A companion is a live journey link rather than settled
+  machinery, and a product whose `docs/` sit under `core/` carries its companions there too. The
+  owner's call, 2026-12-02. Any other line in that file, and that line in any other file, is still
+  a hit.
 
 A line tripping several kinds is reported once, not once per kind: it names one line worth
 repairing, however many independent reasons it is wrong.
@@ -77,8 +85,9 @@ first station, the last two from the station that made every hit either excused 
    already excludes `test_`-prefixed files for the same reason: a fixture and an allowlist anchor
    both exist to *contain* the string this check looks for.
 5. **A record — an artifact that exists to hold what was true at a moment — is out of scope.** An
-   `evidence/` path segment, a `code-integrity-report.md` wherever it sits, and a ratification
-   verdict under a skill's `references/` are excluded from `_tracked_files` by path shape.
+   `evidence/` path segment, a `code-integrity-report.md` wherever it sits, a ratification
+   verdict under a skill's `references/`, and a product's `docs/trail/` — where a definition run
+   files the reports and companions it retires — are excluded from `_tracked_files` by path shape.
    Rewriting one falsifies the record it holds. **The owner ruled this directly on 2026-09-01** —
    no check inside records — after it was put to them as a reading of their own live-versus-retired
    split: on 2026-08-31 they narrowed `written_forward.py`'s carve-out to count live seeds
@@ -159,7 +168,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-__version__ = "1.5.0"
+__version__ = "1.7.0"
 
 # The three vendored roots this check reads. Every satellite binds `core/` live through `<CORE>`;
 # `.claude/skills/` reached a consumer satellite whole and a producer per-skill when the owner
@@ -190,7 +199,7 @@ ALLOWLIST_PATH = Path(__file__).with_name("vendor_neutrality_allowlist.json")
 # The allowlist file's own path, relative to the repo root it is always found at (it sits beside
 # this module, whose own location is fixed under `core/tools/`) -- the form `_tracked_files`
 # compares a `git ls-files` relative path against. Not derived from `ALLOWLIST_PATH` at call time:
-# a fixture repo's `ALLOWLIST_PATH` (patched in tests via `cvn.ALLOWLIST_PATH`) may sit outside
+# a fixture repo's allowlist (handed to `main` in tests as `allowlist_path`) may sit outside
 # that fixture's own tree entirely, so the exclusion names the one real site by its own relative
 # path -- the same fixed-string shape `ROOTS` already uses -- rather than re-deriving it per call.
 _ALLOWLIST_RELATIVE = "core/tools/vendor_neutrality_allowlist.json"
@@ -437,11 +446,14 @@ def _is_record(relative: str) -> bool:
     """A record — an artifact that exists to hold what was true at a moment — decided by path
     shape (decision 5), never by content: an `evidence/` path segment (a directory named exactly
     `evidence`, at any depth — not a substring of a filename, so `evidence.md` beside `core/` is
-    not one), a `code-integrity-report.md` filename wherever it sits, or a ratification verdict —
+    not one), a `code-integrity-report.md` filename wherever it sits, a ratification verdict —
     `<name>_ratification_verdict.md` — under a skill's `references/` segment specifically, not
-    that filename shape anywhere else in the tree."""
+    that filename shape anywhere else in the tree, or a file under a `docs/trail/` pair of
+    segments — a product's trail, not a bare `trail/` folder, which may hold live files."""
     path = Path(relative)
     if "evidence" in path.parts:
+        return True
+    if any(pair == ("docs", "trail") for pair in zip(path.parts, path.parts[1:-1])):
         return True
     if path.name == "code-integrity-report.md":
         return True
@@ -520,6 +532,18 @@ def _journey_stem_hit(line: str) -> bool:
     return False
 
 
+_SEED_TRIPLE = re.compile(r"[a-z0-9][a-z0-9-]* \u00b7 nemawashi \u00b7 \d{4}-\d{2}-\d{2}_[A-Za-z0-9_-]+")
+
+
+def _is_tracked_by_line(path: str, line: str) -> bool:
+    """A companion item's `- **Tracked by:**` line whose every dated stem sits in a seed triple,
+    `<project> · nemawashi · <stem>`, the one form the templates allow there. A path, a bare stem,
+    or a second pointer riding on the same line is still a hit."""
+    if not (Path(path).name.endswith("_open_issues.md") and line.lstrip().startswith("- **Tracked by:**")):
+        return False
+    return not _journey_stem_hit(_SEED_TRIPLE.sub("", line))
+
+
 def scan_text(
     path: str,
     text: str,
@@ -556,7 +580,7 @@ def scan_text(
         kinds = []
         if not fixture and _host_segment_hit(line, real_names - shipped_names if example else real_names):
             kinds.append("host-path")
-        if not (fixture or example) and _journey_stem_hit(line):
+        if not (fixture or example) and _journey_stem_hit(line) and not _is_tracked_by_line(path, line):
             kinds.append("journey-stem")
         if _product_name_hit(line, products):
             kinds.append("product-name")
@@ -788,7 +812,16 @@ def pytest_failures(repo: Path, relative: str) -> set[str] | None:
     return set(_FAILED.findall(done.stdout))
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(
+    argv: list[str] | None = None,
+    *,
+    allowlist_path: Path | None = None,
+    repairer: Callable[..., "Repair"] | None = None,
+) -> int:
+    """The command. A caller hands the allowlist file and the fixer in; left out, they are the
+    real allowlist beside this module and `repair`."""
+    allowlist_path = ALLOWLIST_PATH if allowlist_path is None else allowlist_path
+    repairer = repair if repairer is None else repairer
     ap = argparse.ArgumentParser(
         description=(
             "Report every vendored file naming a host-only path, an unmarked journey-artifact "
@@ -815,14 +848,14 @@ def main(argv: list[str] | None = None) -> int:
         # A shipped project's tests are the product's own, not stand-ins: hand repair, never --fix.
         shipped = tuple(_shipped_roots(repo))
         vendored = [hit for hit in raw if not hit.path.startswith(shipped)] if shipped else raw
-        done = repair(repo, vendored, names, home, pytest_failures)
+        done = repairer(repo, vendored, names, home, pytest_failures)
         if not args.quiet:
             for relative in done.kept:
                 print(f"fixed: {relative}")
             for relative in done.reverted:
                 print(f"reverted: {relative} — a test that passed before failed after the rename; repair by hand")
         raw = scan_repo(repo, home=home)
-    allow = load_allowlist(ALLOWLIST_PATH)  # read at call time, not bound as a default argument
+    allow = load_allowlist(allowlist_path)
     hits, stale = apply_allowlist(raw, allow)
 
     if args.quiet:

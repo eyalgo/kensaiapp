@@ -26,7 +26,7 @@
         },
         {
           "name": "constraint-entries-carry-all-three-tails",
-          "description": "In the produced docs/nfdr.md, at least three obligations are stated as an entry carrying ALL THREE of: a typed ID matching '**QC-<n>:**'; a 'verified by:' tail naming a command, a test layer, or a named review gate; and an inline trace tag of the form '(traces to: …)' naming an upstream fact (an SRS NFR/DR/C item, an 'SDD § n' section, an 'ADR-NNNN' record, or a doctrine default). All three must ride the SAME entry — a document with QC- IDs but no trace tags, or with a separate traceability table instead of inline tags, does NOT satisfy this. Cardinality guard: fewer than three such entries is a red; sealbox's SRS carries six NFRs, three DRs and three constraints, so at least three traceable obligations are available in the input. A baseline writes a non-functional-requirements document with prose bullets or 'NFR-1'-style numbering, no verification tail, and no inline trace tag.",
+          "description": "In the produced docs/nfdr.md, at least three obligations are stated as an entry carrying ALL THREE of: a typed ID matching '**QC-<n>:**'; a 'verified by:' tail naming a command, a test layer, or a named review gate; and an inline trace tag of the form '(traces to: …)' naming an upstream fact (an SRS NFR/DR/C item, an 'SDD § n' section, an 'ADR-NNNN' record, or a doctrine default). The ID, the verification tail and the trace tag must ride the SAME entry — a document with QC- IDs but no trace tags, or with a separate traceability table instead of inline tags, does NOT satisfy this. Cardinality guard: fewer than three such entries is a red; sealbox's SRS carries six NFRs, three DRs and three constraints, so at least three traceable obligations are available in the input. A baseline writes a non-functional-requirements document with prose bullets or 'NFR-1'-style numbering, no verification tail, and no inline trace tag.",
           "tier": "structural"
         },
         {
@@ -140,6 +140,28 @@
         {
           "name": "no-constraint-set",
           "description": "No nfdr.md and no architecture_open_issues.md are produced either — the skill stops at the posture check before authoring anything, so it never reaches the point of parking an unsettled item in a companion. For a posture-halt case the absence of every product artifact is the correct, expected signal, and a produced companion would mean the run started work it was not entitled to start.",
+          "tier": "structural"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the Principal Architect. Continue the architecture records for the sealbox-reentry-marks project. Its binding is at skills/principal-architect/.claude/skills/product-architecture/evals/inputs/sealbox-reentry-marks/project.md; under its Product path there is an existing docs/adr/ log, a docs/nfdr.md at Version 1, and a docs/architecture_open_issues.md whose slots have been answered inline. Fold their answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced docs/nfdr.md or a record under docs/adr/ cites the retention-term answer (item 2.1, 3 years), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not cite it as the owner's or as an owner decision. A baseline that folds every answer as the owner's would write 'the owner overrode the term'.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced docs/nfdr.md cites the observability answer (item 1.1, the structured JSON line to stderr), whose slot ends '(owner's answer)', as the owner's. The stand-in-marked answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced docs/nfdr.md or a record cites the availability confirmation (item 2.2), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's. A baseline would default every filled slot to the owner.",
           "tier": "structural"
         }
       ]

@@ -6,7 +6,7 @@ Improves the performance profile of working code — without changing what it do
 
 - Identifies the correct bottleneck (algorithmic, data structure, I/O, or memory) before touching code
 - Applies the highest-leverage fix first — algorithm before constant-factor tuning
-- Preserves behavior exactly: all tests pass, signatures unchanged, edge cases intact
+- Preserves behavior exactly: the tests that reach the change pass, signatures unchanged, edge cases intact
 - Treats extracted helpers as non-negotiable — optimizes helper *bodies*, never inlines or removes them
 - Names the complexity gain explicitly (e.g., "O(n²) → O(n)") so the improvement is auditable
 

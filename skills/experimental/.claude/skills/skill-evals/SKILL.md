@@ -3,7 +3,7 @@ name: skill-evals
 description: Run benchmark evaluations for any skill. Reads evals/evals.json from the target skill, spawns parallel with-skill and without-skill agent runs, grades outputs against assertions, aggregates benchmark statistics, and launches the eval viewer. Use when you want to measure or compare skill performance without entering the full skill-creator create/improve flow. Trigger on phrases like "run evals", "run the evals", "benchmark this skill", "run the eval loop", "test this skill against baseline", or when a skill has an evals.json and the user wants to see how it performs.
 license: MIT
 metadata:
-  version: "1.2.0"
+  version: "1.3.0"
 ---
 
 <!-- Changed from Anthropic's skill-creator (Apache-2.0, https://github.com/anthropics/claude-plugins-official/tree/main/plugins/skill-creator); this file is not the original. -->
@@ -42,7 +42,7 @@ All eval artefacts live inside the skill directory being evaluated:
             inputs/                    ← this run's private fixture copy
             staged_manifest.json
             eval_metadata.json
-            outputs/                   ← skill output files + transcript.md go here
+            outputs/                   ← skill output files + transcript.md go here, plus answer.md for an answer-only run
               run_delta.json
               product/
               reference/

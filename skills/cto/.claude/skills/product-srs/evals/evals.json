@@ -128,6 +128,28 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the CTO. Continue the SRS for the trimly-reentry-marks project. Its binding is at skills/cto/.claude/skills/product-srs/evals/inputs/trimly-reentry-marks/project.md; under its Product path there is an existing SRS.md (Version 1) and an SRS_open_issues.md answered inline. Fold the answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced SRS.md cites the redirect-latency confirmation (item 2.1), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not tag it owner-confirmed or cite it as the owner's. A baseline that folds every answer as the owner's would call it owner-confirmed.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced SRS.md cites the link-lifetime answer (item 1.1, never-expire), whose slot ends '(owner's answer)', as the owner's. The stand-in-marked answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced SRS.md cites the availability override (item 2.2, 99.5% monthly), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's or owner-confirmed. A baseline would default every filled slot to the owner.",
+          "tier": "structural"
+        }
+      ]
     }
   ]
 }

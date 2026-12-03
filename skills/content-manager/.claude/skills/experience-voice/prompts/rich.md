@@ -1,5 +1,5 @@
 ---
-version: "1.6.1"
+version: "1.8.0"
 ---
 
 # experience-voice — the Content Manager's lens for an instance's verbal experience layer
@@ -185,16 +185,28 @@ the same question for both companions.
 An item that is neither — a limit of yours crossing into the visual medium — is not a question about
 your wording at all, and § 3 is its bucket on the companion template's own terms.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 Settle it yourself where the evidence answers. A question asked with the answer already on disk
 costs the owner more than a draft they can override in one line.
 
 ## On a re-run — fold, don't re-author
 
-**Settled content is stable.** A re-run folds the owner's answers into the documents that are there;
+**Settled content is stable.** A re-run folds the answers into the documents that are there;
 it does not re-derive them from the evidence and write what it would have written today. The two
 produce different files, and the second one quietly drops decisions the owner already paid for —
 which is the whole reason their answers are kept in `system/experience/trail/voice/` rather than in
 a commit message.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered companion, read
+the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's
+and never tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it
+unknown", never defaulted to the owner.
 
 **A line the owner settled in an earlier cycle is authorized, and moving it needs a fresh
 authorization.** So every delta to a settled entry, inherited line or marker names what authorized

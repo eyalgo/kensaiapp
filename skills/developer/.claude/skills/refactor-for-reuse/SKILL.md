@@ -2,7 +2,7 @@
 name: refactor-for-reuse
 description: Refactor changed code to eliminate duplication, extract shared logic, and remove dead code. Use after tests pass when the implementation works but contains redundancy, copy-paste logic, or unused code. Pairs with refactor-for-clarity (clarity focus).
 metadata:
-  version: "1.0.1"
+  version: "2.0.0"
 ---
 
 # Refactor for Reuse
@@ -39,7 +39,7 @@ ASK BEFORE EVERY CHANGE:
 → Does this produce the same output for every input?
 → Does this maintain the same error behavior?
 → Does this preserve the same side effects and ordering?
-→ Do all existing tests still pass without modification?
+→ Do the tests that reach the change still pass without modification?
 ```
 
 ### 2. Follow Project Conventions
@@ -115,7 +115,8 @@ Make one refactoring at a time. Run tests after each change. **Submit refactorin
 ```
 FOR EACH REFACTORING:
 1. Make the change
-2. Run the test suite
+2. Run the tests that reach the change: by id, or the card's unit-tier command where it names one
+   Never run the card's whole Test command. The whole suite runs once, at the close
 3. If tests pass → commit (or continue to next)
 4. If tests fail → revert and reconsider — do NOT modify tests to force a pass
 ```
@@ -199,7 +200,7 @@ class DataProcessor:
 
 After completing a refactoring pass:
 
-- [ ] All existing tests pass without modification
+- [ ] The tests that reach the change pass without modification
 - [ ] Build succeeds with no new warnings
 - [ ] Linter/formatter passes (no style regressions)
 - [ ] Each extracted function has at least two callers — or there's an explicit reason it doesn't yet

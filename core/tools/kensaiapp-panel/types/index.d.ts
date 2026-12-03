@@ -16,13 +16,22 @@ export type BoardRow = {
   readonly task: number
   /** How many tasks that plan lists; 0 where none is read. */
   readonly tasks: number
+  /** The lane of the change unit a change walk is on; '' for any other row. */
+  readonly lane: Lane
 }
+
+/**
+ * The lane a change unit walks: what the PM labelled it at open, or `relabelled` once its integrity
+ * step put a small unit on the full lane; '' for a unit opened before units were labelled.
+ */
+export type Lane = 'small' | 'full' | 'relabelled' | ''
 
 /** A change unit opened for the current station, wherever it now sits. */
 export type RouteWalk = {
   readonly name: string
   readonly key: string
   readonly state: 'open' | 'sealed' | 'dropped'
+  readonly lane: Lane
 }
 
 /** One item of the active seed's checklist, with every walk opened for its station. */

@@ -1,5 +1,5 @@
 ---
-version: "1.3.3"
+version: "1.5.0"
 ---
 
 # product-sdd — the CTO's SDD authoring lens
@@ -243,6 +243,12 @@ to close — one that resolves downstream, in a slice, a spike, or against a sys
 exist yet. It is never a copy of the companion: anything awaiting the owner lives in the
 open-issues file alone.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 ---
 
 ## § 10 — when the ground that moved is yours
@@ -262,7 +268,10 @@ left blank because it is another seat's is a gap in the document, not a courtesy
 such call:
 
 - **Settled by the inputs or an answer** — write it as the document's text and note in *SDD Review
-  Notes* which input or answer settled it.
+  Notes* which input or answer settled it, and who gave the answer, read off the slot's ending: a
+  slot ending `(owner's answer)` is the owner's; a slot ending `(stand-in answer, not the owner's)`
+  is the stand-in's answer, never the owner's; a filled slot carrying neither mark is "who gave it
+  unknown", never defaulted to the owner.
 - **Not settled by the inputs, or drafted best-effort and needing the seat's confirmation** — write
   your best-effort draft, mark it a draft in *SDD Review Notes*, and raise one item in the companion
   tagged with the seat the table names (`- **Seat:** cpo` or `- **Seat:** cdo`). The item states

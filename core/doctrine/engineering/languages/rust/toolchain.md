@@ -1,5 +1,5 @@
 ---
-version: "1.1.2"
+version: "1.2.0"
 ---
 
 # Rust — toolchain
@@ -94,8 +94,9 @@ Three workspace-root tables carry what would otherwise be repeated in every memb
   review reads the lockfile diff rather than the manifest diff.
 - **A dependency is a decision, and the smallest one is none.** The floor's YAGNI rule
   (`<CORE>/doctrine/engineering/languages/developer_standards.md`, "YAGNI — implement what is needed now") lands in
-  Rust as: reach into `std` before reaching for a crate. This packet names four crates in total —
-  `thiserror`, `anyhow`, `log` and `tracing` in `errors_logging.md` — and each is named there with
+  Rust as: reach into `std` before reaching for a crate. This packet names five crates in total —
+  `thiserror`, `anyhow`, `log` and `tracing` in `errors_logging.md`, and `mockall` in `testing.md`,
+  an optional dependency the `testing` feature enables — and each is named there with
   the reason it beats writing the same thing by hand.
 
 ## Dependency auditing

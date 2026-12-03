@@ -1,5 +1,5 @@
 ---
-version: "2.27.2"
+version: "2.33.0"
 ---
 
 # The Michi / finish line system — how kensaiapp expresses direction
@@ -129,7 +129,13 @@ One turn of the loop:
    re-cutting it — where the station boundaries fall, and in what order they are walked — is the PM's
    first act on the picked seed. A divergence from the proposal is logged in the seed. A fresh run then
    reads the route blind — `stations-blind-review` — and its findings are fixed in the route before the
-   first station opens, because the run that cut a route does not find what it missed.
+   first station opens, because the run that cut a route does not find what it missed. `walk`
+   (`core/launchers/walk/launcher.sh`) makes all three moves on its own before it opens a station: the
+   re-cut, the blind review as a fresh run, and `stations-from-seed` again to fold a review that raised
+   findings. Each leaves a mark in a file — the seed's `**Route:**` line and the review's
+   `**Findings:**` line — and `shukuba-open` refuses a station on a route whose marks say a move is
+   still owed. The marks and their order are `core/tools/seed_route.py`'s. The owner's call of
+   2026-11-19.
 
    **Quality comes before features at the pick.** When a seed that makes the product's footing
    hold — its tests, its harness, its CI, its security, a tree left clean — competes with a feature
@@ -146,8 +152,12 @@ One turn of the loop:
 3. **Development — walk the station through the pipeline.** The building inside a station runs as one
    or more 飛び石 Tobiishi (change units). Each is opened (`tobiishi-open`, PM) and carried
    end-to-end by the chain (`core/launchers/change/launcher.sh` → `core/tools/chain_development.py`)
-   (specs → red-behaviour → design → plan → content → implementation → changelog → code-integrity → security → close → audit → seal),
-   landing sealed-on-main (each change unit is **sealed** by `tobiishi-seal`). A station may take
+   (specs → spec-review → spec-fold → red-behaviour → design → plan (only when the design's `Needs a plan:` line reads `yes`) → content → implementation → changelog → code-integrity → security → close → audit → seal),
+   landing sealed-on-main (each change unit is **sealed** by `tobiishi-seal`). Where a change unit is
+   small, the lane it walks and the test for small are stated in
+   `<CORE>/doctrine/flow/development_flow.md` § *The small lane*. The chain carries that lane as that section states. A small change unit walks red-behaviour and
+   content passed with no launch, then implementation → changelog → code-integrity → security → close →
+   seal. Every other change unit walks the stages listed above, and runs the plan only where its design's `Needs a plan:` line reads `yes`. A station may take
    several Tobiishi before its reached-when is met.
 
    What a walk **finds along the way** — a defect surfaced while working on something else — is
@@ -238,7 +248,7 @@ and grounds the FDR; it does not dictate what is seeded.
 | Define the experience | **CDO** | UXD → `<product>/docs/UXD.md` (off the settled PRD, alongside the SRS, feeding the SDD), then the design language → `<product>/docs/DESIGN.md` (off the **UXD**; nothing in this chain reads it, so it may settle after the SDD) |
 | Define the product's words | **Content Manager** | verbal language → `<product>/docs/CONTENT.md` (off the **UXD**, the design language's peer; nothing in this chain reads it, so it may settle after the SDD) |
 | Design the system | the seats named at `<CORE>/doctrine/setup/setting_up_a_project.md` § *The flow at a glance*, row 5 | SDD → `<product>/docs/SDD.md` (needs both the SRS and the UXD) |
-| Lock the product's behaviour | **Principal PM** | FDR → `<product>/docs/fdr.md` (via `product-fdr`, gated to that seat; part of the **foundation step** — its own seed, one per product, seeded after the SDD settles) |
+| Lock the product's behaviour | **Principal PM** | FDR → `<product>/docs/fdr.md` (via `product-fdr`, gated to that seat; part of the **foundation step** — a station of the setup seed, after the SDD settles, where the card's `Definition:` is `full`, and written after setup otherwise, in conversation or self-answered as the owner decides; shape at `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*) |
 | Lock the structure and the quality constraints | **Principal Architect** | the decision log → `<product>/docs/adr/` (one append-only record per decision, plus an index), NFDR → `<product>/docs/nfdr.md` (via `product-architecture`, gated to that seat; the same foundation step; shape at `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*) |
 | Cut an idea, or a product's settled documents, into seeds | **Principal PM** (`seeds-from-idea` / `seeds-from-product-docs`) | 根回し Nemawashi seeds → `journey/nemawashi/unpicked/<seed>.md`, each with its **proposed** station checklist and an owning project — the candidate pool, never a seedbed root, because lifting one to the root is the PM's pick |
 | Pick the active idea | **PM** (`seed-pick`) | the elected seed → `journey/nemawashi/<seed>.md`, lifted from `unpicked/` to the seedbed root; the pick appended to `## Picked seeds` in `system/contexts/CONTEXT_PPM.md` when the instance has one |
@@ -247,7 +257,9 @@ and grounds the FDR; it does not dictate what is seeded.
 | Open the station | **PM** (`shukuba-open`) | 宿場 Shukuba → `journey/shukuba/<station>.md` |
 | Open a change unit | **PM** (`tobiishi-open`) | 飛び石 Tobiishi `change_request` → `journey/tobiishi/<key>/change_request.md` |
 | Turn the request into a spec | **Product Owner** (`development-specs`) | `change_spec` → `journey/tobiishi/<key>/change_spec.md` |
-| Write the change's behaviour scenarios | **QA** (`red-behaviour`, the chain's step after the spec, where the card says `behave` and the spec says `changing`) | the scenarios for what the change adds or changes and for the existing behaviour it touches and keeps, committed as the change's red → the product's `.behave`; QA's record → `journey/tobiishi/<key>/qa_record.md` |
+| Review the spec blind | **Product Owner** (`change-blind-review`, as a fresh run, the chain's step after the spec, while the spec owes its review) | the review → `journey/tobiishi/<key>/spec-review.md`, committed on the change branch |
+| Fold the review into the spec | **Product Owner** (`development-specs`, its fold run, the chain's step after the review, while the review's findings are not folded) | each finding fixed or answered in the spec, and the spec marked folded against the review → `journey/tobiishi/<key>/change_spec.md` |
+| Write the change's behaviour scenarios | **QA** (`red-behaviour`, the chain's step after the spec's review and fold, where the card says `behave` and the spec says `changing`) | the scenarios for what the change adds or changes and for the existing behaviour it touches and keeps, committed as the change's red → the product's `.behave`; QA's record → `journey/tobiishi/<key>/qa_record.md` |
 | Re-read the route after a unit lands | **PM** (`shukuba-refine`) | the route's moves, a report and recommendations → `journey/nemawashi/<seed>/<unit-key>_report.md` and `…_recommendations.md`; companion items on upstream documents |
 | Close the station once its reached-when is met | **Scrum Master** (`shukuba-retire`, gated to that seat — or the **PM**, only when its `shukuba-park` finds the station already reached) | the station → `journey/shukuba/trail/<station>.md`, its item ticked on the seed |
 | Drop a halted change unit whose intake will not be walked as written | **PM** (`tobiishi-drop`, gated to that seat, run from `shukuba-refine`) | the unit → `journey/tobiishi/drop/<key>/`, its worktrees closed and its branches kept |
@@ -255,8 +267,8 @@ and grounds the FDR; it does not dictate what is seeded.
 | Answer the retired seed and re-read the pool | **Principal PM** (`nemawashi-refine`, gated to that seat) | every recommendation processed, candidates kept, modified or dropped, companion items on product documents → `system/projects/<project>/docs/nemawashi-refine/<seed>_report.md`. Project level only |
 
 This table is the **planning tier's**, and its hand-off is complete at the spec. From `change_spec`
-onward the change runs through the rest of the change pipeline (red-behaviour → design → plan → content → implementation → changelog → code-integrity → security → close → audit → seal) and
-the station is closed by the seat the table's close row names — see the loop above. The QA row sits inside that stretch, between the spec and the design, as the chain's `red-behaviour` step. The last five rows sit after that stretch,
+onward the change runs through the rest of the change pipeline (spec-review → spec-fold → red-behaviour → design → plan (only when the design's `Needs a plan:` line reads `yes`) → content → implementation → changelog → code-integrity → security → close → audit → seal) and
+the station is closed by the seat the table's close row names — see the loop above. The spec's review and fold rows and the QA row sit inside that stretch, between the spec and the design, as the chain's `spec-review`, `spec-fold` and `red-behaviour` steps. The last five rows sit after that stretch,
 or leave it: the route is re-read once a unit has landed, the station is closed once its
 reached-when is met, a unit that will not be finished is dropped instead of sealed, and the seed is
 retired once its whole route is walked, then answered by the Principal PM.

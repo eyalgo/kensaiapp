@@ -1,5 +1,5 @@
 ---
-version: "1.10.0"
+version: "1.11.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the report. Nor is this block.
 
@@ -55,7 +55,7 @@ Station `<station-slug>` (<root | trail/ | parked/>). Seed `<seed-slug>`.*
 | developer's closing commit | <SHA, or "absent — <why>"> | <its divergence notes, in a line> |
 | deferred decisions | <path, or "absent — <why>"> | <each entry and whether it still has an owner> |
 | the closing commit's `Deferred:` lines | <SHA, or "absent — <why>"> | <each line and where the refine routed it: (a) the companion item raised, (b) the next change's spec, or read as a (c) finding> |
-| corrections owed | <`tl_instruction.md` § Corrections owed while there, or "absent — <why>"> | <each *Owed outside this change's reach* line, and the companion item or non-move it became> |
+| corrections owed | <`tl_instruction.md` § Corrections owed while there, or `change_design.md` § Records this change makes false — the design reads Needs a plan: no, or "absent — <why>", the why naming the source looked for> | <on a plan, each *Owed outside this change's reach* line, and the companion item or non-move it became; on a design, each entry with its class: `edited by the unit (<short SHA>[, <short SHA>…])`, `already said`, or `owed outside this change's reach` with the companion item raised> |
 | work handed on | <`change_spec.md` § Out of Scope, or "absent — <why>"> | <each piece of work handed on, and where on the route it now lands> |
 
 ## Upstream

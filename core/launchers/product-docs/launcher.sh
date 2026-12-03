@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 #
 # launcher.sh (product-docs) — the owner's one command for a product's whole document chain.
+# Version: 2.9.1 — a settled records-owed sweep re-enters the walk at specs
 # Version: 2.9.0 — the Definition of Done becomes the finish line
 # Version: 2.8.0 — Agari becomes Definition of Done (DoD)
 # Version: 2.7.1 — development becomes change and the walk launcher's walk is walk; the step that opens a change is open; the panel's first line is the change's title
@@ -68,7 +69,7 @@
 #                   on a provider the file did not name. The force is kept on the walk's state,
 #                   so it survives detached completion hooks.
 #     --on-end <command>
-#                   a command the walk runs once when it ends, sealed or halted, with the end
+#                   a command the walk runs once when it ends, settled or not, with the end
 #                   appended as its last argument. It is how a caller that started this sweep is
 #                   told when it is over (<CORE>/launchers/build-idea/launcher.sh starts the
 #                   sweep a refine report names). This launcher only carries it to the engine;

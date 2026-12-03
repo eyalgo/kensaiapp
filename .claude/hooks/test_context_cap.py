@@ -299,7 +299,10 @@ def test_the_gateway_is_found_through_the_resolver_from_a_satellite(tmp_path, mo
     (satellite / ".env").write_text(f"CORE={core}\n")
     assert not (satellite / "core").exists()
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(satellite))
-    monkeypatch.setattr(sys, "path", list(sys.path))
+    # The real loader adds two folders to the import path and imports two modules. A copy of the
+    # path is put in place and both modules are dropped, so all of it is undone after the test;
+    # nothing of the hook is replaced.
+    monkeypatch.setattr(sys, "path", list(sys.path))  # test-isolation: allowed — copy, undone
     for name in ("telemetry_gateway", "resolve_core"):
         monkeypatch.delitem(sys.modules, name, raising=False)
 

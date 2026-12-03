@@ -4,7 +4,7 @@ description: CDO-posture skill that authors a project's design language — the 
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "0.14.0"
+  version: "0.16.0"
   created: "2026-08-04"
   category: product-definition
   tags: design-language, design-tokens, cdo, product-definition, upstream-chain
@@ -43,6 +43,12 @@ their own time, and a re-run folds those answers in. That is what lets it run he
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cdo`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CDO role required.** If invoked outside CDO posture (neither a `cdo:` session nor the `cdo`
 subagent), stop and say: *"product-design requires CDO posture. Switch? (Open a session with
@@ -327,7 +333,9 @@ lint and skips this step.
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and
 supply its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject/body,
-the directional). The builder stages, derives `Role:`, and lays the whole trailer block; this
+the directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays the whole trailer block; this
 step never hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the
 directional *shape*. What follows is only the values product-design feeds it.
 
@@ -357,7 +365,8 @@ sits deeper; the instance-relative path when `<repo>` is `.`).
 
 **Actor:** `--actor cdo --skill product-design` when running as the `cdo` agent (the usual
 path — the subagent, or a `--bg` run launched `--agent cdo`); from an interactive `cdo:` session
-with no agent named, `--role CDO --skill product-design` instead. Both derive `Role: CDO`;
+with no agent named, `--role CDO --skill product-design` instead. Both derive `Role: CDO`, and
+either one goes with `--reasoning-effort`, as above;
 why `--skill` is explicit is the recipe's to say. Subject/body, the directional, and the surface
 / co-author trailers are the recipe's variables — fill them per the recipe, not from an example
 copied here.

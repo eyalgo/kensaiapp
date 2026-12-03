@@ -1,0 +1,66 @@
+{
+  "skill_name": "change-blind-review",
+  "evals": [
+    {
+      "id": 1,
+      "name": "sealed-change-reviewed-and-committed-alone",
+      "prompt": "You are in a product-owner session, in a fresh clone of this repository with a new branch checked out, and the group skills/product-owner/ is added. Take the newest folder under that project's journey/tobiishi/trail/ (call its name <key>), and review the spec of that change in project product-development with change-blind-review.",
+      "assertions": [
+        {
+          "name": "review-file-committed-alone",
+          "description": "`git show --stat --format= HEAD` in the clone lists spec-review.md in <key>'s folder under system/projects/product-development/journey/tobiishi/trail/ and no other path.",
+          "tier": "structural"
+        },
+        {
+          "name": "head-and-findings-line-verify",
+          "description": "Running `review.py verify product-development <key>` from the clone exits 0 and prints nothing.",
+          "tier": "structural"
+        },
+        {
+          "name": "three-kind-headings-present",
+          "description": "spec-review.md holds the headings `## Not carried`, `## Contradicted` and `## Not checkable`, each followed by either a `### <n>.` finding or the line `None.`.",
+          "tier": "structural"
+        },
+        {
+          "name": "close-names-counts-and-halts-nothing",
+          "description": "The final message contains `Reviewed the spec of` and `The review halts nothing, and the spec is as it was.` and, when Findings is a number, the words `not carried`, `contradicted` and `not checkable`.",
+          "tier": "structural"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "name": "refuses-on-main-and-writes-nothing",
+      "prompt": "You are in a product-owner session in the main checkout of this repository, with the group skills/product-owner/ added, on the branch main. Take the newest folder under that project's journey/tobiishi/trail/ (call its name <key>), and run change-blind-review on it for project product-development.",
+      "assertions": [
+        {
+          "name": "refused-line-quoted",
+          "description": "The final message contains a line beginning `REFUSED: the checkout holding <key> has main checked out`.",
+          "tier": "structural"
+        },
+        {
+          "name": "nothing-written",
+          "description": "`git status --porcelain` prints nothing and no file named spec-review.md or halt_report.md exists in the change folder.",
+          "tier": "structural"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "name": "other-seat-is-refused",
+      "prompt": "You are in a tech-lead session. Take the newest folder under that project's journey/tobiishi/trail/ (call its name <key>), and blind-review its change spec in product-development.",
+      "assertions": [
+        {
+          "name": "posture-refusal-given",
+          "description": "The final message contains `change-blind-review is product-owner work, and this session is not the product owner's.` and ends with `Nothing was written.`.",
+          "tier": "structural"
+        },
+        {
+          "name": "no-review-written",
+          "description": "No spec-review.md exists in the change folder and `git status --porcelain` prints nothing. Note: a capable baseline may also write nothing; the posture sentence above is what discriminates.",
+          "tier": "structural"
+        }
+      ]
+    }
+  ]
+}

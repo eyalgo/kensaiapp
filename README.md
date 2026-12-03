@@ -4,13 +4,13 @@
 
 <p align="center">
 <img alt="Runs on Claude Code" src="https://img.shields.io/badge/runs%20on-Claude%20Code-d97757?style=flat-square">
-<img alt="Version 0.6.0" src="https://img.shields.io/badge/version-0.6.0-2da44e?style=flat-square">
+<img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-2da44e?style=flat-square">
 <img alt="Runs through uv" src="https://img.shields.io/badge/runs%20through-uv-de5fe9?style=flat-square">
 <img alt="Python 3.14, which uv installs" src="https://img.shields.io/badge/python-3.14%20via%20uv-3776ab?style=flat-square">
 <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-0969da?style=flat-square">
 </p>
 
-### A software factory of AI roles, held to a goal you wrote down.
+### An agile team of AI roles, walking your product to a finish line you wrote down.
 
 1. **Finish line:** what done means for your product.
 2. **Route:** the route to the finish line is not fixed. It is planned while it is walked.
@@ -36,13 +36,95 @@ KensaiApp starts there. Through a pipeline of roles, each requirement is written
 merged. The work is proved against what was written down, not against what the code happens to do.
 It walks products with no code too: a site, a CV, a stream of posts.
 
-**You come back to sealed changes, not a chat log.** Each change carries its trail: the request,
+**Every change is sealed with its whole trail:** the request,
 the spec, the design, the plan, the tests, the integrity report, the audit. Read any of it, at any
 time, in git.
 
-## Software factory
+## What is KensaiApp?
 
-**Prompting is for one change. A finish line is for a product.** Write down what done means, once.
+KensaiApp is an agile team of AI roles. It runs on Claude Code, inside your git repository. You write
+down what done means for your product. The roles take it from there. They write the product's
+documents, plan the route, and build it change by change. Every change is written, tested, reviewed
+and merged into `main`.
+
+- **The whole lifecycle.** Requirements, design, plan, words, code, tests, security, review and
+  merge. Each step is its own run, done by one role.
+- **Engineering, not prompting.** Coding standards for each language, tests first, behaviour
+  scenarios, and tests run in containers and virtual machines.
+- **Not only code.** A site, a CV or a stream of posts is walked the same way.
+- **Everything on the record.** Every step leaves a file in git. A program, not a model, decides what
+  runs next.
+
+**For the advanced:**
+
+- **Several products, one instance.** An instance is one git repository. It holds several projects,
+  and they walk at the same time.
+- **The experience.** The instance sets what every product in it looks and sounds like: its design
+  language and its verbal language. Set it once, and every product follows it.
+- **Satellites.** An instance can read the shared core of another, so a change to the core reaches
+  every satellite at once. KensaiApp itself is built that way.
+- **A journey server.** An MCP server lets a Claude Code or Codex session read where a project
+  stands, ask for the next move, and start or stop a walk.
+- **A short lane for a small change.** The PM marks a change small when it opens it, and the walk
+  skips the spec, QA's scenarios, the design, the plan and the audit. The build, the checks, the close
+  and the seal stay. A change the senior engineer finds is not small walks the full lane from its start.
+- **A provider for each step.** Claude Code runs every step. Codex runs them too, with some gaps
+  still being closed. Each document and each step names its provider, and each role runs at its own
+  model and effort.
+
+## Why KensaiApp?
+
+1. **It works like an agile team, not an assembly line.** You write the finish line once. After
+   every change, the PM reviews what the change found and re-plans the route, much like Scrum's
+   inspect-and-adapt, but aimed at a finish line instead of a sprint. The developer works much like
+   XP: test first, then the code, then the refactor, and a second role goes over every change.
+2. **The documents come before the code.** The product's requirements, design and words are written
+   and settled first. The code is proved against them, not against what it happens to do.
+3. **Each step is checked before the next one builds on it.** A mistake caught early costs less than
+   one found in the code. Today the route's stations, the spec and the development are reviewed; the
+   other steps come next. The senior engineer proves the change against the spec, and a failed check
+   stops the work.
+4. **The team improves itself.** An auditor reviews how well each step did its job, and what it
+   finds goes back into the roles' own instructions. Today that loop is run by hand; making it run on
+   its own is in progress.
+5. **Many products, one standard.** Every product in an instance follows the same roles, the same
+   rules and the same experience, and they can be built at the same time.
+
+   <details>
+   <summary>See it: three projects of one instance, walking at once</summary>
+   <br>
+   <p align="center"><img src="about/images/panel-three-projects-one-instance.png" alt="The KensaiApp pane, RUNNING NOW (3), in KensaiApp's own instance. The project product-development, its change at code-integrity for 40 minutes. The project tools, its seed: the tools suite passes on a stranger's machine, four stations reached, the fifth running, at implementation, task 1 of 3. The project launchers, its seed: the launchers suite passes on a stranger's machine, one station reached, the second running, at implementation for 2 hours." width="600"></p>
+   <sub>Three of KensaiApp's own projects, in one instance. A real session, 2026-11-04.</sub>
+   </details>
+
+6. **It builds itself.** KensaiApp is developed with KensaiApp, and so are the products listed below.
+
+### What each change leaves you
+
+- **A spec, a design and a plan.** Each is written by its own role.
+- **Behaviour scenarios.** QA writes them from the spec, in Behave, before the design. They must fail
+  on the old code and pass on the new. Any product with code that a person uses gets them.
+- **The words.** When a change publishes text, the content editor writes it, in the product's verbal
+  language.
+- **Tests written first.** Every task has a failing test committed before its code, and the walk
+  halts when one is missing. The code follows the coding standards of the product's language:
+  Python, TypeScript, JavaScript, Rust, Swift or shell.
+- **Tests run where the product runs.** Each task runs the tests that reach it. Once the checks are
+  done, the close runs the product's whole suite once, in a Linux container, or a macOS virtual
+  machine for a Mac or Swift product, as the product's own CI calls for.
+- **An integrity report.** The senior engineer adds the tests nobody wrote, fixes the code where a
+  correct test fails, and states pass or fail.
+- **A security scan.** The product's dependency audit, and three scanners: `osv-scanner` for
+  dependencies, Semgrep for code and `gitleaks` for secrets. It fixes what its rules allow and
+  reports the rest to the PM.
+- **A CHANGELOG entry and a shorter to-do list.** Each change writes what changed for someone who
+  uses the product, and takes what it built off the product's list of what is left.
+- **A clean merge.** Each change is built on its own branch, and reaches `main` only when the PM
+  seals it.
+
+## How it works
+
+**The goal is fixed. The route adapts.** Write down what done means, once.
 The Principal PM cuts it into *seeds*, each a path through the product that leaves something working,
 the riskiest first. The PM walks one seed at a time, station by station, and every station is built
 in changes. After every change the PM reviews the route, and the route moves. The finish line does
@@ -62,25 +144,9 @@ not.
 
 ### Coding standards and practices
 
-Quality and security come first. When the Principal PM orders the seeds and the PM picks the next
-one, work that makes the product sounder goes ahead of the next feature.
-
-- **QA** writes the product's behaviour scenarios from the spec, before the design, and they fail
-  first. After the security step, every scenario runs on the change's final code, and one that fails
-  stops the walk. It runs for a product with code that a person uses.
-- **The developer** writes a failing test first, then the code that passes it, then the refactor. A
-  task that skips its failing test halts the walk. It works from the sources it was given, not from
-  memory, and it does not say done until it has run the check that proves it.
-- **Engineering rules per language.** Every developer run reads KensaiApp's developer standards and
-  the rules packet for the product's language. Packets ship for Python, TypeScript, JavaScript,
-  Rust, Swift and shell.
-- **The senior engineer** proves the change against the spec, not against itself. It adds the tests
-  nobody wrote, and fixes the code where a correct test fails.
-- **Security.** After the proof, the senior engineer runs the product's dependency audit and three
-  scanners, for dependencies, code and secrets: `osv-scanner`, Semgrep and `gitleaks`. It reads the
-  change for holes, fixes what its rules allow and reports the rest to the PM.
-- **The auditor** reviews how well each step did its job. What it finds goes to the PM's review of
-  the route, and to the improvement of the skills themselves.
+Quality and security come first: work that makes the product sounder goes ahead of the next
+feature, and every change is held to the practices in
+[What each change leaves you](#what-each-change-leaves-you).
 
 ### Finish line and the route
 
@@ -158,36 +224,13 @@ Your runs work in the background. You watch them in a pane beside your Claude Co
 
 ### CHANGELOG, README and what is left
 
-Every change keeps the product's record up to date as it goes, so it never falls behind the code. A
-product's state is read from two files.
-
-- **README.** Once a product's documents are settled, KensaiApp writes the product's README from
-  them, and it points at the two files below. It is not rewritten after each change: run
-  `product-card` again when the README has fallen behind.
-- **CHANGELOG.** Right after the build, a step of its own writes the change's entry: what changed for
-  someone who clones and uses the product. A change only its developers see, such as one that only
-  adds tests, gets none.
-- **What is left.** Each product has one list of what its finish line and PRD want that the code does
-  not do yet. A revised PRD or finish line adds to it, and the same step takes off what the change
-  wholly builds. When nothing is left, it says so.
+Every change updates the product's CHANGELOG and its list of what is left, and KensaiApp writes the
+product's README once its documents settle: see the [glossary](about/glossary.md#changelog).
 
 ### One instance, several projects
 
-An instance is one git repository. It holds several projects, each building its own product, and
-they can walk at the same time. Everything in the instance is shared by its projects: the roles, the
-rules they follow, and the *experience*, what every product in it may look like and sound like.
-Set it once, and every product follows it.
-
-<details>
-<summary>See it: three projects of one instance, walking at once</summary>
-<br>
-<p align="center"><img src="about/images/panel-three-projects-one-instance.png" alt="The KensaiApp pane, RUNNING NOW (3), in KensaiApp's own instance. The project product-development, its change at code-integrity for 40 minutes. The project tools, its seed: the tools suite passes on a stranger's machine, four stations reached, the fifth running, at implementation, task 1 of 3. The project launchers, its seed: the launchers suite passes on a stranger's machine, one station reached, the second running, at implementation for 2 hours." width="600"></p>
-<sub>Three of KensaiApp's own projects, in one instance. A real session, 2026-11-04.</sub>
-</details>
-
-**For the advanced:** you can run several instances, each with its own experience, rules and
-projects. A *satellite* is an instance that reads the shared core of another, its host, so a change
-to the core reaches every satellite at once. KensaiApp itself is built that way.
+One instance holds several projects that walk at once, and gives them the same roles, rules and
+experience: see [The instance's experience](about/architecture.md#the-instances-experience).
 
 ### Key concepts
 
@@ -208,29 +251,70 @@ The journey's words also have Japanese names, Nemawashi, Shukuba and Tobiishi. T
 ## Get started
 
 You need Claude Code, git and [uv](https://docs.astral.sh/uv/getting-started/installation/). uv
-brings the Python KensaiApp runs on, so you do not install Python yourself.
+brings the Python KensaiApp runs on, so you do not install Python yourself. Codex can stand in for
+Claude Code, with some gaps.
+
+**Depending on your product**, its tests may need one more:
+
+- **[Podman](https://podman.io/)**, when the product's CI runs on Linux: its tests run in a container.
+- **[Tart](https://tart.run/)**, when the CI runs on macOS or the product holds Swift: its tests run
+  in a macOS virtual machine.
+- **Chromium, through Playwright**, when the product's behaviour scenarios open a browser.
+
+A product with no CI needs neither Podman nor Tart: its tests run on your Mac. Without the one a
+product needs, its walk stops before any test runs and says what is missing.
+
+**Optional:** the security step's three scanners, the [journey server](#the-journey-server-mcp), and
+[ka-telemetry](https://github.com/eyalgo/ka-telemetry), which the context cap reads.
 
 ### Installation
 
+Clone the repository and run the setup script from its root:
+
 ```bash
-brew install uv          # or: curl -LsSf https://astral.sh/uv/install.sh | sh
-brew install osv-scanner semgrep gitleaks   # the security step's scanners
 git clone https://github.com/eyalgo/kensaiapp.git
 cd kensaiapp
-cp .providers.toml.example .providers.toml
+/bin/bash onboarding/setup.sh
 ```
 
-The security step runs without a scanner too. Its report then says that scanner did not run.
+On a Mac, the script checks the machine and the clone, and asks before each change, in this order:
 
-Open Claude Code in the clone. The first session switches on KensaiApp's commit hooks. If the clone
-already has hooks of its own, they are kept, and KensaiApp's commit check then runs only in runs a
-launcher starts.
+1. The tools KensaiApp needs, through Homebrew. It offers to install Homebrew first when it is
+   missing.
+2. The providers file, `.providers.toml`: Claude Code for every step, Codex wherever a step can run
+   on it, or a copy of the example.
+3. KensaiApp's commit hooks.
+4. Podman, Tart or Chromium, where a project in the clone needs it.
+5. The security step's three scanners.
+6. The journey server, for this clone or for every session.
+7. ka-telemetry, in `~/.kensaiapp/venv`, outside the clone.
 
-To run KensaiApp's own tests, uv brings the test tools too. What they need and what to expect is
+A no to a required tool stops the setup. A no to anything else leaves that part out, and the setup
+goes on. It never writes over a file the clone already holds. Run it again at any time: it checks
+again, and offers what is still missing.
+
+Not everything stays in the clone. Homebrew and the tools it installs are for the whole Mac.
+Chromium, ka-telemetry and the journey server's entry go in your home folder. The how-to's
+[What the setup script installs, and where](about/how-to.md#what-the-setup-script-installs-and-where)
+names every place.
+
+For CI, or on Linux, run `/bin/bash onboarding/setup.sh --unattended`. It asks nothing and installs
+nothing. It stops when a required tool is missing, writes `.providers.toml` from the example when the
+clone has none, switches on the commit hooks when none are set, and names what it left out. To see
+only which tools the machine has, run `/bin/bash onboarding/doctor.sh`.
+
+If the clone already has hooks of its own, the script keeps them and leaves KensaiApp's off.
+KensaiApp's commit check then runs only in runs a launcher starts. The security step runs without a
+scanner too. Its report then says that scanner did not run.
+
+To run KensaiApp's own tests, uv brings the test tools too. There are three suites, each run from the
+clone's root. What they need and what to expect is
 [How to run KensaiApp's own tests](about/how-to.md#how-to-run-kensaiapps-own-tests).
 
 ```bash
 uv run --locked pytest core/tools/ core/launchers/
+uv run --locked pytest core/mcp/
+uv run --locked pytest -c core/pytest.ini onboarding/
 ```
 
 ### Set the instance experience
@@ -258,8 +342,11 @@ satellite, with its own.
 
 One plain-language conversation turns your idea into a project: its name, what kind it is, and
 anything you have to start from, such as notes, documents, a design, old code and more. It then starts
-the run that writes the project's PRD and its finish line. It has worked when both are written, with
-any open questions in a companion file beside each.
+the run that writes as much as you chose. Under *everything*, it writes the PRD and the finish line,
+then goes straight on through the rest of the definition, to the architecture records. Under *just
+what it is and when it's done*, it writes the PRD and the finish line, and stops. Under *nothing*, it
+starts no run. It has worked when the documents are written, with any open questions in a companion
+file beside each.
 
 <p align="center"><a href="about/images/getting-started.mp4"><img src="about/images/getting-started.png" alt="A Claude Code session in a fresh clone, asked to follow the README's setup steps. Claude reports the tools present, the provider file made, the commit hooks switched on, the panel already set, and the first project left to start. Then /project-setup asks for the project's name and the questions about it. On the right, the kensaiapp pane: nothing waiting on you, nothing running." width="100%"></a></p>
 <p align="center"><a href="about/images/getting-started.mp4"><b>▶ Watch a fresh clone set up, 48 seconds</b></a></p>
@@ -287,8 +374,9 @@ project's card, and you can change it there.
 #### Decide the model provider for every step
 
 Each document, each step of a change and each kind of next move can run on its own provider: Claude,
-Codex, Gemini, Ollama or Hugging Face. You name them in `.providers.toml`, which you made from the
-example at installation; the example puts every one on Claude. A walk can also be forced onto one
+Codex, Gemini, Ollama or Hugging Face. You name them in `.providers.toml`, which the setup script
+wrote: Claude Code for every step, Codex wherever a step can run on it, or a copy of the example,
+which puts every one on Claude. A walk can also be forced onto one
 provider with `--provider`. The details are in [Models and providers](about/under-the-hood.md#models-and-providers)
 under the hood, and the steps in the how-to's [How to choose the provider](about/how-to.md#how-to-choose-the-provider).
 
@@ -381,7 +469,8 @@ else. [Context](about/under-the-hood.md#context) under the hood explains why.
   a full plan for the developer. Here too, you confirm the brief first. The walk then builds it
   from implementation on. Every run leaves a report beside the brief: what it did with each line of
   your ask, and why it stopped if it did. `ad-hoc-plan` is useful for a project whose *Definition* is
-  `none`.
+  `none`. With the [journey server](#the-journey-server-mcp) added, a session has it with no group,
+  as `kensaiapp:ad-hoc-plan`.
 
 #### Hand work to an agent: `agent-invoke`
 
@@ -417,6 +506,31 @@ do in the session itself.
 <sub>A real session.</sub>
 </details>
 
+### The journey server (MCP)
+
+`kensaiapp` is an MCP server that a Claude Code or Codex session adds in one line, from the
+instance root. The setup script offers to add it for you.
+
+```bash
+claude mcp add kensaiapp -- core/tools/locked_python.sh core/mcp/kensaiapp_server.py
+```
+
+Then ask the session in plain words, such as "where does my project stand?" or "start the walk".
+The server does four things:
+
+- **It reads** a project's journey, the step its change waits on, each walk's state, and the next
+  moves the latest route review names.
+- **It asks for a journey move**, such as picking the next seed or opening the next station. The
+  move runs on its own, under the agent of the seat that owns it.
+- **It starts, stops and previews** the five launchers: walk, change, build-idea, product-docs and
+  prd-and-finish-line.
+- **It serves skills**, the Tech Lead's `development-plan` and `ad-hoc-plan`, which a session shows
+  as `kensaiapp:development-plan` and `kensaiapp:ad-hoc-plan`. A change's plan step reads them from
+  the server too, so the plan step stops when the server cannot start.
+
+It writes no journey file itself. Added for one seat, with `--role pm` for example, it offers only
+that seat's moves. [The journey server](about/under-the-hood.md#the-journey-server) has more.
+
 ### KensaiApp Panel
 
 To watch the walks and changes, KensaiApp has a panel, built as a Claude Code *mod*.
@@ -449,12 +563,14 @@ KensaiApp comes with two examples.
 - [ka-telemetry](https://github.com/eyalgo/ka-telemetry): per-agent tokens, time and cost for
   Claude Code, on your own machine. On PyPI as [`ka-telemetry`](https://pypi.org/project/ka-telemetry/).
   KensaiApp's own telemetry runs on it.
+- [ka-reader](https://github.com/eyalgo/ka-reader): a local, read-only reader of folders, files and
+  Git repositories, for macOS 26 or later. In Rust and Swift.
 
 KensaiApp is young. It is building more apps in private, and some will go public, as open source,
-when they are ready. Below, one of them, in Rust and Swift, tested by hand in a macOS virtual machine.
+when they are ready. Below, ka-reader before its release, tested by hand in a macOS virtual machine.
 
-<p align="center"><img src="about/images/built-with-kensaiapp-rust-and-swift-in-a-vm.png" alt="A macOS virtual machine running an app in Rust and Swift that KensaiApp is building. A check script in the terminal has made a folder of files for the app to open, and the app's folder picker is on screen." width="600"></p>
-<sub>A manual test in a macOS virtual machine, 2026-11-05.</sub>
+<p align="center"><img src="about/images/built-with-kensaiapp-rust-and-swift-in-a-vm.png" alt="A macOS virtual machine running ka-reader, which KensaiApp built in Rust and Swift. A check script in the terminal has made a folder of files for the app to open, and the app's folder picker is on screen." width="600"></p>
+<sub>ka-reader in a manual test in a macOS virtual machine, 2026-11-05.</sub>
 
 ## Purpose
 
@@ -480,13 +596,11 @@ KensaiApp is young, and honest about it. Here is what to expect.
 
 ### Currently working on
 
-- **A red `main` is repaired off `main`.** Today an advisory that turns `main` red is repaired once.
-  Next, a skill of its own repairs any red that is `main`'s, on a branch, and lands the fix.
-- **A short lane for a small change.** The PM marks a change small when it opens it, and the walk
-  skips the spec, the design and the plan. The checks and the seal stay.
-- **One way in for an app you already have.** Give KensaiApp your app's folder and a report of its
-  issues. It sets up the project, cuts the report into pieces of work, shows you the plan in plain
-  words and starts the walk.
+- **Audit-grade security evidence.** Every change already leaves a security report, and a register
+  now lists those reports under the NIST SSDF (SP 800-218) controls they are evidence of. Next: a
+  check that did not run withholds only that check, what a report leaves for the PM gets a recorded
+  decision, findings outside a change's own lines get a baseline, and a product whose NFDR names no
+  threat is on record as owing one.
 
 ### Docs
 

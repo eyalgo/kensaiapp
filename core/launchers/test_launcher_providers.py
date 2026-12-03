@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 from provenance_test_support import HOST_TOOLS, isolated_host
+from testing.launcher_scripts import launcher_script, launcher_scripts
 
 _CORE = Path(__file__).resolve().parents[1]
 # The delivered text is the tracked template at the instance root, located from this file:
@@ -48,7 +49,7 @@ _EXTRA_TOOLS = (
     "detach_process_watcher.sh",
     "detached_run.sh",
     "skill_path.py",
-    "task_context.py",
+    "task_context.py", "seat.py",
     "env_file.py",
     "codex_skill_run.py",
 )
@@ -418,7 +419,11 @@ def test_the_proof_covers_the_six_launchers_the_set_names():
 
 
 def test_no_launcher_names_claude_as_a_default_or_a_literal():
-    scanned = list(_source_files(_CORE / "launchers", (".sh", ".py")))
+    scanned = [
+        path
+        for folder in _launcher_source_folders()
+        for path in _source_files(folder, (".sh", ".py"))
+    ]
     hits = [
         f"{path.relative_to(_CORE)}:{number}: {line}"
         for path in scanned
@@ -429,6 +434,24 @@ def test_no_launcher_names_claude_as_a_default_or_a_literal():
     assert hits == []
     scanned_names = {path.parent.name for path in scanned if path.name == "launcher.sh"}
     assert set(_SIX) <= scanned_names, "the scan did not reach every launcher it is about"
+
+
+def _launcher_source_folders() -> list[Path]:
+    """`core/launchers` whole, and each launcher folder that sits outside it."""
+    home = _CORE / "launchers"
+    moved = [
+        script.parent for script in launcher_scripts(_CORE) if not script.is_relative_to(home)
+    ]
+    return [home, *moved]
+
+
+def test_the_launcher_sweeps_hold_the_skeleton_launcher():
+    skeleton = launcher_script(_CORE, "product-skeleton")
+
+    assert skeleton in _fleet_naming_scripts()
+    assert any(
+        skeleton in _source_files(folder, (".sh", ".py")) for folder in _launcher_source_folders()
+    )
 
 
 # A string that is the file's name or a path ending in it — what code opens — and not a sentence
@@ -561,11 +584,14 @@ def test_usage_provider_entry_does_not_name_the_core_file(name):
     assert _CORE_PROVIDER_FILE not in _provider_usage_entry(name)
 
 
+def _fleet_naming_scripts() -> list[Path]:
+    return sorted([*launcher_scripts(_CORE), *(_CORE / "tools").glob("launch-*.sh")])
+
+
 def test_no_live_launcher_line_names_the_core_file():
     """CP-491: no launcher line, header comments included, names the file the core no longer
     carries. A `# Version:` line is history and stays as it was."""
-    scripts = sorted([*(_CORE / "launchers").glob("*/launcher.sh"),
-                      *(_CORE / "tools").glob("launch-*.sh")])
+    scripts = _fleet_naming_scripts()
 
     naming = [f"{path}:{number}"
               for path in scripts
@@ -594,11 +620,11 @@ def test_build_idea_usage_does_not_say_a_chain_row_lacks_an_entry():
 
 
 def test_no_launcher_says_a_step_that_names_none_runs_on_claude():
-    """CP-311's grep over `core/launchers`, kept as a test: it reaches every launcher, where the
+    """CP-311's grep over every launcher, kept as a test: it reaches every launcher, where the
     entry tests above reach the four that carried the claim."""
     carrying = sorted(
         path.parent.name
-        for path in (_CORE / "launchers").glob("*/launcher.sh")
+        for path in launcher_scripts(_CORE)
         if _FALSE_CLAUSES[0] in path.read_text(encoding="utf-8")
     )
 

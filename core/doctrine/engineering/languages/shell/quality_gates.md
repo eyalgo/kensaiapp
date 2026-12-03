@@ -1,5 +1,5 @@
 ---
-version: "1.1.3"
+version: "1.1.4"
 ---
 
 # Shell — quality gates
@@ -44,10 +44,12 @@ names it.
 
 **Suite.** The layer model, the tool and the run command are `testing.md`'s; the bar is here, and it is
 total: **a red test is a failed gate, and a suite that does not run is a failed gate.** The second half
-is not rhetorical — the suite is pytest, which exits `5` for "No tests were collected", so a gate that
-treats only `1` as a failure passes a run that tested nothing. `python/quality_gates.md` carries that
-same exit-code note against the vendor's own table, and it applies here unchanged because it is the same
-runner.
+is not rhetorical — this host's own shell suites run on pytest, which exits `5` for "No tests were
+collected", so a gate that treats only `1` as a failure passes a run that tested nothing.
+`python/quality_gates.md` carries that same exit-code note against the vendor's own table, and it
+applies to those suites unchanged because it is the same runner. A product's shell runs on its own
+`tests/run.sh`, which exits `1` when the folder it is given holds no test (`testing.md` § *A product's
+shell has a unit tier of its own*).
 
 ## What is not installed
 

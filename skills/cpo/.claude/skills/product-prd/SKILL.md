@@ -4,7 +4,7 @@ description: CPO-posture skill that authors a project's PRD — the product sour
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "4.18.0"
+  version: "4.20.0"
   created: "2026-07-09"
   category: product-definition
   tags: prd, cpo, product-definition, product-source-of-truth, upstream-chain
@@ -28,6 +28,12 @@ referenced below by number lives there. The PRD's **section shape** is the templ
 **`<CORE>/templates/product-templates/prd_template.md`**. Neither is restated here.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cpo`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CPO role required.** If invoked outside CPO posture (neither a `cpo:` session nor the
 `cpo` subagent), stop and say: *"product-prd requires CPO posture. Switch? (Open a session
@@ -241,8 +247,10 @@ Leave the what-left list byte-for-byte unchanged when no addition qualifies. Do 
 ### Step 3 — Commit through the builder
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and
-supply its variables (`<repo>`, the `--add`/`--rm` paths, the actor, subject/body, and the
-directional). The builder stages, derives `Role:`, and lays the whole trailer block; this step
+supply its variables (`<repo>`, the `--add`/`--rm` paths, the actor, subject/body, the
+directional, and `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays the whole trailer block; this step
 never hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the
 directional *shape* — the recipe owns all of that. What follows is only the values product-prd
 feeds it.
@@ -286,6 +294,7 @@ Include the revised PRD and every published what-left addition in one builder co
   session with no agent named, pass **`--role CPO --skill product-prd`** instead. Both derive `Role: CPO`;
   the explicit **`--skill product-prd`** is required to stamp `Skill-Version:` now that provenance is
   explicit-only — the actor no longer derives it.
+- **`--reasoning-effort`** — passed with either identity, as above.
 - **`--directional`** — the PRD is authored in the executive phase, before any 宿場 station or 
   finish line exists, so it is **`Finish-line: none — <what this run did>`**. (The recipe's variable #4 owns
   *why*; `Finish-line: <name>` becomes reachable only on a later *revision* run made after the project's

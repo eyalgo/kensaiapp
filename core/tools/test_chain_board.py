@@ -22,7 +22,7 @@ from walk_stop import LaunchState
 
 STARTED = "2026-03-01T10:00:00+00:00"
 ROW_KEYS = {"launcher", "project", "seed", "station", "walk", "key", "step", "status", "reason",
-            "started_at", "step_started_at", "task", "tasks"}
+            "started_at", "step_started_at", "task", "tasks", "lane"}
 
 
 class FakeLaunches:
@@ -60,6 +60,20 @@ class FakeStarts:
     def __call__(self, identity: str) -> str:
         self.asked.append(identity)
         return self.starts.get(identity, "")
+
+
+class FakeJourney:
+    """`journey_moved` as the reader is handed it: `(root, project)` in, when the newest commit
+    touching that project's journey was made out — none unless a project is given a time.
+    Records which projects it was asked about."""
+
+    def __init__(self, moved: dict[str, float] | None = None) -> None:
+        self.moved = dict(moved or {})
+        self.asked: list[str] = []
+
+    def __call__(self, root: Path, project: str) -> float:
+        self.asked.append(project)
+        return self.moved.get(project, chain_board.NO_START_TIME)
 
 
 class FakeTasks:
@@ -113,12 +127,12 @@ def developer_launch(identity: str = "/logs/a.identity.json") -> dict:
 
 def waiting_rows(root: Path, launches: FakeLaunches | None = None) -> list[chain_board.Row]:
     return chain_board.read_board(root, launches or FakeLaunches(), FakeOpenings(),
-                                  FakeStarts(), FakeTasks()).waiting
+                                  FakeStarts(), FakeTasks(), FakeJourney()).waiting
 
 
 def running_rows(root: Path, launches: FakeLaunches | None = None) -> list[chain_board.Row]:
     return chain_board.read_board(root, launches or FakeLaunches(), FakeOpenings(),
-                                  FakeStarts(), FakeTasks()).running
+                                  FakeStarts(), FakeTasks(), FakeJourney()).running
 
 
 def write_station(root: Path, project: str, folder: str, station: str, heading: str) -> None:
@@ -137,8 +151,10 @@ def test_reading_one_instance_returns_no_row_of_another(tmp_path):
                 build_idea_walk("beta-proj", ended="halted", ended_reason="stuck"))
     write_state(beta, "chain-walk-beta-proj-state.json", development_walk("beta-proj"))
 
-    first = chain_board.read_board(alpha, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
-    second = chain_board.read_board(beta, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    first = chain_board.read_board(alpha, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
+    second = chain_board.read_board(beta, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                    FakeJourney())
 
     assert [row.project for row in first.waiting + first.running] == ["alpha-proj", "alpha-proj"]
     assert [row.project for row in second.waiting + second.running] == ["beta-proj", "beta-proj"]
@@ -155,7 +171,8 @@ def test_every_quiet_end_lands_in_neither_list(tmp_path, builder, end):
     root = make_instance(tmp_path, "inst")
     write_state(root, "walk-state.json", builder(ended=end, ended_reason="over"))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.waiting, board.running) == ([], [])
 
@@ -169,7 +186,8 @@ def test_every_other_end_waits_on_the_owner(tmp_path, builder, end):
     root = make_instance(tmp_path, "inst")
     write_state(root, "walk-state.json", builder(ended=end, ended_reason=f"the reason for {end}"))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.running == []
     assert [(row.status, row.reason) for row in board.waiting] == [(end, f"the reason for {end}")]
@@ -192,7 +210,8 @@ def test_a_walk_whose_launches_are_all_gone_waits_with_status_gone(tmp_path):
     launches = FakeLaunches({"/logs/a.identity.json": LaunchState.GONE,
                              "/logs/b.identity.json": LaunchState.GONE})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert [row.status for row in board.waiting] == [LaunchState.GONE.value]
     assert board.running == []
@@ -206,7 +225,8 @@ def test_a_walk_with_a_live_launch_is_running(tmp_path):
     launches = FakeLaunches({"/logs/a.identity.json": LaunchState.LIVE,
                              "/logs/b.identity.json": LaunchState.GONE})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.waiting == []
     assert [(row.status, row.reason) for row in board.running] == [("", "")]
@@ -218,7 +238,8 @@ def test_a_walk_with_an_unrecorded_launch_is_running(tmp_path):
                 development_walk(pending={"design": one_launch("/logs/a.identity.json")}))
     launches = FakeLaunches({"/logs/a.identity.json": LaunchState.UNRECORDED})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (len(board.waiting), len(board.running)) == (0, 1)
 
@@ -227,7 +248,8 @@ def test_a_walk_waiting_on_no_launch_is_running(tmp_path):
     root = make_instance(tmp_path, "inst")
     write_state(root, "walk-state.json", development_walk(pending={}))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (len(board.waiting), len(board.running)) == (0, 1)
 
@@ -237,7 +259,8 @@ def test_a_launch_with_no_identity_is_unrecorded_and_never_asked_about(tmp_path)
     write_state(root, "walk-state.json", development_walk(pending={"design": {"step": "design"}}))
     launches = FakeLaunches()
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert launches.asked == []
     assert (len(board.waiting), len(board.running)) == (0, 1)
@@ -249,7 +272,8 @@ def test_a_chain_walk_with_a_single_pending_launch_is_judged_by_it(tmp_path):
     write_state(root, "walk-state.json", product_walk(pending=pending))
     launches = FakeLaunches({"/logs/solo.identity.json": LaunchState.GONE})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert launches.asked == ["/logs/solo.identity.json"]
     assert [row.status for row in board.waiting] == ["gone"]
@@ -537,7 +561,8 @@ def test_an_owner_owed_build_idea_a_later_chain_hands_back_to_is_in_neither_list
     write_state(root, "b-state.json", development_walk(
         on_end=HANDS_BACK, started_at="2026-03-01T11:00:00+00:00"))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.waiting == []
     assert [row.launcher for row in board.running] == ["walk"]
@@ -569,6 +594,156 @@ def test_a_halted_build_idea_stays_though_a_later_chain_hands_back_to_it(tmp_pat
         on_end=HANDS_BACK, started_at="2026-03-01T11:00:00+00:00"))
 
     assert [row.launcher for row in waiting_rows(root)] == ["build-idea"]
+
+
+# The hook as the walk launcher writes it: each word quoted for the engine's `shlex.split`.
+QUOTED_HANDS_BACK = "'/pins/x/core/launchers/build-idea/launcher.sh' 'widgets' '--chain-ended'"
+
+
+def test_an_owner_owed_build_idea_a_later_chain_hands_back_to_in_quoted_words_is_in_neither_list(
+        tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(**OWNER_OWED))
+    write_state(root, "b-state.json", development_walk(
+        on_end=QUOTED_HANDS_BACK, started_at="2026-03-01T11:00:00+00:00"))
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
+
+    assert board.waiting == []
+    assert [row.launcher for row in board.running] == ["walk"]
+
+
+@pytest.mark.parametrize("on_end", [
+    QUOTED_HANDS_BACK.replace("'widgets'", "'gadgets'"),
+    "'/pins/x/core/launchers/build-idea/launcher.sh' 'widgets",
+    "'/pins/x/core/launchers/build-idea/launcher.sh'",
+], ids=["another-project", "an-unclosed-quote", "no-project-word"])
+def test_an_owner_owed_build_idea_stays_when_the_quoted_hook_does_not_resume_it(tmp_path, on_end):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(**OWNER_OWED))
+    write_state(root, "b-state.json", development_walk(
+        "gadgets", on_end=on_end, started_at="2026-03-01T11:00:00+00:00"))
+
+    assert [row.launcher for row in waiting_rows(root)] == ["build-idea"]
+
+
+# --- a stop the owner handled by hand: a journey commit after the walk ended -------------------
+
+
+def ended_at(root: Path, file_name: str, when: float) -> float:
+    """Set when the walk's state file was last written: when a walk that recorded no end time
+    ended."""
+    os.utime(root / "system" / "logs" / file_name, (when, when))
+    return when
+
+
+ENDED_AT = 1_772_400_000.0
+
+
+@pytest.mark.parametrize("end", [
+    {"ended": "halted", "ended_reason": "5. cut the route failed"}, OWNER_OWED,
+], ids=["halted", "owner-owed"])
+def test_a_stopped_build_idea_with_a_journey_commit_after_it_ended_is_in_neither_list(tmp_path,
+                                                                                      end):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(**end))
+    ended = ended_at(root, "a-state.json", ENDED_AT)
+    journey = FakeJourney({"widgets": ended + 60})
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   journey)
+
+    assert board.waiting == [] and board.running == []
+    assert journey.asked == ["widgets"]
+
+
+@pytest.mark.parametrize("moved", [
+    {"widgets": ENDED_AT - 60}, {"widgets": ENDED_AT}, {"gadgets": ENDED_AT + 60}, {},
+], ids=["before-it-ended", "as-it-ended", "another-projects-journey", "no-journey-commit"])
+def test_a_stopped_build_idea_stays_without_a_journey_commit_of_its_own_after_it_ended(tmp_path,
+                                                                                       moved):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(ended="halted", ended_reason="it broke"))
+    ended_at(root, "a-state.json", ENDED_AT)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney(moved))
+
+    assert [row.launcher for row in board.waiting] == ["build-idea"]
+
+
+def test_the_recorded_end_wins_over_a_later_write_of_the_state_file(tmp_path):
+    """The owner's stop saves the file after the hand work: the row stays handled."""
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(
+        ended="halted", ended_reason="it broke", ended_at="2026-03-01T12:00:00+00:00"))
+    recorded = datetime.fromisoformat("2026-03-01T12:00:00+00:00").timestamp()
+    ended_at(root, "a-state.json", recorded + 120)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(),
+                                   FakeTasks(), FakeJourney({"widgets": recorded + 60}))
+
+    assert board.waiting == []
+
+
+def test_the_recorded_end_wins_over_an_earlier_write_of_the_state_file(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(
+        ended="halted", ended_reason="it broke", ended_at="2026-03-01T12:00:00+00:00"))
+    recorded = datetime.fromisoformat("2026-03-01T12:00:00+00:00").timestamp()
+    ended_at(root, "a-state.json", recorded - 120)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(),
+                                   FakeTasks(), FakeJourney({"widgets": recorded - 60}))
+
+    assert [row.launcher for row in board.waiting] == ["build-idea"]
+
+
+def test_a_recorded_end_that_does_not_read_hides_nothing(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(
+        ended="halted", ended_reason="it broke", ended_at="not a time"))
+    ended_at(root, "a-state.json", ENDED_AT - 60)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(),
+                                   FakeTasks(), FakeJourney({"widgets": ENDED_AT}))
+
+    assert [row.launcher for row in board.waiting] == ["build-idea"]
+
+
+def test_a_walk_on_a_quiet_end_never_reads_the_journey(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk(ended="done"))
+    journey = FakeJourney({"widgets": ENDED_AT})
+
+    chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                           journey)
+
+    assert journey.asked == []
+
+
+def test_a_running_build_idea_stays_running_whatever_its_journey_commits(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", build_idea_walk())
+    ended_at(root, "a-state.json", ENDED_AT)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney({"widgets": ENDED_AT + 60}))
+
+    assert [row.launcher for row in board.running] == ["build-idea"]
+
+
+def test_a_journey_commit_does_not_hide_a_stopped_walk_of_another_engine(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    write_state(root, "a-state.json", development_walk(key="k", ended="halted",
+                                                       ended_reason="it broke"))
+    ended_at(root, "a-state.json", ENDED_AT)
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney({"widgets": ENDED_AT + 60}))
+
+    assert [row.launcher for row in board.waiting] == ["walk"]
 
 
 SEED = "2026-03-01_a-widget-seed"
@@ -625,7 +800,8 @@ def test_a_build_idea_that_retired_its_own_seed_is_judged_as_any_walk(tmp_path, 
     write_state(root, "a-state.json", build_idea_walk(report=recorded, rows=[RETIRED_HERE],
                                                       ended=ended, ended_reason="a reason"))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert [row.launcher for row in board.waiting + board.running] == ["build-idea"]
 
@@ -637,7 +813,8 @@ def test_a_running_build_idea_in_a_retired_seed_stays_running(tmp_path):
     refine_written(root)
     write_state(root, "a-state.json", build_idea_walk(report=recorded))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert [row.launcher for row in board.running] == ["build-idea"]
 
@@ -684,7 +861,8 @@ def test_a_halted_walk_a_later_development_walk_took_up_is_in_neither_list(tmp_p
     write_state(root, "chain-change-widgets-state.json", development_walk(
         chain_name="change", key=CHANGE, ended="sealed", started_at=LATER))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.waiting, board.running) == ([], [])
 
@@ -696,7 +874,8 @@ def test_the_later_walk_is_the_row_while_it_runs(tmp_path):
     write_state(root, "chain-change-widgets-state.json",
                 development_walk(chain_name="change", key=CHANGE, started_at=LATER))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.waiting == []
     assert [row.launcher for row in board.running] == ["change"]
@@ -718,7 +897,8 @@ def test_a_halted_walk_over_a_sealed_or_dropped_unit_is_in_neither_list(tmp_path
         started_at=LATER))
     close_change(root, "widgets", folder, CHANGE)
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.waiting, board.running) == ([], [])
 
@@ -795,7 +975,8 @@ def test_a_development_walk_halted_before_its_change_existed_is_moved_past_by_a_
                 development_walk(ended="halted", ended_reason=KEYLESS_HALT))
     write_state(root, "later-state.json", later(started_at=LATER))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.waiting == []
     assert len(board.running) == 1
@@ -859,7 +1040,8 @@ def test_a_stopped_definition_walk_a_later_walk_on_its_project_moved_past_is_in_
                 product_walk(ended=end, ended_reason="the launched run produced nothing"))
     write_state(root, "later-state.json", later(started_at=LATER))
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert board.waiting == []
     assert len(board.running) == 1
@@ -923,7 +1105,8 @@ def test_a_skill_run_that_is_not_live_is_in_neither_list(tmp_path, state):
     write_skill_run(root, "skill-shukuba-refine@widgets.run.json")
     launches = FakeLaunches({"/logs/run.identity.json": state})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.waiting, board.running) == ([], [])
 
@@ -934,7 +1117,8 @@ def test_a_skill_run_record_naming_no_identity_is_skipped_and_never_asked_about(
     (root / "system" / "logs" / "skill-broken.run.json").write_text("{not json")
     launches = FakeLaunches()
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.running, launches.asked) == ([], [])
 
@@ -1083,7 +1267,8 @@ def test_unreadable_and_foreign_files_are_skipped(tmp_path):
     (logs / "held-state.json.lock").write_text(json.dumps(build_idea_walk(ended="halted")))
     write_state(root, "foreign-state.json", {"project": "widgets", "ended": "halted"})
 
-    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks())
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
 
     assert (board.waiting, board.running) == ([], [])
 
@@ -1140,7 +1325,7 @@ def board_with_route(root: Path, openings: FakeOpenings | None = None) -> chain_
     write_state(root, "chain-walk-widgets-state.json",
                 development_walk(key="2026-03-03_ship-one"))
     return chain_board.read_board(root, FakeLaunches(), openings or FakeOpenings(),
-                                  FakeStarts(), FakeTasks())
+                                  FakeStarts(), FakeTasks(), FakeJourney())
 
 
 def test_a_route_reads_the_seed_checklist_as_reached_current_and_ahead(tmp_path):
@@ -1343,7 +1528,7 @@ def test_the_route_is_read_again_on_every_read(tmp_path):
         "- [ ] the-widgets-dance — a re-cut stop\n- [ ] the-widgets-sing — they make a sound\n"))
 
     stations = chain_board.read_board(root, FakeLaunches(), FakeOpenings(),
-                                      FakeStarts(), FakeTasks()).routes[0].stations
+                                      FakeStarts(), FakeTasks(), FakeJourney()).routes[0].stations
 
     assert [stop.name for stop in stations][-2:] == ["the-widgets-dance", "the-widgets-sing"]
 
@@ -1446,6 +1631,36 @@ def test_a_history_that_cannot_be_read_links_nothing(tmp_path):
     assert chain_board.git_opened_stations(tmp_path / "no-repo", "widgets") == {}
 
 
+def commit_at(repo: Path, path: str, when: int) -> None:
+    target = repo / path
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"# written at {when}\n")
+    git(repo, "add", "-A")
+    stamp = f"@{when} +0000"
+    subprocess.run(["git", "-C", str(repo), "commit", "-q", "-m", "a move"], check=True,
+                   capture_output=True,
+                   env={**os.environ, "GIT_COMMITTER_DATE": stamp, "GIT_AUTHOR_DATE": stamp})
+
+
+def test_the_journey_moved_when_its_newest_commit_was_made(tmp_path):
+    repo = make_repo(tmp_path)
+    commit_at(repo, "system/projects/widgets/journey/nemawashi/a-seed.md", 1_772_400_000)
+    commit_at(repo, "system/projects/widgets/journey/shukuba/a-station.md", 1_772_400_600)
+    commit_at(repo, "system/projects/gadgets/journey/nemawashi/a-seed.md", 1_772_401_200)
+    commit_at(repo, "system/projects/widgets/docs/a-report.md", 1_772_401_800)
+
+    assert chain_board.git_journey_moved(repo, "widgets") == 1_772_400_600.0
+
+
+def test_a_journey_with_no_commit_or_no_history_moved_never(tmp_path):
+    repo = make_repo(tmp_path)
+    commit_at(repo, "system/projects/gadgets/journey/nemawashi/a-seed.md", 1_772_400_000)
+
+    assert chain_board.git_journey_moved(repo, "widgets") == chain_board.NO_START_TIME
+    no_repo = tmp_path / "no-repo"
+    assert chain_board.git_journey_moved(no_repo, "widgets") == chain_board.NO_START_TIME
+
+
 def test_an_unticked_item_whose_station_is_parked_reads_parked(tmp_path):
     root = make_instance(tmp_path, "inst")
     write_route(root, open_station=None)
@@ -1468,7 +1683,8 @@ def test_a_running_walk_carries_the_earliest_start_among_its_launches(tmp_path):
     starts = FakeStarts({"/logs/a.identity.json": "2026-03-01T12:05:00+00:00",
                          "/logs/b.identity.json": "2026-03-01T12:01:00+00:00"})
 
-    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks()).running
+    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks(),
+                                    FakeJourney()).running
 
     assert row.step_started_at == "2026-03-01T12:01:00+00:00"
     assert row.started_at == STARTED
@@ -1483,7 +1699,8 @@ def test_a_definition_walk_carries_its_one_launchs_start(tmp_path):
     launches = FakeLaunches({"/logs/a.identity.json": LaunchState.LIVE})
     starts = FakeStarts({"/logs/a.identity.json": "2026-03-01T12:01:00+00:00"})
 
-    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks()).running
+    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks(),
+                                    FakeJourney()).running
 
     assert row.step_started_at == "2026-03-01T12:01:00+00:00"
 
@@ -1493,7 +1710,7 @@ def test_a_running_walk_between_launches_carries_no_step_start(tmp_path):
     write_state(root, "walk-state.json", development_walk(pending={}))
 
     (row,) = chain_board.read_board(root, FakeLaunches(), FakeOpenings(),
-                                    FakeStarts(), FakeTasks()).running
+                                    FakeStarts(), FakeTasks(), FakeJourney()).running
 
     assert row.step_started_at == ""
 
@@ -1506,7 +1723,8 @@ def test_a_waiting_walk_carries_no_step_start(tmp_path):
     launches = FakeLaunches({"/logs/a.identity.json": LaunchState.GONE})
     starts = FakeStarts({"/logs/a.identity.json": "2026-03-01T12:01:00+00:00"})
 
-    board = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks())
+    board = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks(),
+                                   FakeJourney())
 
     assert [(row.project, row.step_started_at) for row in board.waiting] == [("gone", ""), ("halted", "")]
 
@@ -1517,7 +1735,8 @@ def test_a_skill_run_carries_no_step_start(tmp_path):
     launches = FakeLaunches({"/logs/run.identity.json": LaunchState.LIVE})
     starts = FakeStarts({"/logs/run.identity.json": "2026-03-01T12:01:00+00:00"})
 
-    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks()).running
+    (row,) = chain_board.read_board(root, launches, FakeOpenings(), starts, FakeTasks(),
+                                    FakeJourney()).running
 
     assert row.step_started_at == ""
 
@@ -1533,7 +1752,7 @@ def test_a_walk_on_its_implementation_step_carries_the_task_its_run_is_on(tmp_pa
     tasks = FakeTasks({KEY: (3, 7)})
 
     (row,) = chain_board.read_board(root, FakeLaunches({"/logs/a.identity.json": LaunchState.LIVE}),
-                                    FakeOpenings(), FakeStarts(), tasks).running
+                                    FakeOpenings(), FakeStarts(), tasks, FakeJourney()).running
 
     assert (row.task, row.tasks) == (3, 7)
     assert tasks.asked == [(root, "widgets", KEY, "/products/widgets")]
@@ -1545,7 +1764,8 @@ def test_a_recovered_developer_run_carries_its_task_too(tmp_path):
         key=KEY, pending={"implementation-recovery": developer_launch()}))
 
     (row,) = chain_board.read_board(root, FakeLaunches({"/logs/a.identity.json": LaunchState.LIVE}),
-                                    FakeOpenings(), FakeStarts(), FakeTasks({KEY: (2, 4)})).running
+                                    FakeOpenings(), FakeStarts(), FakeTasks({KEY: (2, 4)}),
+                                    FakeJourney()).running
 
     assert (row.task, row.tasks) == (2, 4)
 
@@ -1565,7 +1785,7 @@ def test_a_walk_not_on_a_changes_implementation_step_carries_no_task(tmp_path, w
     tasks = FakeTasks({KEY: (3, 7)})
 
     (row,) = chain_board.read_board(root, FakeLaunches({"/logs/a.identity.json": LaunchState.LIVE}),
-                                    FakeOpenings(), FakeStarts(), tasks).running
+                                    FakeOpenings(), FakeStarts(), tasks, FakeJourney()).running
 
     assert (row.task, row.tasks) == (0, 0)
     assert tasks.asked == []
@@ -1578,7 +1798,7 @@ def test_a_waiting_walk_on_its_implementation_step_carries_no_task(tmp_path):
     tasks = FakeTasks({KEY: (3, 7)})
 
     (row,) = chain_board.read_board(root, FakeLaunches({"/logs/a.identity.json": LaunchState.GONE}),
-                                    FakeOpenings(), FakeStarts(), tasks).waiting
+                                    FakeOpenings(), FakeStarts(), tasks, FakeJourney()).waiting
 
     assert (row.task, row.tasks) == (0, 0)
     assert tasks.asked == []
@@ -1590,7 +1810,7 @@ def test_a_plan_with_no_task_read_carries_no_task(tmp_path):
                 development_walk(key=KEY, pending={"implementation": {"step": "implementation"}}))
 
     (row,) = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(),
-                                    FakeTasks()).running
+                                    FakeTasks(), FakeJourney()).running
 
     assert (row.task, row.tasks) == (0, 0)
 
@@ -1704,3 +1924,147 @@ def test_a_started_at_that_does_not_read_falls_back_to_the_ps_text(tmp_path):
 
     assert chain_board.launch_started_at(walk_stop.DiskFiles(), identity) == local(
         "Fri Oct 23 09:19:05 2026")
+
+
+# --- each change unit carries its lane ------------------------------------------------------------
+
+def write_request(folder: Path, text: str | None) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    if text is not None:
+        (folder / "change_request.md").write_text(f"# Change request\n\n{text}\n")
+
+
+def relabel(folder: Path) -> None:
+    """What the chain's relabel leaves: the request rewritten full, the small run's reports moved."""
+    write_request(folder, "**Lane:** full")
+    (folder / "small_lane").mkdir()
+    (folder / "small_lane" / "code-integrity-report.md").write_text("Lane check: full\n")
+
+
+def lanes_on_route(root: Path) -> dict[str, str]:
+    """Each unit's lane, every unit linked to the open station so a closed one is on the route."""
+    tobiishi = root / "system" / "projects" / "widgets" / "journey" / "tobiishi"
+    keys = [unit.name for folder in ("", "trail", "drop") if (tobiishi / folder).is_dir()
+            for unit in (tobiishi / folder).iterdir() if unit.name not in ("trail", "drop")]
+    openings = FakeOpenings(dict.fromkeys(keys, "2026-03-02_the-widgets-ship"))
+    stations = board_with_route(root, openings).routes[0].stations
+    return {walk.key: walk.lane for stop in stations for walk in stop.walks}
+
+
+def test_every_unit_on_the_route_carries_the_lane_its_request_names_wherever_it_sits(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    tobiishi = journey / "tobiishi"
+    write_request(tobiishi / "2026-03-03_ship-one", "**Lane:** small   <!-- all clauses hold -->")
+    write_request(tobiishi / "trail" / "2026-03-02_ship-zero", "**Lane:** full")
+    write_request(tobiishi / "trail" / "2026-03-02_ship-small", "**Lane:** `small`")
+    write_request(tobiishi / "drop" / "2026-03-02_ship-tried", "**Lane:** full   <!-- clause 2 fails -->")
+
+    assert lanes_on_route(root) == {"2026-03-02_ship-small": "small", "2026-03-02_ship-tried": "full",
+                                    "2026-03-02_ship-zero": "full", "2026-03-03_ship-one": "small"}
+
+
+@pytest.mark.parametrize(("text", "lane"), [
+    (None, ""),
+    ("No lane was labelled when this unit opened.", ""),
+    ("**Lane:**", "full"),
+    ("**Lane:** <small | full>", "full"),
+    ("**Lane:** small\n**Lane:** small", "full"),
+    ("**Lane:** Small", "full"),
+], ids=["no-request", "no-lane-line", "empty", "template-left", "two-lines", "not-the-word"])
+def test_a_unit_reads_the_lane_the_chain_reads(tmp_path, text, lane):
+    """Anything but one `small` line walks the full lane; a unit opened before lanes names none."""
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "trail" / "2026-03-02_ship-zero", text)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** full")
+
+    assert lanes_on_route(root)["2026-03-02_ship-zero"] == lane
+
+
+def branch_folder(root: Path, key: str, *under: str) -> Path:
+    return (root / ".worktrees" / key / "system" / "projects" / "widgets" / "journey" / "tobiishi"
+            / Path(*under) / key)
+
+
+def test_an_open_unit_is_read_off_its_branch_where_the_relabel_is_committed(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** small")
+    relabel(branch_folder(root, "2026-03-03_ship-one"))
+
+    assert lanes_on_route(root) == {"2026-03-03_ship-one": "relabelled"}
+
+
+def test_an_open_unit_whose_seal_moved_its_folder_on_the_branch_is_read_there(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** small")
+    relabel(branch_folder(root, "2026-03-03_ship-one", "trail"))
+
+    assert lanes_on_route(root) == {"2026-03-03_ship-one": "relabelled"}
+
+
+def test_an_open_unit_with_no_copy_on_a_branch_reads_mains(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** small")
+    (root / ".worktrees" / "2026-03-03_ship-one").mkdir(parents=True)
+
+    assert lanes_on_route(root) == {"2026-03-03_ship-one": "small"}
+
+
+def test_a_sealed_relabelled_unit_still_reads_relabelled_and_a_full_one_full(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** full")
+    relabel(journey / "tobiishi" / "trail" / "2026-03-02_ship-zero")
+
+    assert lanes_on_route(root) == {"2026-03-02_ship-zero": "relabelled",
+                                    "2026-03-03_ship-one": "full"}
+
+
+@pytest.mark.parametrize("under", [(), ("trail",)], ids=["change-folder", "moved-under-trail"])
+def test_a_closed_unit_is_never_read_off_a_branch_left_behind(tmp_path, under):
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** full")
+    write_request(journey / "tobiishi" / "trail" / "2026-03-02_ship-zero", "**Lane:** small")
+    relabel(branch_folder(root, "2026-03-02_ship-zero", *under))
+
+    assert lanes_on_route(root)["2026-03-02_ship-zero"] == "small"
+
+
+def test_a_relabel_that_failed_and_was_put_back_still_reads_small(tmp_path):
+    """The chain's put-back moves the reports back and leaves the small-lane folder empty."""
+    root = make_instance(tmp_path, "inst")
+    journey = write_route(root)
+    write_request(journey / "tobiishi" / "2026-03-03_ship-one", "**Lane:** full")
+    folder = branch_folder(root, "2026-03-03_ship-one")
+    write_request(folder, "**Lane:** small")
+    (folder / "small_lane").mkdir()
+
+    assert lanes_on_route(root) == {"2026-03-03_ship-one": "small"}
+
+
+def test_every_row_naming_a_unit_carries_its_lane_and_every_other_row_none(tmp_path):
+    root = make_instance(tmp_path, "inst")
+    tobiishi = root / "system" / "projects" / "widgets" / "journey" / "tobiishi"
+    write_request(tobiishi / "2026-03-03_ship-one", "**Lane:** small")
+    write_request(tobiishi / "2026-03-03_ship-two", "**Lane:** small")
+    relabel(branch_folder(root, "2026-03-03_ship-two"))
+    write_state(root, "walk-one-state.json", development_walk(key="2026-03-03_ship-one"))
+    write_state(root, "walk-two-state.json", development_walk(key="2026-03-03_ship-two"))
+    write_state(root, "walk-none-state.json", development_walk(key="2026-03-03_no-folder"))
+    write_state(root, "walk-unkeyed-state.json", development_walk(key=""))
+    write_state(root, "product-state.json", product_walk())
+    write_request(tobiishi / "trail" / "2026-03-03_ship-three", "**Lane:** small")
+    write_state(root, "build-idea-widgets-state.json",
+                build_idea_walk(key="2026-03-03_ship-three"))
+
+    board = chain_board.read_board(root, FakeLaunches(), FakeOpenings(), FakeStarts(), FakeTasks(),
+                                   FakeJourney())
+
+    assert {row.key: row.lane for row in board.running + board.waiting} == {
+        "2026-03-03_ship-one": "small", "2026-03-03_ship-two": "relabelled",
+        "2026-03-03_ship-three": "small", "2026-03-03_no-folder": "", "": ""}

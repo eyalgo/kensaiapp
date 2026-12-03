@@ -1,5 +1,5 @@
 ---
-version: "3.10.0"
+version: "3.12.0"
 ---
 
 # product-srs — the CTO's SRS authoring lens
@@ -206,6 +206,12 @@ Four boundaries keep the test honest:
   § *The definition set never names the journey*. A requirement earns the owner's attention
   because the PRD did not make the call, never because a change unit would inherit it.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 Lead every surfaced item with your reasoning — for a choice, with your drafted answer, never a
 bare menu, and with both branches mapped (the companion's *If overridden* slot): which
 requirements, criteria, and notes move if the owner overrides, so they never author the
@@ -293,8 +299,12 @@ what the station tells you from the document it took it from, and cite that
 ## On a re-run — fold, don't re-author
 
 The first time you author the SRS you derive it fresh and critique the PRD freely. **A re-run is
-different: it is a fold, not a re-authoring.** The owner has answered the open-issues file, and your
-job is to fold those answers in — completely, and nothing else. Completely: an answer's propagation
+different: it is a fold, not a re-authoring.** The open-issues file has been answered, and your
+job is to fold those answers in — completely, and nothing else. Cite who gave each one: read the
+ending of each filled slot. A slot ending `(owner's answer)` is cited as the owner's. A slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer — never tagged
+*owner-confirmed*, never cited as the owner's. A filled slot carrying neither mark is cited as "who
+gave it unknown" and is never defaulted to the owner. Completely: an answer's propagation
 reaches every requirement, criterion, and note that references the changed item — where the owner
 names targets, those are examples, not the boundary; walk the full reference set and report any
 site the owner did not name. An answer that arrives as prose still lands at this document's own

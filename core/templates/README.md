@@ -33,7 +33,7 @@ script-facing.
    |---|---|---|
    | `<CORE>/tools/spawn_satellite.py` (`:390`, `:557-559`) | a fresh instance's tree | `<instance>`, plus `<role>` and `<Role Title>` in a role overlay |
    | `skills/interactive-product/.claude/skills/project-stamp/scripts/stamp_project.py` (`:106`) | a **project's management folder**, `system/projects/<name>/` | `<project>`, `<name>`, `<scope>` |
-   | `<CORE>/launchers/product-skeleton/launcher.sh` (`substitute()`) | a **product's own code**, from `skeleton-templates/<language>/` | `__PROJECT__` |
+   | `<CORE>/tools/kensai/entrypoints/product-skeleton/launcher.sh` | a **product's own code**, from `skeleton-templates/<language>/` | `__PROJECT__` |
 
    The substitution is a plain string replace in all three. **A template belongs to exactly one of
    them**, so the question is never "which convention does this repo use" but "which script reads

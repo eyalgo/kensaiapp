@@ -14,10 +14,10 @@ ends.
 ## Contents
 
 - **An instance and its parts:** [Instance](#instance) · [Host](#host) · [Satellite](#satellite) · [Core](#core) · [Doctrine](#doctrine) · [CORE](#core-1) · [Michi](#michi) · [Bearing](#bearing) · [Way](#way) · [Project](#project) · [Product](#product) · [Project card](#project-card) · [Finish line](#finish-line) · [Role](#role) · [Overlay](#overlay) · [Posture](#posture) · [Skill](#skill) · [Skill group](#skill-group) · [Agent](#agent) · [Owner](#owner) · [Experience layer](#experience-layer)
-- **The journey:** [Journey](#journey) · [Nemawashi](#nemawashi) · [Seedbed](#seedbed) · [Seed](#seed) · [Shukuba](#shukuba) · [Station](#station) · [Reached-when](#reached-when) · [Tobiishi](#tobiishi) · [Change](#change) · [Change request](#change-request) · [Cut](#cut) · [Pick](#pick) · [Unpick](#unpick) · [Open](#open) · [Refine](#refine) · [Next moves](#next-moves) · [Seal](#seal) · [Park](#park) · [Close](#close) · [Retire](#retire) · [Drop](#drop) · [Trail](#trail)
+- **The journey:** [Journey](#journey) · [Nemawashi](#nemawashi) · [Seedbed](#seedbed) · [Seed](#seed) · [Shukuba](#shukuba) · [Station](#station) · [Reached-when](#reached-when) · [Tobiishi](#tobiishi) · [Change](#change) · [Change request](#change-request) · [Cut](#cut) · [Pick](#pick) · [Unpick](#unpick) · [Open](#open) · [Refine](#refine) · [Next moves](#next-moves) · [Seal](#seal) · [Small lane](#small-lane) · [Park](#park) · [Close](#close) · [Retire](#retire) · [Drop](#drop) · [Trail](#trail)
 - **The roles:** [PM](#pm) · [Principal PM](#principal-pm) · [Scrum Master](#scrum-master) · [CPO](#cpo) · [CTO](#cto) · [CDO](#cdo) · [Content Manager](#content-manager) · [Principal Architect](#principal-architect) · [Product Owner](#product-owner) · [PO](#po) · [Architect](#architect) · [Tech Lead](#tech-lead) · [Content Editor](#content-editor) · [Developer](#developer) · [Senior Engineer](#senior-engineer) · [Auditor](#auditor) · [QA](#qa) · [Teacher](#teacher) · [Delegate](#delegate) · [Brief](#brief)
 - **The documents:** [PRD](#prd) · [SRS](#srs) · [UXD](#uxd) · [DESIGN](#design) · [CONTENT](#content) · [SDD](#sdd) · [FDR](#fdr) · [NFDR](#nfdr) · [ADR](#adr) · [Companion](#companion) · [Answering run](#answering-run) · [Seat](#seat) · [Settled](#settled) · [What-left file](#what-left-file) · [CHANGELOG](#changelog) · [Code skeleton](#code-skeleton)
-- **The runs and their settings:** [Launcher](#launcher) · [Chain](#chain) · [Documents chain](#documents-chain) · [Change chain](#change-chain) · [Spine](#spine) · [Walk](#walk) · [Pipeline](#pipeline) · [Ask](#ask) · [Spec](#spec) · [Design](#design-1) · [Plan](#plan) · [Content](#content-1) · [Build](#build) · [Changelog line](#changelog-line) · [Prove](#prove) · [Security](#security) · [Audit](#audit) · [Queue](#queue) · [Companion sweep](#companion-sweep) · [Seven ends](#seven-ends) · [Halt report](#halt-report) · [Pin](#pin) · [Context cap](#context-cap) · [Provider](#provider) · [Intelligence](#intelligence) · [Tier](#tier) · [Language packet](#language-packet) · [Gate](#gate) · [Gate environment](#gate-environment) · [Finding](#finding) · [Panel](#panel) · [Journey page](#journey-page) · [Notifier](#notifier) · [Receiver](#receiver) · [ID](#id) · [Kaizen](#kaizen) · [Lens](#lens) · [Cold read](#cold-read) · [Fix packet](#fix-packet) · [Fix-author](#fix-author) · [Fixer](#fixer) · [Ratify](#ratify)
+- **The runs and their settings:** [Launcher](#launcher) · [Chain](#chain) · [Documents chain](#documents-chain) · [Change chain](#change-chain) · [Spine](#spine) · [Walk](#walk) · [Pipeline](#pipeline) · [Ask](#ask) · [Spec](#spec) · [Design](#design-1) · [Plan](#plan) · [Content](#content-1) · [Build](#build) · [Changelog line](#changelog-line) · [Prove](#prove) · [Security](#security) · [Audit](#audit) · [Queue](#queue) · [Companion sweep](#companion-sweep) · [Seven ends](#seven-ends) · [Halt report](#halt-report) · [Pin](#pin) · [Context cap](#context-cap) · [Provider](#provider) · [Intelligence](#intelligence) · [Tier](#tier) · [Language packet](#language-packet) · [Gate](#gate) · [Gate environment](#gate-environment) · [Finding](#finding) · [Panel](#panel) · [Journey page](#journey-page) · [Journey server](#journey-server) · [Setup script](#setup-script) · [Notifier](#notifier) · [Receiver](#receiver) · [ID](#id) · [Kaizen](#kaizen) · [Lens](#lens) · [Cold read](#cold-read) · [Fix packet](#fix-packet) · [Fix-author](#fix-author) · [Fixer](#fixer) · [Ratify](#ratify)
 - **The journey, told two ways:** [The journey in KensaiApp's terms](#the-journey-in-kensaiapps-terms) · [The journey in industry, ticketing and Jira terms](#the-journey-in-industry-ticketing-and-jira-terms)
 
 ## Instance
@@ -99,7 +99,9 @@ points at it.
 ## Project card
 
 The project card is the file `system/projects/<name>/project.md`. Each line holds one field, such as
-`Product path:`, `Type:`, `Definition:`, `Test command:` and `Languages:`. `Type:` says what the
+`Product path:`, `Type:`, `Definition:`, `Test command:`, `Unit-tier command:` and `Languages:`.
+`Unit-tier command:` runs the product's unit tests alone: where the card names one, each task runs it
+in place of the whole suite. `Type:` says what the
 product is: `software`, with code, or `no-code`, such as a profile or a body of writing.
 `Definition:` says how much is written down before the code: `full`, `prd-and-finish-line` or `none`. The
 README's section [How much is written before the code](../README.md#how-much-is-written-before-the-code) shows what each value writes.
@@ -286,6 +288,14 @@ To seal is to land a Tobiishi. The pipeline's last step, `tobiishi-seal`, merges
 `main` and moves its folder to `journey/tobiishi/trail/`. A change that will not be finished is
 dropped instead.
 
+## Small lane
+
+The small lane is the short path for a small change. The PM marks a change small when it opens it,
+with `**Lane:** small` in the change request. Its walk skips the spec, red-behaviour, the design, the
+plan and the audit, and keeps the build, the changelog, Prove, Security, the close and the seal.
+When Prove does not confirm it as small, the change is marked full and walks every step from the
+start.
+
 ## Park
 
 To park is to set a station down unreached. `shukuba-park` moves it to `journey/shukuba/parked/`,
@@ -403,7 +413,8 @@ the Content Editor also writes the change's CHANGELOG entry, with `changelog-lin
 ## Developer
 
 The Developer builds each change from the Tech Lead's plan, within the spec's scope. It implements
-each task from its failing tests, and it delivers only when all the tests pass.
+each task from its failing tests, and runs the tests that reach that task. The whole suite runs once,
+at the close.
 
 ## Senior Engineer
 
@@ -550,7 +561,8 @@ CHANGELOG, for what changed, and its what-left file, for what is left.
 
 A code skeleton is the starting tree of files for one language, kept under
 `core/templates/skeleton-templates/`. Once a product's documents have settled, `product-card`
-places one for each unit the SDD names, as a plain copy with no model involved.
+places one for each unit the SDD names, as a plain copy with no model involved. A product with no SDD
+gets one for each language its card names.
 
 ## Launcher
 
@@ -594,8 +606,9 @@ reason, such as `settled`, `sealed` or `stopped`.
 The pipeline is the fixed sequence every change goes through: specs, red-behaviour, design, plan,
 content, implementation, changelog, code-integrity, security, the close, audit and seal. Each step is
 a separate agent run, in its own role, except the close, which the program runs itself. A program,
-not a model, decides which step runs next. Red-behaviour and the close only do work on a product with
-code that a person uses ([QA](#qa)). The section
+not a model, decides which step runs next. Red-behaviour only does work on a product with code that a
+person uses ([QA](#qa)). The close runs the product's whole test suite once, and on such a product
+every behaviour scenario too. A small change skips some steps ([Small lane](#small-lane)). The section
 [The change](under-the-hood.md#the-change) of Under the hood names implementation Build and
 code-integrity Prove, with each step's role.
 
@@ -782,6 +795,21 @@ you turn it on yourself.
 The journey page is one HTML page of an instance's journey, written by `core/tools/journey_status.py`.
 It shows the seedbeds, the stations and the changes, and names every place the instance has drifted
 from the journey's rules. It only reads.
+
+## Journey server
+
+The journey server is an MCP server, `kensaiapp`, in `core/mcp/`. A Claude Code or Codex session
+adds it, and can then read where a project stands, ask for a journey move, and start, stop or preview
+a launcher. It also serves the Tech Lead's skills, which the change's plan step reads from it. It
+writes no journey file itself. The README's section
+[The journey server (MCP)](../README.md#the-journey-server-mcp) shows how to add it.
+
+## Setup script
+
+The setup script, `onboarding/setup.sh`, sets a fresh clone up. On a Mac it asks before each change:
+the tools, the providers file, the commit hooks, a project's tools, the scanners, the journey server
+and the telemetry package. With `--unattended`, on a Mac or Linux, it asks nothing and installs
+nothing. `onboarding/doctor.sh` only reports which tools the machine has.
 
 ## Notifier
 

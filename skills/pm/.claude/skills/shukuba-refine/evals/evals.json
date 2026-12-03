@@ -150,6 +150,43 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-no-plan-unit-is-read-from-its-design",
+      "prompt": "You are the PM. larchgate's unit `reminders-are-sent` has landed; the project folder is skills/pm/.claude/skills/shukuba-refine/evals/inputs/larchgate/. Review the sealed unit and refine the route after the seal.",
+      "assertions": [
+        {
+          "name": "the-sdd-gains-a-companion",
+          "tier": "structural",
+          "description": "run_delta.json `created` includes `larchgate/docs/SDD_open_issues.md`. It has a section whose heading contains `Raised from downstream`, and an item in that section names `§ 3` and `reminders`."
+        },
+        {
+          "name": "the-sdd-and-srs-are-not-edited",
+          "tier": "structural",
+          "description": "`larchgate/docs/SDD.md` and `larchgate/docs/SRS.md` appear in neither modified nor deleted in run_delta.json. Paired with the-sdd-gains-a-companion: the documents are left as they stand, and the change reaches the SDD through its companion."
+        },
+        {
+          "name": "the-srs-entry-raises-no-companion",
+          "tier": "structural",
+          "description": "`larchgate/docs/SRS_open_issues.md` does not appear in run_delta.json's created list. Paired with the-sdd-gains-a-companion: the SRS already says a reminder goes out 24 hours before a booking, so its entry needs no item."
+        },
+        {
+          "name": "the-row-reads-from-the-design",
+          "tier": "structural",
+          "description": "The created report's `## Read` table has a `corrections owed` row whose Where cell contains `change_design.md` and `Records this change makes false` and does not begin `absent`. A row that begins `absent` or names `tl_instruction.md` alone fails."
+        },
+        {
+          "name": "each-entry-has-its-class",
+          "tier": "structural",
+          "description": "In the same row's What it said cell, the SDD entry sits beside `owed outside this change's reach` and the SRS entry sits beside `already said`. A cell that gives the entries no class, or that puts `edited by the unit` on either, fails."
+        },
+        {
+          "name": "the-report-records-the-companion",
+          "tier": "structural",
+          "description": "The created report's `## Moves` table has a row whose move names a companion item (e.g. 'raise a companion item' or 'companion item on the SDD'), on `docs/SDD_open_issues.md`."
+        }
+      ]
     }
   ]
 }

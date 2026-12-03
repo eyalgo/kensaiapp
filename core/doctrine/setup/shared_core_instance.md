@@ -1,5 +1,5 @@
 ---
-version: "3.11.0"
+version: "3.12.0"
 ---
 
 # Shared-core instance — a satellite that reads another instance's core
@@ -50,7 +50,10 @@ layer*), and it is read from the host's groups on disk on every run, so no list 
 down to fall out of date. A consumer gets no other agent link, no other skill link and no root
 `skills/`. Every other group, the launchers it runs look up under the host root (`<CORE>/..`) and
 grant — through the pin's plugin on the Claude path, `--add-dir` on the Codex path
-(`<CORE>/launchers/skill/launcher.sh` § A GROUPED SKILL'S GROUP IS GRANTED). **A producer gets none
+(`<CORE>/launchers/skill/launcher.sh` § A GROUPED SKILL'S GROUP IS GRANTED). The one exception is
+the change chain's plan step, whose run reads the Tech Lead's two skills from a copy the agent
+runner fetched from the journey server (`<CORE>/launchers/skill/launcher.sh` § THE PLAN STEP'S
+SERVED SKILLS). **A producer gets none
 of the seat links, and its root `skills/` is unchanged.** It gets the host's root `skills/` as a
 per-skill tree, so its own eval output and each skill's `evidence/`
 (`<CORE>/doctrine/engineering/skill_evidence.md`; the host holds none) land in real directories.

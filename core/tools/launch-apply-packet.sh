@@ -2,6 +2,7 @@
 #
 # launch-apply-packet.sh — deterministic, pollution-proof launcher for a fix-packet apply.
 #
+# Version: 1.9.1 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.9.0 — launchers run on the locked Python
 # Version: 1.8.2 — launchers and launch scripts take a portable mktemp template, so they run on Linux
 # Version: 1.8.1 — public-repo 0.x gates 1, 3, 4, 6 — Apache-2.0 licence lines, no satellite/product/host name or machine path shipped, no default notifier, loopback-only telemetry
@@ -268,6 +269,8 @@ echo "Launching kaizen-fixer (background)…"
 # inherited descriptor, so a pipe capture would block this launcher for the whole run it just
 # backgrounded. That is the one thing every launcher here promises not to do.
 launch_log="$(mktemp "${TMPDIR:-/tmp}/kensaiapp-launch-out.XXXXXX")"
+# A seat rides the run's own settings (agent_run.stamp_seat); this launcher's own is never handed on.
+unset KENSAIAPP_SEAT
 "$@" >"$launch_log" 2>&1
 launch_out="$(cat "$launch_log")"
 rm -f "$launch_log"

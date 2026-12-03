@@ -2,14 +2,14 @@
 name: dependency-repair
 description: >-
   Repairs a product's main gone red by itself — a dependency audit reading advisories published after
-  the last green run — on a branch off main, and merges it once the suite is green. It runs the
-  audit the product's NFDR names and answers every advisory by the rules development-security uses: an
-  allowed fix (a bump to the fixed release, a renamed identifier, a major bump only with the suite
-  green), an exception for an advisory the product does not reach (in the product's exception record,
-  with a row in the instance upkeep register), and a question for the owner where the only fix is
-  forbidden. It writes a committed report whose first line says merged, unmerged or stopped, or
-  closes with nothing-to-repair when main is not red from its audit. Halts outside a senior-engineer
-  session or the senior-engineer subagent.
+  the last green run — on a branch off main, and merges it. It runs the audit the product's NFDR names
+  and answers every advisory by the rules development-security uses — an allowed fix (a bump to the
+  fixed release, a renamed identifier, a major bump), an exception for an advisory the product does
+  not reach (in the product's exception record, with a row in the instance upkeep register), and a
+  question for the owner where the only fix is forbidden. It makes no suite run, so the close of the
+  walk that launched it is the first whole-suite run its repair meets. It writes a committed report
+  whose first line says merged or stopped, or closes with nothing-to-repair when main is not red from
+  its audit. Halts outside a senior-engineer session or the senior-engineer subagent.
 when_to_use: >-
   Use when a product's main is red with no commit behind it and the cause is its dependency audit —
   "main went red by itself", "repair main", "the audit turned main red", "fix the advisories on main",
@@ -19,7 +19,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.3.0"
+  version: "2.0.0"
   created: "2026-10-24"
   category: execution
   tags: dependencies, advisories, repair, main, senior-engineer
@@ -32,19 +32,26 @@ metadata:
 
 A product's `main` can turn red with nobody committing to it: its dependency audit reads advisories
 published after the last green run. This skill repairs that red on a branch off `main`, under the
-owner's rules, and merges the branch once the suite is green.
+owner's rules, and merges the branch. It makes no suite run. A `merged` repair is taken onto the branch
+of the change whose walk launched it, so that walk's close is the first whole-suite run the repair
+meets, after the repair is already on `main`.
 
 **The rules are not here.** Which audit runs, the rules a repair is held to, the one answer each
-advisory takes, the exception record, its window and the upkeep row, and how a forbidden move waits
-for the end are `<CORE>/prompts/senior_engineer_repair_dependencies.md` — the same file
+advisory takes, the exception record, its window and the upkeep row, and how a forbidden move waits for
+the end are `<CORE>/prompts/senior_engineer_repair_dependencies.md` — the same file
 `development-security` reads for its dependency half. Read it in full before Step 3 and apply it. This
-file owns only the run: the posture gate, the branch, the suite call, the report, the merge and the
-commits.
+file owns only the run: the posture gate, the branch, the report, the merge and the commits.
 
 **Announce at start:** "I'm using the dependency-repair skill to repair `main`'s dependency audit on a
 branch off `main`."
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" senior-engineer`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Senior Engineer only.** Run in a `senior-engineer:` session or as the `senior-engineer` subagent.
 Invoked from anywhere else, halt at once, say the posture is wrong, and name the way in. The seat's
@@ -126,25 +133,18 @@ or `write-record renewal` for the entry in the `code_worktree`, then `write-upke
 Once every advisory is answered, remove `<scratch>` (`rm -rf "<scratch>"`, in a command of its own).
 A forbidden move is noted as a question and the run carries on. Commit the changes in the `code_worktree` (§ *Commit*, the `dependencies` row).
 
-### 4. Run the suite, and go back for a major bump it turns red
+### 4. No suite run
 
-Run the suite (§ *The suite*). **Green, for this skill,** is the suite passing, or failing only where
-the product's own audit check reports an advisory this run left as a question for the owner or for the
-PM, or one excepted in a record the audit does not read — those are the report's, not a reason to hold
-back the repairs. Where it is red past that and a major bump is the cause — a failure other than the
-audit's that came with the bump — undo that bump, commit the
-undo (the `dependencies` row again), and answer that advisory again from the shared file's next answer
-down — as an advisory with no allowed fix — then run the suite again. Re-run the audit once the suite
-settles, and keep that output.
+This skill makes no run of the card's `Test command:` (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph). A bump it takes stays, a major bump included, and nothing here undoes it. Re-run the audit once the repairs are in, and keep that output.
 
 ### 5. Decide the outcome, write the report and commit it
 
 The outcome is decided now, before anything merges, the first that applies:
 
-- **`unmerged`** — the suite is red, as Step 4 judges it;
-- **`stopped`** — the suite is green and the report lists a question for the owner; the allowed repairs
-  still merge in Step 6, since they already help `main`;
-- **`merged`** — the suite is green and nothing is asked.
+- **`stopped`** — the report lists a question for the owner; the allowed repairs still merge in Step 6, since they already help `main`;
+- **`merged`** — nothing is asked.
+
+A report from before the close ran the whole suite may read `unmerged`, the verdict a red suite run gave then. No run writes it now, and a relaunch after one continues on its branch (§ *A relaunch*).
 
 Write `system/projects/<project>/docs/dependency-repair/<key>_report.md` in the `pipeline_worktree`
 (§ *The report*) with that verdict, then check its verdict line with the tool:
@@ -156,8 +156,7 @@ Write `system/projects/<project>/docs/dependency-repair/<key>_report.md` in the 
 
 Where the tool refuses the line, correct it to the bare form § *The report* gives and check again. The
 report is never committed with a verdict line the tool refuses. Then commit it with the upkeep rows
-(§ *Commit*, the `report` row). On `unmerged` stop here: the branch and its worktrees stay for the owner,
-and the report on it says what is still red.
+(§ *Commit*, the `report` row).
 
 ### 6. Merge, then clean up
 
@@ -178,8 +177,7 @@ the paths its branch changes since it left `main`, with both sides of a rename c
 git -C "<repository>" diff --name-only --no-renames main...<key>
 ```
 
-The list is the branch's net change, so a major bump that Step 4 undid counts for nothing. The
-repository takes the first of these three answers that applies:
+The list is the branch's net change. The repository takes the first of these three answers that applies:
 
 - **Declared: the report and its upkeep rows only.** Every listed path is the report,
   `system/projects/<project>/docs/dependency-repair/<key>_report.md`, or `system/upkeep.md`, an empty
@@ -210,7 +208,8 @@ repository that holds the file (§ *Commit*, the `changelog` row), before (3).
 
 **(3) Check every repository before any merge.** Once the last commit on `<key>` has landed in every
 repository, run the builder's check in each repository that committed on it, the product's repository
-first and the instance last:
+first and the instance last. Pass `--reasoning-effort` exactly as the run's bootstrap names the level,
+and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 ```sh
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "<repository>" merge \
@@ -219,8 +218,9 @@ first and the instance last:
   --description "dependency-repair — <what was fixed and excepted, in a phrase>" \
   --branch-commits <each line of: git -C <repository> log main..<key> --oneline> \
   --actor senior-engineer \
-  --merge-context "dependency-repair <key> (suite green)" \
-  --surface "<surface>" --co-authored-by "<runtime identity>"
+  --merge-context "dependency-repair <key>" \
+  --surface "<surface>" --co-authored-by "<runtime identity>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 Where (1) gives the repository a declaration, add `--user-invisible "<reason>"` with (1)'s reason, to
@@ -243,22 +243,6 @@ holds there — or, from Step 2, when nothing was committed — remove the workt
 (`git -C <repository> worktree remove <worktree>`) and delete the branch, naming the SHA it was checked
 at (`git -C <repository> branch -d <key>`, after confirming `git rev-parse <key>` is that SHA).
 
-## The suite
-
-Run it through the gate tool, never by hand: read `<CORE>/prompts/gate_suite.md`, build its evidence
-file, and issue
-
-```sh
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/gate_suite.py" run \
-  --worktree "<instance worktree>" --project "<project>" --key "<key>" \
-  --gate code-integrity --inputs "<inputs file>" \
-  > "<output file>" 2> "<error file>"
-```
-
-as `development-security` does — the tool has no gate of this skill's own, and a gate other than `seal`
-changes nothing about how the suite runs. Copy each `Environment:` line it printed into the report as a
-bullet.
-
 ## The report
 
 Its reader is the owner, or the PM when nobody is watching. Use exactly this shape:
@@ -266,7 +250,7 @@ Its reader is the owner, or the PM when nobody is watching. Use exactly this sha
 ```markdown
 # Dependency repair — <project>, <key>
 
-Repair: <unmerged | stopped | merged>
+Repair: <stopped | merged>
 
 ## Why the run stopped
 <one question per forbidden move — the advisory, the move it needs, the record that forbids it, and
@@ -275,7 +259,7 @@ what would be done if allowed. Otherwise: none.>
 ## Left for the PM
 <every advisory left unfixed and unexcepted, each exception under the default window ("default window
 used — raise it into the NFDR"), each exception the audit does not read ("wire the audit to honor the
-exception record"), a red suite on an unmerged branch. Otherwise: none.>
+exception record"). Otherwise: none.>
 
 ## Dependency audit
 <the command, cited to the NFDR line that names it, where it ran, and what it reported before and
@@ -292,26 +276,21 @@ exception that holds is a row too. "none" when the audit reported none.>
 date, whether the audit reads the record, and the upkeep row. "record created", "default window used"
 and "register created" where they apply. Otherwise: none.>
 
-## Suite
-<the verdict the gate tool gave on the repaired branch, and its `Environment:` bullets. A major bump
-undone on a red run is named here.>
-
 ## Not checked
 <everything the run could not cover and why. Otherwise: none.>
 ```
 
-**The verdict line is bare**, the first line after the title, lower-case: `unmerged`, `stopped` or
-`merged`, decided in Step 5. `nothing-to-repair` writes no report; it is said in the closing message.
+**The verdict line is bare**, the first line after the title, lower-case: `stopped` or `merged`, decided in Step 5. `nothing-to-repair` writes no report; it is said in the closing message.
 
 ## Commit
 
 Through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its
-variables: **`--actor senior-engineer`**, `--skill dependency-repair`, and the directional resolved as
-that file says. Never hand-write `git commit` or a trailer.
+variables: **`--actor senior-engineer`**, `--skill dependency-repair`, `--reasoning-effort`, and the
+directional resolved as that file says. Never hand-write `git commit` or a trailer.
 
 | Commit | Lands in | Carries |
 |---|---|---|
-| `dependency-repair: <key> — dependencies` | `code_worktree` | the lockfile and pin bumps, the renamed identifiers, and the exception record's entries (or the record created). Only when Step 3 changed anything; again for each major bump Step 4 undoes |
+| `dependency-repair: <key> — dependencies` | `code_worktree` | the lockfile and pin bumps, the renamed identifiers, and the exception record's entries (or the record created). Only when Step 3 changed anything |
 | `dependency-repair: <key> — report` | `pipeline_worktree` | the report and the `system/upkeep.md` rows (or the register created). Every run that reaches Step 5 |
 | `dependency-repair: <key> — changelog` | the worktree of the repository holding the `CHANGELOG.md`: the `code_worktree` for `<Product path>/CHANGELOG.md`, the `pipeline_worktree` for `core/tools/CHANGELOG.md` (one worktree for a product inside the instance) | the entries Step 6 (2) writes under `## [Unreleased]`. Only on `merged` or `stopped`, and only where Step 6 (1) gives an entry. Once in each repository that holds one |
 
@@ -323,7 +302,7 @@ All commit on branch `<key>`, never on `main`; Step 6's merge carries them there
   answering an advisory is decided here.
 - **Only a red that is the audit's.** No audit, or no advisory left to answer, is
   `nothing-to-repair`, and leaves no branch behind.
-- **Merge only on a green suite**, product repository first, through the builder, as
+- **Merge with no suite run of its own**, product repository first, through the builder, as
   `senior-engineer`, and only once every repository's `merge --check-only` has passed. Each merge
   carries a changelog entry or a `--user-invisible` reason, decided by the paths its branch changes,
   never by a judgement of your own that no user sees it.

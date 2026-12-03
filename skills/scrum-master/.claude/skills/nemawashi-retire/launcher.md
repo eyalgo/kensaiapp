@@ -9,7 +9,7 @@ stated in its own header.
 **Arguments:** <project>
 **Prompt:** invoke the nemawashi-retire skill for the {project} project.
 
-`scrum-master` is the one seat the skill runs in (`SKILL.md` § *Posture*). The model and effort it runs on are `intelligence/<provider>.md`'s, beside this file. It is launched by hand.
+`scrum-master` is the one seat the skill runs in (`SKILL.md` § *Posture*). The model and effort it runs on are `intelligence/<provider>.md`'s, beside this file. It is started by hand, by a `build-idea` walk, and by the definition chain, `<CORE>/tools/chain.py`, when a walk ends with the project's setup seed all ticked and committed.
 The prompt names the project and nothing else: the seed it retires is the single item at that project's
 `journey/nemawashi/` root, which the skill resolves itself at Step 1.
 

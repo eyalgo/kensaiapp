@@ -1,5 +1,5 @@
 ---
-version: "5.1.3"
+version: "5.4.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -185,7 +185,7 @@ says what the unit itself is.>
 
 | Unit | Language | Kind |
 |---|---|---|
-| `<the Lives in value, verbatim>` | `<one of the card's Languages:, or none>` | `<crate \| package \| module root \| directory>` |
+| `<the Lives in value, verbatim>` | `<one of the card's Languages:, or none>` | `<crate \| binary crate \| package \| module root \| directory>` |
 
 <**This table exists because `Lives in` alone cannot be built from.** A path says where something
 goes; it does not say what it *is*. `crates/reader`, `app-ui` and `checks` are indistinguishable as
@@ -209,10 +209,21 @@ is `crates/<name>` and never a bare name at the product root. Read the packet an
 against it, not against what reads naturally: a unit placed where its language does not look is
 legal as a path and invisible to the toolchain.
 
-**Kind is decided by what has to be created, not by whether a language is attached.** A `crate` or
-`package` gets its language's frame; a `module root` — a unit that holds parts but is not itself
-built, a directory inside a crate or package that the parts live under — gets nothing of its own;
-and a `directory` gets exactly itself.
+**Kind is decided by what has to be created, not by whether a language is attached.** A `crate`,
+`binary crate` or `package` unit's cell must not end in a `.` segment, such as `app/.`. The skeleton
+launcher names the unit's package after the cell's last segment, so it refuses a table that names
+one, and writes nothing. Write `app` instead. A `crate` below the product root, or a `package`, gets
+its language's frame. A `binary crate` below the product root gets its language's binary-crate
+frame: the composition root, and a manifest that depends on every library `crate` unit of the same
+language in this table. A Rust units table gets a binary crate only from such a row. Add one where
+the product is to have a composition root, at a path under `crates/`, such as
+`crates/__PROJECT__-app`. A Unit cell is at the product root when, with any leading or trailing `/`
+dropped, it is empty or made only of `.` segments, such as the empty cell, `.` or `./.`. The
+skeleton launcher refuses a Rust `crate` unit at the product root as it refuses a Rust `binary
+crate` unit there, and writes nothing. Rust's root `Cargo.toml` is the workspace's virtual manifest,
+which holds no `[package]` table, so no crate can sit there. A `module root` — a unit that holds
+parts but is not itself built, a directory inside a crate or package that the parts live under —
+gets nothing of its own; and a `directory` gets exactly itself.
 
 So **a unit may carry a language and still be a `directory`**. A shell harness is the standing case:
 the shell packet's conventions, testing and quality-gate files all govern those scripts, so the

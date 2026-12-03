@@ -1,5 +1,5 @@
 ---
-version: "1.0.1"
+version: "1.1.0"
 ---
 
 # principal_pm_cut_seeds_run — the run shape every 根回し Nemawashi cut has
@@ -114,13 +114,16 @@ Answering it would be a doctrine change, and no cut is blocked by it while the p
 ## The commit
 
 Through the one builder, per `<CORE>/doctrine/governance/commit_via_builder.md`. That file owns the flag forms,
-the staged-set guard and the `git mv` declaration; read it there rather than from here. Three things
+the staged-set guard and the `git mv` declaration; read it there rather than from here. Four things
 are the run's to supply:
 
 - **`--actor principal-pm`** — every cutter runs in the Principal PM posture and halts outside it, so
   name it, never derive it.
 - **`--skill <the cutting skill>`**, since that skill produced what is being committed, and
   **`--prompt <its method prompt>`** for the method it was cut by.
+- **`--reasoning-effort`**, on each commit. Pass `--reasoning-effort` exactly as the run's bootstrap
+  names the level, and omit it when the bootstrap names none
+  (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 - **One commit per scope.** A commit carries exactly one directional trailer, so seeds written into a
   project's pool commit separately from seeds written into the instance seedbed, and separately again
   per project. Which trailer each takes is the same recipe's item 6.

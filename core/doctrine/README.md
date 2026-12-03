@@ -1,5 +1,5 @@
 ---
-version: "1.33.2"
+version: "1.34.0"
 ---
 
 # Project doctrine directory
@@ -53,7 +53,7 @@ resolvable via this index — they are not all relative paths.)
 - `arch_defaults_python.md` — their Python spellings, the overlay to the file above
 - `quality_defaults.md` — the universal quality floors an NFDR realizes, cited as their provenance
 - `testing_doctrine.md` — the 7-layer test pyramid
-- `testing_python.md` — Python implementation of the testing layers
+- `languages/python/testing.md` — Python implementation of the testing layers
 - `skill_evidence.md` — versioned worked examples of how a skill behaves across versions
 - `languages/` — the per-language engineering-practice family: the language registry, the fixed
   concern set, resolution, precedence, lifecycle, and the audit that keeps each router honest
@@ -63,7 +63,7 @@ resolvable via this index — they are not all relative paths.)
 - `authoring_layers.md` — which machinery files are thin carriers and which are the bodies they point at, and what may be written in each
 - `adding_a_role.md` — the ordered closure of adding a role: the posture pair, the overlay, the agent and its four registration surfaces, and the enumerations of the role set that are invisible from the loader directory
 - `setting_up_an_instance.md` — the sequence an instance is set up by: stamp, then identity + Michi, then the experience layer; what fixes the order, and the three standing rules of instance setup
-- `setting_up_a_project.md` — the sequence a product is defined by: scaffold, then the stations (PRD → finish line → SRS ∥ EXPERIENCE → SDD), who authors each, which are runnable today, and what a definition document may not say
+- `setting_up_a_project.md` — the sequence a product is defined by: scaffold, then the stations (PRD → finish line → SRS ∥ EXPERIENCE → SDD → FDR → ADR + NFDR under `full`), who authors each, which are runnable today, and what a definition document may not say
 - `setup_scope.md` — what a stamper may create/modify, and the drift criteria
 - `shared_core_instance.md` — how an instance can read another's core instead of carrying its own (the shared-core sibling; a producer satellite's shape)
 

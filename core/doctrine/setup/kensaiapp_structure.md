@@ -1,5 +1,5 @@
 ---
-version: "3.21.0"
+version: "3.57.0"
 ---
 
 # kensaiapp-instance structure manifest
@@ -82,6 +82,8 @@ Consumed by whatever stamps a kensaiapp:
   routing and no identity of its own — anything written here belongs in one of the two files it
   leads to. `core/tools/check_satellites.py` names an instance whose copy is missing or has grown.
 - `.gitignore` — `[special]`, stamped from `templates/gitignore_template.md`
+- `.gitattributes` — `[create]` — one rule, `CHANGELOG.md merge=union`, so every changelog merges by
+  union. Why is § *The changelog*.
 - `.env.example` — `[create]` — tracked template for the untracked `.env` (`CORE=` binding; copied per machine via `cp .env.example .env`)
 - `.providers.toml.example` — `[create]` — tracked template for the untracked `.providers.toml` (the provider each unforced launch goes to, read by `core/tools/providers.py`; copied per instance via `cp .providers.toml.example .providers.toml`, and to a new satellite by `core/tools/spawn_satellite.py`)
 - `.telemetry.env` — `[user]` — tracked, and read on a host only: the one line naming the
@@ -353,17 +355,19 @@ core-referencing skill points into core **only** via `<CORE>`; a literal `core/�
 is a defect.
 
 The flow family — the change pipeline (10):
-- `skills/product-owner/.claude/skills/development-specs/` · `skills/architect/.claude/skills/development-design/` · `skills/tech-lead/.claude/skills/development-plan/` · `skills/content-editor/.claude/skills/development-content/` · `skills/developer/.claude/skills/development-implementation/` · `skills/senior-engineer/.claude/skills/development-code-integrity/` · `skills/pm/.claude/skills/tobiishi-seal/` — the seven producer stages. `development-content` is the Content Editor's step, run between plan and implementation only when the design's `Publishes text:` line reads `yes`, and it writes `change_text.md`. All seven are grouped, each under its seat, so a session reaches one only after `--add-dir` / `/add-dir` on `skills/product-owner/`, `skills/architect/`, `skills/tech-lead/`, `skills/content-editor/`, `skills/developer/`, `skills/senior-engineer/` or `skills/pm/`, except `tobiishi-seal`, which a Claude Code session started at the host root also reaches with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to seal a change unit runs `tobiishi-seal` through the `pm` agent without first asking the user whether to, and then tells the user that the PM ran it and what the run did.
+- `skills/product-owner/.claude/skills/development-specs/` · `skills/architect/.claude/skills/development-design/` · `skills/tech-lead/.claude/skills/development-plan/` · `skills/content-editor/.claude/skills/development-content/` · `skills/developer/.claude/skills/development-implementation/` · `skills/senior-engineer/.claude/skills/development-code-integrity/` · `skills/pm/.claude/skills/tobiishi-seal/` — the seven producer stages. `development-content` is the Content Editor's step, run between plan and implementation only when the design's `Publishes text:` line reads `yes`, and it writes `change_text.md`. `development-plan` is the Tech Lead's step, run between design and content only when the design's `Needs a plan:` line reads `yes`, and it writes `tl_instruction.md`. When the change chain starts it as its plan step, the run reads `development-plan` and `ad-hoc-plan` from a copy the agent runner fetched from the journey server, not from `skills/tech-lead/` (§ Shared-tools layer, the `<CORE>/tools/agent_run.py` entry). All seven are grouped, each under its seat, so a session reaches one only after `--add-dir` / `/add-dir` on `skills/product-owner/`, `skills/architect/`, `skills/tech-lead/`, `skills/content-editor/`, `skills/developer/`, `skills/senior-engineer/` or `skills/pm/`, except `tobiishi-seal`, which a Claude Code session started at the host root also reaches with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to seal a change unit runs `tobiishi-seal` through the `pm` agent without first asking the user whether to, and then tells the user that the PM ran it and what the run did.
 - `skills/pm/.claude/skills/tobiishi-open/` — the FDR-optional front door: places the `change_request.md`. **Gated to PM posture**, and the only member of this family that is — with a station open it derives the change from that station's reached-when and commits with no owner in the room, which is what earns the gate (§ *A skill that acts unattended gates to its seat* in `authoring_layers.md`). With no station it opens nothing and asks nothing — it reads the project's journey state, names the one next move that state determines, and returns. That is **routing, not refusal**: a project with no route yet is handed one named next action inside itself rather than being turned away, which is what the menu of candidate changes standing here until 2026-09-06 was protecting, and what a menu was the wrong shape for. Grouped, so a session reaches it after `--add-dir` / `/add-dir` on `skills/pm/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to open a change unit runs `tobiishi-open` through the `pm` agent without first asking the user whether to, and then tells the user that the PM ran it and what the run did.
 - `skills/kensaiapp-auditor/.claude/skills/development-audit/` — per-stage fresh-eyes audit (writes `flow_findings/<step>.md`, one file per audited step). Grouped under the agent the chain runs it as — the owner's call, 2026-10-03 — so a session reaches it only after `--add-dir` / `/add-dir` on `skills/kensaiapp-auditor/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher
 - `skills/qa/.claude/skills/red-behaviour/` — QA's step, run between the spec and the design wherever the project card reads `behave` and the spec reads `changing`, and passed with no launch everywhere else. It writes one change's behaviour scenarios from its spec into the product's `.behave`: scenarios for what the change adds or changes, which must fail on the code before the change, and for existing behaviour it touches and keeps, each reaching the product through the way in the product's NFDR records. It commits them as the change's red once the chain's red verdict accepts them, then commits QA's record, `qa_record.md`, in the change folder. Thin over its own `prompts/thin.md`, which sorts each behaviour, and `prompts/rich.md`, which owns the scenario rules, the way-in reading and the verdict's answers. **Gated to QA posture.** Declares an unattended launch in `launcher.md`, taking `<project> <key>`, with its `intelligence/` beside it, which the skill launcher reads (`<CORE>/doctrine/governance/skill_intelligence.md` § *Scope*). Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/qa/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher.
 
-The security review (1) — beside the flow family rather than in its count, because the chain does not
-launch it yet; it joins the family when the chain runs it as a step:
+The security review (1) — the chain's `security` step, listed beside the flow family rather than in its count:
 - `skills/senior-engineer/.claude/skills/development-security/` — reviews a change's branch after its code-integrity step: it runs the dependency audit the product's NFDR names, repairs advisories and code holes within the owner's rules, excepts an advisory the product does not reach, and reports the rest for the PM in `security-report.md`. Thin over its own `prompts/rich.md`. **Gated to Senior Engineer posture.** Declares an unattended launch in `launcher.md`, taking `<project> <key>`, with its `intelligence/` beside it, which the skill launcher reads (`<CORE>/doctrine/governance/skill_intelligence.md` § *Scope*); the chain runs it as its `security` step, after `code-integrity`. Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/senior-engineer/`
 
-The repair of a red `main` (1) — not a step of the chain's tables; a Senior Engineer runs it on `main` itself, and the chain launches it once when a closing marker's red is no deferral's and the product has an NFDR:
-- `skills/senior-engineer/.claude/skills/dependency-repair/` — repairs a product's `main` gone red by itself: on a branch off `main` it runs the dependency audit the NFDR names, answers every advisory by `<CORE>/prompts/senior_engineer_repair_dependencies.md`, writes `system/projects/<project>/docs/dependency-repair/<key>_report.md`, and merges on a green suite. **Gated to Senior Engineer posture.** Declares an unattended launch in `launcher.md`, taking `<project>`, with its `intelligence/` beside it (Haiku on Claude, `gpt-6-luna` on Codex, both medium — the owner's call, 2026-10-24); the chain launches it on a red closing marker no deferral owns, on a product with an NFDR (`core/tools/chain_development.py`), and halts or re-closes the change by its report. Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/senior-engineer/`
+The spec's blind reader (1) — the chain's `spec-review` step, listed beside the flow family rather than in its count:
+- `skills/product-owner/.claude/skills/change-blind-review/` — one change's `change_spec.md` read blind, by a fresh run that did not write it, against the change's `change_request.md`, its `deferred_decisions.md` when it holds one, and the product's records in `docs/` and `docs/adr/`. Thin over its own `prompts/rich.md`. Its `scripts/review.py`, tested beside it, owns validity. It finds the change folder, open or under `trail/`, and refuses a checkout on `main` or on no branch, a folder missing either document, and a document git has not committed as it stands. It lists what the run reads, prints the review's head with the spec's digest from `<CORE>/tools/seed_route.py`, and checks the written review. The skill writes one file, `spec-review.md`, in the change folder, with a `**Findings:**` line counting what it raised, and commits it on the branch checked out there. It edits nothing it reads, halts no change and writes no `halt_report.md`. **Gated to Product Owner posture.** Declares an unattended launch in `launcher.md`, taking `<project> <key>`, with its `intelligence/` beside it, which the skill launcher reads (`<CORE>/doctrine/governance/skill_intelligence.md` § *Scope*). The chain runs it as its `spec-review` step, after `specs`, only while `<CORE>/tools/seed_route.py` reads the spec as owing its review, and its `spec-fold` step then runs `development-specs`'s fold run on what the review found. By hand, it runs in a fresh `product-owner:` session or a new `product-owner` subagent. Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/product-owner/`.
+
+The repair of a red `main` (1) — not a step of the chain's tables; a Senior Engineer runs it on `main` itself, and the chain launches it once per walk when QA's step finds `main` red on a product with an NFDR:
+- `skills/senior-engineer/.claude/skills/dependency-repair/` — repairs a product's `main` gone red by itself: on a branch off `main` it runs the dependency audit the NFDR names, answers every advisory by `<CORE>/prompts/senior_engineer_repair_dependencies.md`, writes `system/projects/<project>/docs/dependency-repair/<key>_report.md`, and merges with no suite run of its own. **Gated to Senior Engineer posture.** Declares an unattended launch in `launcher.md`, taking `<project>`, with its `intelligence/` beside it (Haiku on Claude, `gpt-6-luna` on Codex, both medium — the owner's call, 2026-10-24); the chain launches it, once per walk, when QA's verdict finds `main` red (`qa-main-red`, `core/tools/chain_development.py`), and halts the change or asks QA's verdict again by its report. Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/senior-engineer/`
 
 Shared by every producer skill, in `<CORE>` rather than in a skills root (Read on demand):
 - `<CORE>/doctrine/governance/commit_via_builder.md` — the producer-commit-through-the-builder recipe, beside `commit_format.md`. The audit checks the file itself, since the citing skills break without it.
@@ -387,7 +391,7 @@ Shared by every skill that moves a journey item, in `<CORE>` beside `michi_agari
 The seedbed's producers (2) — where the six above *move* a journey item, these *write* new ones.
 Their shared run mechanics are `<CORE>/prompts/principal_pm_cut_seeds_run.md`. They differ in their input:
 - `skills/principal-pm/.claude/skills/seeds-from-idea/` — the **idea** cutter: one idea in — something said in passing, a note, a seed someone else wrote — and 根回し Nemawashi seeds out, each landing in the owning project's `unpicked/` pool (or the instance seedbed) with its own station checklist and its trace back to the idea. Thin over its own `prompts/rich.md`, which extends `<CORE>/prompts/principal_pm_cut_seeds.md`. The one of the two whose input is itself a journey artifact, which earns it two moves the other has no use for: picking or un-picking that idea-seed, and leaving its retire — made by hand at instance level — to wait on the cut being approved. It writes seeds and never a station — opening one is a later move, made from the seed's own checklist item. **Gated to Principal PM posture, and grouped under that seat beside its sibling** — the owner's call, 2026-10-24, reversing the 2026-09-18 move to `skills/interactive/`: `nemawashi-refine` calls it inside its own run, and one group reaches both. So a session reaches it after `--add-dir` / `/add-dir` on `skills/principal-pm/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`. It has **no launcher of any kind** — the owner's call, 2026-10-24, superseding the 2026-09-18 plan to move it onto `<CORE>/launchers/skill/launcher.sh`: it runs in an owner's session, or inside `nemawashi-refine`'s own unattended run, which invokes it as a skill. A session asked to cut seeds from an idea runs `seeds-from-idea` through the `principal-pm` agent without first asking the user whether to, and then tells the user that the Principal PM ran it and what the run did. The brief the skill drafts still goes to the owner to confirm (§ *Agents*).
-- `skills/principal-pm/.claude/skills/seeds-from-product-docs/` — the same seat's **document** cutter: a product's settled `docs/SDD.md`, `docs/fdr.md`, `docs/adr/` and `docs/nfdr.md` in, seeds out, landing in the owning project's `unpicked/` pool. Thin over `<CORE>/../skills/principal-pm/.claude/skills/seeds-from-product-docs/prompts/rich.md`. What it adds over its sibling is resolving *which* product to cut — the project from the invocation, the product path from that project's `project.md`, which may sit outside the instance — and a settled-input check before the lens is applied. It yields four kinds of seed, and the **upstream** kind owes a second write the sibling has no equivalent of: the item raised on the owing document's own `*_open_issues.md` companion, by hand, which the seed then tracks until it is folded in. Like its sibling it writes seeds and never a station, and it picks nothing it produced. Declares an unattended launch in `launcher.md`, taking `<project>`. Grouped, so a session reaches it after `--add-dir` / `/add-dir` on `skills/principal-pm/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to cut seeds from a product's documents runs `seeds-from-product-docs` through the `principal-pm` agent without first asking the user whether to, and then tells the user that the Principal PM ran it and what the run did.
+- `skills/principal-pm/.claude/skills/seeds-from-product-docs/` — the same seat's **document** cutter: a product's settled `docs/fdr.md`, `docs/adr/` and `docs/nfdr.md` in, with its `docs/SDD.md` where it has one, seeds out, landing in the owning project's `unpicked/` pool. Thin over `<CORE>/../skills/principal-pm/.claude/skills/seeds-from-product-docs/prompts/rich.md`. What it adds over its sibling is resolving *which* product to cut — the project from the invocation, the product path from that project's `project.md`, which may sit outside the instance — and a settled-input check before the lens is applied. It yields four kinds of seed, and the **upstream** kind owes a second write the sibling has no equivalent of: the item raised on the owing document's own `*_open_issues.md` companion, by hand, which the seed then tracks until it is folded in. Like its sibling it writes seeds and never a station, and it picks nothing it produced. Declares an unattended launch in `launcher.md`, taking `<project>`. Grouped, so a session reaches it after `--add-dir` / `/add-dir` on `skills/principal-pm/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to cut seeds from a product's documents runs `seeds-from-product-docs` through the `principal-pm` agent without first asking the user whether to, and then tells the user that the Principal PM ran it and what the run did.
 
 Shared by every cutter, in `<CORE>` beside the two cut prompts (Read on demand):
 - `<CORE>/prompts/principal_pm_cut_seeds_run.md` — the run shape a cut has whatever its input is: where the run works, where a seed lands and under what name (a project's `unpicked/` pool or the instance seedbed, never a seedbed root), the `Cut from ` trace-back line every seed opens its `## Source` with, what a run may move in a seedbed and what it may not, the builder commit (`--skill`/`--prompt`, one commit per scope, the originator derived from the actor), and the shape of a clean close and of a stop. Single source for the cutters; each points at it and adds only its own posture gate, its method prompt, and any move its particular input earns.
@@ -414,13 +418,16 @@ this one settles the **route inside** a seed already picked. The **PM**'s, and g
   `<CORE>/../skills/pm/.claude/skills/stations-from-seed/prompts/rich.md`. It stops on an empty seedbed root and on a seed being walked, never
   touches an already-ticked item, and writes no station file and no `change_request.md` — the blind
   review, opening a station and opening a change unit are the moves that follow it, and all three stay
-  the PM's own.
+  the PM's own. It marks the route cut with a `**Route:**` line under the section's heading, written by
+  `<CORE>/tools/seed_route.py mark` with the route's digest, and says `review folded` on it once it has
+  folded a blind review.
   Grouped, so a session reaches it after `--add-dir` / `/add-dir` on `skills/pm/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher.
   A session asked to cut the picked seed's route into stations runs `stations-from-seed` through the `pm` agent without first asking the user whether to, and then tells the user that the PM ran it and what the run did.
 - `skills/pm/.claude/skills/stations-blind-review/` — that route read blind, by a fresh run that did not
   cut it, against every ruling the seed records. Thin over its own `prompts/rich.md`. It writes one
-  review to the project's `docs/` (§ 2 Per-project) and edits no journey file; the PM fixes its
-  findings in the route before the first station opens.
+  review to the project's `docs/` (§ 2 Per-project), with a `**Findings:**` line counting what it
+  raised, and edits no journey file; the PM fixes its findings in the route before the first station
+  opens, through `stations-from-seed`.
   Grouped the same way.
   A session asked to review a seed's route blind runs `stations-blind-review` through the `pm` agent without first asking the user whether to, and then tells the user that the PM ran it and what the run did.
 
@@ -494,10 +501,11 @@ runs with the owner answering), so there is no seat whose group either would sit
 - `<member>/stack.json` — the stack manifest: which files are that skill's substance.
   **The audit checks the file itself** — the `ratify` and `cold-read` launchers resolve what to judge
   and what to read blind from it, so a member missing one drops out of both silently. Carried by
-  `kensaiapp-writing-bar`, `product-architecture`, `product-card`, `product-content`, `product-design`, `product-fdr`,
-  `product-prd`, `product-sdd`, `product-srs` and `product-uxd` — ten, counted
-  2026-09-17 with `for d in .claude/skills/*/ skills/*/.claude/skills/*/; do [ -f "$d/stack.json" ] &&
-  basename "$d"; done`, which scans both roots — a member's own directory sits under either.
+  `development-implementation`, `kensaiapp-writing-bar`, `product-architecture`, `product-card`, `product-content`,
+  `product-design`, `product-fdr`, `product-prd`, `product-sdd`, `product-srs` and `product-uxd` — eleven, counted
+  2026-11-28 with `for d in .claude/skills/*/ skills/*/.claude/skills/*/; do [ -f "$d/stack.json" ] &&
+  basename "$d"; done`, which scans both roots — a member's own directory sits under either, and
+  `product-fdr` prints twice, once through its link in `.claude/skills/`.
   The five this line used to name were the definition family alone, and the enumeration had not
   moved since.
 - `skills/cpo/.claude/skills/project-finish-line/` — the project's finish line declaration (CPO). **Gated to
@@ -510,7 +518,9 @@ runs with the owner answering), so there is no seat whose group either would sit
   through `core/tools/skill_path.py` and runs its script by path, which needs no grant
 - `skills/interactive-product/.claude/skills/project-setup/` — the front door: one plain-language interview with the
   owner, then `project-stamp`'s script, the PRD's and the finish line's companions written as round 0 by
-  `scripts/write_companion.py` and committed, and `core/launchers/prd-and-finish-line/` started. Interactive
+  `scripts/write_companion.py` and committed, and the walk the chosen definition names started —
+  `core/launchers/product-docs/` under `full`, `core/launchers/prd-and-finish-line/` under
+  `prd-and-finish-line`, none under `none`. Interactive
   and posture-free; carries a README, its script and its tests. Grouped beside `project-stamp`, which
   it calls, so a session reaches it only after `--add-dir` / `/add-dir` on that group
 
@@ -560,8 +570,9 @@ The instance + kaizen family (7):
 The engineering-practice family (7):
 - `skills/tech-lead/.claude/skills/ad-hoc-plan/` — the plan half of the ad-hoc pair: a hand-opened
   飛び石 Tobiishi planned end to end in one pass — a stub `change_spec.md`, a stub `change_design.md`
-  and a full `tl_instruction.md` planned by `<CORE>/prompts/tech_lead_create_tl_instruction.md`, the
-  body `development-plan` follows too, with a report beside them — so the chain can
+  and a full `tl_instruction.md` planned by
+  `skills/tech-lead/.claude/skills/development-plan/prompts/plan.md`, the body `development-plan`
+  follows too, with a report beside them — so the chain can
   carry it from the content step, or from implementation when the change publishes no text, onward.
   It plans a product in this repository or in its own. **Gated to Tech Lead posture**, and grouped
   under its seat beside its pipeline sibling `development-plan` — the owner's call, 2026-10-17,
@@ -574,7 +585,7 @@ The engineering-practice family (7):
 The verification helper (1):
 - `skills/developer/.claude/skills/verify-before-claim/` — grouped under the Developer's seat with the six above, whose loader and two refactor skills are its only callers — the owner's call, 2026-10-03
 
-The foundation family — the three decision records, written once per product after the SDD (2):
+The foundation family — the three decision records, written once per product, after the SDD where the card's `Definition:` is `full` (2):
 - `skills/principal-pm/.claude/skills/product-fdr/` — the FDR (`docs/fdr.md`): the **Principal PM**'s thin orchestrator
   over `skills/principal-pm/.claude/skills/product-fdr/prompts/rich.md`, gated to that seat's posture, reading the template
   pair in `product-templates/` and run through `core/launchers/skill/launcher.sh` from its own
@@ -583,13 +594,15 @@ The foundation family — the three decision records, written once per product a
 - `skills/principal-architect/.claude/skills/product-architecture/` — the Principal Architect's two records: the append-only decision log (`docs/adr/`) and the constraint set (`docs/nfdr.md`). Grouped, so a session reaches it only after `--add-dir` / `/add-dir` on `skills/principal-architect/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher
 
 After the foundation — the step that makes the product buildable (1):
-- `skills/interactive-product/.claude/skills/product-card/` — the project card's architecture-determined fields (`Languages:`,
-  `Language roots:`, `Test command:`, `Behave:`) and the product's `README.md`, both derived from the settled
-  document set: the **Principal PM**'s thin orchestrator over
+- `skills/interactive-product/.claude/skills/product-card/` — the project card's derived fields (`Languages:`,
+  `Language roots:`, `Test command:`, `Behave:`, `Unit-tier command:`) and the product's `README.md`. The
+  README and every field but `Unit-tier command:` are derived from whichever definition and
+  foundation documents the product has, and `Unit-tier command:` from the testing packs and skeleton
+  frames of the languages the card declares. It is the **Principal PM**'s thin orchestrator over
   `skills/interactive-product/.claude/skills/product-card/prompts/rich.md`, gated to that seat's posture. Carries `stack.json`,
   so it is cold-readable, and no template — the card's shape is `project_template.md`'s and a
   product's README has none. It runs after the foundation records land and **before**
-  `core/launchers/product-skeleton/launcher.sh`, which reads the card it writes. It is the only
+  `core/tools/kensai/entrypoints/product-skeleton/launcher.sh`, which reads the card it writes. It is the only
   member of this family that writes into two repositories in one run, because the card is the
   instance's and the README is the product's. Grouped under `skills/interactive-product/` — the
   owner's call, 2026-09-18 — so a session reaches it only after `--add-dir` / `/add-dir` on that
@@ -659,17 +672,48 @@ to move it out of this layer.
   argument rather than deriving one from its own location, so the checker reads whichever repo git
   is committing in when a satellite routes `core.hooksPath` here. Two consumers: the `pre-commit`
   hook (below) and the `.claude/hooks/` `PreToolUse` guard (above).
-- `core/tools/check_test_isolation.py` — `[create]` — the stdlib-only test-isolation checker
+- `core/tools/testing/check_test_isolation.py` — `[create]` — the stdlib-only test-isolation checker
   (home-of-record here): reads the test files a commit carries, in any language, and refuses the
-  commit when one names the machine it runs on. Takes the repo it scans by argument, as
-  `written_forward.py` does, so it reads whichever repo git is committing in. The rule it holds is
+  commit when one names the machine it runs on. In a repository that holds `core/tools/testing/`,
+  it also refuses a Python test under `core/`, `.claude/`, `skills/` or `system/` that patches the
+  code it tests or builds a bare mock. Takes the repo it scans by argument, as `written_forward.py`
+  does, so it reads whichever repo git is committing in. The rules it holds are
   `<CORE>/doctrine/engineering/testing_doctrine.md` § *A test reads nothing of the machine it runs
-  on*. Its consumer is the `pre-commit` hook (below).
+  on*, and the same file's § *Below end-to-end, a test's double is the language's checked library
+  mock*, with its bullet *Reach a collaborator through a seam; never patch the subject*. Its
+  consumer is the `pre-commit` hook (below).
 - `core/tools/check_record_privacy.py` — `[create]` — the record-privacy checker (home-of-record here): reads the lines a commit adds to records, and refuses the commit when one names the home folder or the login name of the machine committing, or the repository's own `<owner>/<name>` address. Takes the repo it scans by argument, as `written_forward.py` does, so it reads whichever repo git is committing in. The rule it holds is `<CORE>/doctrine/governance/records_name_no_machine.md`. Its consumer is the `pre-commit` hook (below).
+- `core/tools/unmoved_modules.md` — `[create]` — the queue of unmoved modules: every Python and shell module under `core/tools/`, `core/launchers/` and `.claude/hooks/` that sits outside `core/tools/kensai/` and `core/tools/testing/`, each listed once under one of five parts, with each part's count and the total. It only shrinks, and no module joins it. The ways a module leaves it are stated once, in the queue's own opening rules. The `pre-commit` hook's fourth checker, `core/tools/kensai/entrypoints/check_unmoved_modules.py`, holds it to every commit `git commit` makes. The `pre-merge-commit` hook runs the same checker, beside the server-mark check, on the commit a one-step `git merge` makes (§ Git-native hooks, below). `core/tools/testing/test_unmoved_modules_queue.py` checks its structure under the test command.
+- `core/tools/kensai/domain/server_marks.py` — `[create]` — the judgment behind the server-mark
+  check, which refuses a file of the server below `core/tools/kensai/`. A file the index holds there
+  is refused for any of these marks: it sits in a folder the server left; it bears the name of the
+  server's journey port or adapter, or of the test of one, below `ports/` or `adapters/`; it shares
+  its name with a file below `core/mcp/kensai_mcp/` or `core/mcp/tests/`, the two file names Python
+  gives a package aside; or it is a Python file with a line that imports `kensai_mcp`. The module
+  holds those folders and names. The server's file names are read from the index and from the last
+  commit. The module reaches git only through the `Git` port handed to it. Both commit hooks,
+  `pre-commit` and `pre-merge-commit`, and the tools suite run the check.
+- `core/tools/kensai/entrypoints/check_server_marks.py` — `[create]` — the server-mark check as a
+  command, `--staged --repo <repo>`. It refuses a file of the server below `core/tools/kensai/`,
+  writing one line for each mark each such file carries and exiting 1, and it refuses when git cannot
+  be read or started. `core/githooks/pre-commit`, `core/githooks/pre-merge-commit` (§ Git-native
+  hooks, below) and the tools suite run it.
+- `core/tools/kensai/domain/test_server_marks.py` — `[create]` — the layer-1 tests of
+  `server_marks.py`: which files the check refuses as the server's below `core/tools/kensai/`, which
+  pass, and what it asks of git. Both commit hooks and the tools suite run the check they cover.
+- `core/tools/kensai/entrypoints/test_check_server_marks.py` — `[create]` — the layer-1 tests of
+  `check_server_marks.py`: what it writes and how it exits when it refuses a file of the server below
+  `core/tools/kensai/`, when it passes and when git cannot be read or started. Both commit hooks and
+  the tools suite run that command.
+- `core/tools/testing/test_no_server_file_in_tools.py` — `[create]` — the layer-6 test through which
+  the tools suite runs the server-mark check against the checkout it sits in, so the suite fails
+  while the check refuses a file of the server below `core/tools/kensai/` there. It proves on
+  disposable clones that the check fails on a planted file and passes beside untracked bytecode. Both
+  commit hooks run the same check.
 - `core/tools/empty_home.py` — `[create]` — the stdlib-only environment a test runs in when it may
   see nothing of the owner's home: the empty home, the `XDG_*` folders dropped, each toolchain's
-  folders kept. Two consumers, so they cannot drift apart: `pytest_guardrails.py` guard 7 and
-  `gate_suite.py`'s run on the owner's Mac.
+  folders kept, and on macOS the real `git` put first on PATH. Two consumers, so they cannot drift
+  apart: `pytest_guardrails.py` guard 7 and `gate_suite.py`'s run on the owner's Mac.
 - `<CORE>/tools/core_indirection.py` — `[create]` — the forward-only `<CORE>` indirection checker:
   reads newly added staged lines when explicitly invoked, reports hardcoded shared-core paths, and leaves
   historical debt visible without making every unrelated commit repair it. Doctrine/rule files,
@@ -748,7 +792,45 @@ to move it out of this layer.
   reported to the run, which can run it again with a longer one, and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. All write to a caller-supplied new log and return normalized JSON naming the
   provider, lifecycle owner, PID, the Claude session ID the run was started under, and the log. The
   two launchers the chains start — `skill` and `companion-self-answer` — are its callers on that
-  process path, for each provider.
+  process path, for each provider. Handed `--served-skills`, as the skill launcher hands it the
+  change chain's plan step, it first fetches `development-plan` and `ad-hoc-plan` from the journey
+  server over the skills extension, through the client under `core/tools/kensai/`
+  (`served_skill_fetch.py` and its ports and adapters, below). It writes them into a fresh folder
+  under the system's temporary directory once every file matches the listing's SHA-256 and size. The
+  run is given that copy in place of the two skills' links: through a plugin of the run's own on
+  Claude, `hf` and `ollama`, and as the selected `SKILL.md` on Codex. A fetch that fails starts
+  nothing, and the runner exits 4 with one line on standard error. Gemini refuses `--served-skills`.
+- `core/tools/kensai/ports/skill_server.py` — `[create]` — the skill-server port: `SkillServer`,
+  which answers one JSON-RPC request with its reply's `result` and ends the connection, and
+  `SkillServerError`, which it raises for an error reply, a closed stream, a reply that is not a
+  JSON object, or no reply within the limit.
+- `core/tools/kensai/ports/served_copy.py` — `[create]` — the copy port: `CopyWriter`, which makes a
+  fresh, empty folder for one fetch and writes one served file below it, refusing a file that is
+  already there.
+- `core/tools/kensai/domain/served_skill_fetch.py` — `[create]` — the fetch of the plan step's
+  skills from the journey server. It asks for discovery, the skills listing and the reads of the two
+  Tech Lead skills' files and nothing else, picks the skills by served name, and checks each file
+  against the listing's SHA-256 and size. Only after every check passes does it write the copy, so a
+  failed fetch leaves no folder behind. It reaches the server and the disk only through the two
+  ports above. Its consumer is `<CORE>/tools/agent_run.py`.
+- `core/tools/kensai/adapters/skill_server.py` — `[create]` — the real skill server: it starts the
+  journey server's start file with the seat stamp left out of its environment, and speaks to it one
+  JSON line per request, waiting for each reply for at most a finite limit.
+- `core/tools/kensai/adapters/served_copy.py` — `[create]` — the real copy writer: one fresh
+  `kensaiapp-served-skills-*` folder under the parent it is handed for each fetch, which the agent
+  runner gives as the system's temporary directory, outside every checkout.
+- `core/tools/kensai/domain/test_served_skill_fetch.py` — `[create]` — the layer-1 tests of
+  `served_skill_fetch.py`: which requests it makes, which skills it writes and which it never reads,
+  and each failure that leaves nothing written. The tools suite runs it.
+- `core/tools/kensai/adapters/test_skill_server.py` — `[create]` — the layer-2 tests of the real
+  skill server against the repository's own start file: the two Tech Lead skills fetched byte for
+  byte under a seat stamp, a start file that is not there, a server that stops answering, and a
+  server that exits early. The tools suite runs it.
+- `core/tools/kensai/adapters/test_served_copy.py` — `[create]` — the layer-2 tests of the real copy
+  writer in a temporary folder. The tools suite runs it.
+- `core/tools/testing/test_server_package_imports_no_kensai.py` — `[create]` — the layer-6 test that
+  no module of the server's package under `core/mcp/kensai_mcp/` reaches `kensai`, directly or
+  through another module, which the server-mark check cannot see. The tools suite runs it.
 - `<CORE>/tools/agent_session.py` — `[create]` — the persistent-conversation layer above `agent_run.py`.
   It starts a turn, captures the durable provider identity (Claude background-agent ID, Codex thread
   ID, or Gemini conversation ID), resumes that identity on a later turn, and normalizes inspection into starting / running / idle /
@@ -766,6 +848,18 @@ to move it out of this layer.
   requires that agent's file and prepends an instruction to read it; every Codex turn can also
   prepend the same provider-neutral task context as `agent_run.py`, including after compaction or
   resume. The agent remains an identity, never a role, and is never silently dropped.
+- `<CORE>/tools/seat.py` — `[create]` — the seat check every seat-gated skill opens its posture gate
+  with: it reads the seat `agent_run.py` stamped on a launched run (`KENSAIAPP_SEAT`) and answers
+  pass, wrong seat or not stamped by exit code, so a launched run's seat is read and never judged
+  (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill that acts unattended gates to its seat*).
+- `<CORE>/tools/seed_route.py` — `[create]` — the one writer and reader of a picked seed's route
+  marks: the seed's `**Route:**` line, which `stations-from-seed` writes through its `mark` command,
+  and the `**Route digest:**` and `**Findings:**` lines of its blind review, each mark carrying the
+  digest of the route it was made for; and the move they leave owed before a station opens — the cut,
+  the review or the fold. It is also the one writer and reader of a whole document's folded mark, the
+  `**Review folded:**` line naming the review folded into it, which `development-specs`'s fold run
+  writes into a `change_spec.md`. The walk (`chain_development.py`), the queue (`build_idea.py`) and
+  `shukuba-open`'s script read it.
 - `<CORE>/tools/completion_shim.py` — `[create]` — the one owner of the completion-hook shim the
   walk engines (`chain.py`, `chain_development.py`, `build_idea.py`) write; its contract — a hook
   hands off and returns at once — is its own docstring's.
@@ -832,11 +926,11 @@ to move it out of this layer.
   `product-docs` passes the flag through.
 - `core/tools/providers.py` — `[create]` — the one reader of the provider file, and the rule a launch follows. The provider file is `.providers.toml` at the root of the instance a launch is for (§ Root, `.providers.toml.example`), and it names the provider every chain launch, instance skill launcher and kaizen tool script (`launch-apply-packet.sh`, `launch-audit.sh`, `launch-fix-author.sh`) goes to. It names one for each member of the three engines — `[documents]` (`chain.py`'s registry), `[steps]` (the change and walk launchers' steps, one entry per step for both), `[build-idea]` (the queue's skill rows) and `[owed-items]` (`no-document`, the product chain's launch for an owed item that names no document) — and for the launchers: `[launchers]` (one entry per instance skill launcher, keyed by its folder name, and one per kaizen tool script, keyed by its name without `.sh`). The module owns the file's name, its format, the member names and the rule: the provider a walk was forced onto (`--provider`), else the file's entry for the launch's member, else a refusal naming the entry or the file — never a default. A missing file is refused naming its path and `cp .providers.toml.example .providers.toml`, and the example is never read in its place. The instance root is the one an engine was started or described with (`--instance-root`), or the one a launcher resolved and hands to `providers.py launcher --instance-root`. No file under `<CORE>` is read for a provider, so a satellite's launch reads the satellite's own file, and a walk running from a pin reads the live instance file. An unforced start checks every member the engine can launch, and each launch reads the file again as it stands then, so an edit reaches a walk that is already running. An entry no engine asks for is ignored.
 - `core/tools/chain_development.py` — `[create]` — the change chain engine: walks the
-  change pipeline's eleven steps (specs, red-behaviour, design, plan, content, implementation, changelog, code-integrity,
+  change pipeline's thirteen steps (specs, spec-review, spec-fold, red-behaviour, design, plan, content, implementation, changelog, code-integrity,
   security, the
-  `development-audit` fan-out — four runs, or five when the change publishes text — seal) as one detached `claude --print` run per step, each started through
+  `development-audit` fan-out — four runs, or five when the change publishes text, and one fewer when the design reads `Needs a plan: no` — seal) as one detached `claude --print` run per step, each started through
   `core/launchers/skill/launcher.sh` from that skill's own `launcher.md`, and advanced by the
-  completion event. Before it launches the audit or the seal, in every walk that reaches either, it runs the close itself, which is not one of the eleven steps: on a card whose `Behave:` line reads `behave`, it runs every scenario under the product's `.behave` on the change branch's tip in a throwaway copy, and it stops the walk when a developer commit changed that folder, when a scenario is not reported `passed`, or when none is reported. The close launches no run, needs no provider entry and writes nothing. **It decides a step is done from disk, never from a message a run returns**,
+  completion event. The `plan` step runs only when the design's `Needs a plan:` line reads `yes`. It is passed with no launch on `no`, and the walk halts `missing-plan-verdict` before any launch on any other reading. Before it launches the audit or the seal, in every walk that reaches either, it runs the close itself, which is not one of the thirteen steps: on a card whose `Behave:` line reads `behave`, it runs every scenario under the product's `.behave` on the change branch's tip in a throwaway copy, and it stops the walk when a developer commit changed that folder, when a scenario is not reported `passed`, or when none is reported. The close launches no run, needs no provider entry and writes nothing. **It decides a step is done from disk, never from a message a run returns**,
   because a detached run returns none: the artifact on the change branch, the developer's closing marker
   read the way `tobiishi-seal` reads it, each audit's findings file on its own audit branch, and the
   change folder under `trail/` on `main`. A run that ends without its artifact halts the walk, pointing
@@ -913,14 +1007,14 @@ to move it out of this layer.
   it runs, so a process the script starts, a launched agent included, does not run on the root's
   `.venv`. `--no-sync` means a first run may create the root's `.venv` but installs nothing into it,
   which a hook and a launch can afford because what they run through the runner uses only the
-  standard library. A pytest suite that `core/tools/suite_map.py` names runs through
+  standard library. A pytest suite that `core/tools/kensai/domain/suite_map.py` names runs through
   `uv run --locked pytest` instead, which installs the locked test tools. Where `uv` is not on
   `PATH`, the runner runs no Python, prints that uv was not found and how to install it, and exits
   `1`. It never falls back to `python3`. Its check-only form, `locked_python.sh --check <launcher>`,
   runs no script: where uv is found it prints nothing and exits `0`, and otherwise it prints the
   launch's own message naming that launcher and exits `1`. `pin_enter` in `core/tools/pin_run.sh`
   makes that check before anything else, so a launch without uv stops before it makes a pin or
-  starts any Python. That check stays outside the start-of-run list that `pin_enter` and `pin_enter_renewing` run once the pin is decided. The list, and its one check today, the Behave check, are accounted for in § *Owner-run launcher folder*, under "Every launcher enters the pin first". The settings hooks, both git hook shims, every launcher under
+  starts any Python. That check stays outside the start-of-run list that `pin_enter` and `pin_enter_renewing` run once the pin is decided. The list, and its one check today, the Behave check, are accounted for in § *Owner-run launcher folder*, under "Every launcher enters the pin first". The settings hooks, every git hook shim, every launcher under
   `core/launchers/`, every `core/tools/launch-*.sh` and the shell helpers they source name the
   runner. A kensaiapp Python that a launch runs starts another kensaiapp script through the runner in
   the `tools/` directory of its own core. In a satellite's settings the commands name the host's
@@ -1000,7 +1094,74 @@ to move it out of this layer.
   `hooks/hooks.json`, `hooks/register.tsx`, `types/index.d.ts`, `tests/pane.test.tsx` and `tsconfig.json`,
   and no Python. The engine lays `.claude-plugin/types/` there at each load, with its own `.gitignore`,
   so git never sees it. How the mod loads is the `CLAUDE_CODE_PLUGIN_DIRS` entry in § *Machine state*.
-
+- `core/tools/kensai/entrypoints/product-skeleton/launcher.sh` — `[create]` — the owner-run command
+  that gives a product its skeleton: resolves `<project>` and its `Product path:` the way the
+  owner-run launchers do, then reads the card's `Languages:` and `Package slug:` and, where the
+  product has one, its `docs/SDD.md` § 3 parts table. It is an owner-run launcher that lives here
+  rather than in § Owner-run launcher folder, because it left the queue of unmoved modules by rule 1
+  of `core/tools/unmoved_modules.md`, which sends a module under `core/tools/kensai/` or
+  `core/tools/testing/`. Its folder keeps the name `product-skeleton`, so the start-of-run code in
+  `core/tools/pin_run.sh` names the launch as before. **Unlike the owner-run launchers, it spawns no
+  model at all.** It is a copier. It copies the language tree(s)
+  `core/templates/skeleton-templates/<language>/` holds for each declared language (excluding that
+  tree's own `README.md`, substituting every `__PROJECT__` token in file content and path names with
+  the card's `Package slug:`, or, when the SDD's units table places the tree at a unit below the
+  product root whose Unit cell does not end in a `.` segment, with that unit's last path segment),
+  creates one directory per the SDD's parts-table row when the SDD has no units table, and exits —
+  no `--agent`, no `--permission-mode`, no completion watcher, no `--keep-awake`. **A unit of the
+  units table's Kind `binary crate` below the product root takes its
+  language's binary-crate frame.** In that frame `__PROJECT__-app` takes the unit's last path
+  segment, and `__PROJECT__` stays the card's `Package slug:`. The frame's one library dependency
+  line in its manifest is replaced by one path dependency per library `crate` unit of that language
+  in the table. **A units table naming a Rust `crate` or `binary crate` unit at the product root is
+  refused, and nothing is written**, because the Rust tree's root `Cargo.toml` is the workspace's
+  virtual manifest, which holds no `[package]` table for a crate at the root. A unit is at the
+  product root when its Unit cell, with any leading or trailing `/` dropped, is empty or made only
+  of `.` segments. **A units table naming a `crate`, `binary crate` or `package` unit whose Unit
+  cell ends in a `.` segment, in any language, is refused the same way**, because the launcher names
+  the unit's package after that last segment and `.` is not a name. **A product with no
+  `docs/SDD.md` is built from the card alone**: each language's frame goes at the folder
+  `Language roots:` names for it, or at the product root, and no part directory is made. Only
+  "nothing is at that path" counts as no SDD, and anything else there that is not a file is refused
+  naming the path. **A product that is its own repository gets
+  `CHANGELOG.md merge=union`** in its root `.gitattributes`, combined with the product's own lines
+  the way `.gitignore` is, and a product inside the instance gets none (§ *The changelog*). The
+  decisions about what a frame places are made by `core/tools/kensai/domain/skeleton_plan.py`, which
+  reads through the port in `core/tools/kensai/ports/skeleton_sources.py`, answered from the disk by
+  `core/tools/kensai/adapters/skeleton_sources.py`. It **inspects nothing else it copies**: a tree
+  carrying a placeholder-shaped token the launcher cannot substitute is caught by
+  `core/tools/test_skeleton_trees.py` at authoring time, not by the launcher at the owner's copy
+  time — the trees are ours, and a scan that runs where the copy happens can only refuse something
+  too late, having already had to guess which angle brackets and braces were placeholders and which
+  were code. A language folder holding only its own `README.md` is skipped and
+  reported rather than copied or refused, and a declared language with no
+  folder at all is fatal. It never overwrites a file or directory the product already has, and it
+  places each frame (a language root, a unit of the SDD's units table, or a language's product-level
+  tree) whole or not at all against what the product already holds: a frame with any of its files
+  other than a `.gitkeep` already in the product is reported as already built, and none of it is
+  placed. Invoked `<CORE>/tools/kensai/entrypoints/product-skeleton/launcher.sh <project>
+  [--dry-run]` from the instance root. Built through `ad-hoc-implementation`, created 2026-09-02 in
+  § Owner-run launcher folder under the same bare-identity folder name, and moved here by the queue's
+  rule 1.
+- `core/tools/kensai/entrypoints/product-skeleton/test_product_skeleton.py` — `[create]` — its
+  contract-test suite, flat beside the launcher. Named for the identity rather than
+  `test_launcher.py`, by the rule § Owner-run launcher folder states that test-file names must be
+  globally unique. Builds its own fake project card, `docs/SDD.md` and skeleton-templates tree per
+  test, except the tests that read a real tree through the pin (the Rust tree by a card's spelling
+  and at binary crate units, the Swift tree at a package unit, the Shell tree by a card and at a
+  package unit, the JavaScript tree by a card) — the templates root the launcher reads is itself
+  overridable (`LAUNCH_PRODUCT_SKELETON_TEMPLATES_ROOT`), the one env-override seam this launcher
+  needs though
+  it spawns no watcher to justify the pattern's usual reason. Pins the argument contract, the
+  path-shaped-positional refusal, the project/`Product path:` resolution, the three
+  before-anything-is-written refusals and every other refusal the launcher can raise,
+  `Package slug:` substitution in content and in a path name, the three per-language outcomes, that
+  a file the launcher does not understand is copied byte for byte (a generic, HTML markup, a
+  format-string brace escape), a tree's own `README.md` never copied, the parts-table rows becoming
+  directories in the right places, the build from the card alone on a product with no SDD, the
+  union rule in a product that is its own repository and its absence in a product inside the
+  instance, the never-overwrite guard, `--dry-run`'s full listing with every refusal still firing,
+  and that no model is ever spawned.
 
 > **Tests ship alongside, but are not the shipped tools.** `core/tools/` also carries each tool's pytest
 > suite (`test_agent_run.py`, `test_agent_session.py`, `test_agent_turn.py`, `test_intelligence.py`, `test_model_assignment.py`, `test_commit_builder.py`,
@@ -1028,14 +1189,223 @@ to move it out of this layer.
 > are **not** in the `<CORE>`-substitution set (§1 design principle); the `<CORE>`-indirection literal-check
 > does **not** apply here. Only the harmless principle holds: no host-global `~/.claude/…` path.
 
+### Journey server — `core/mcp/`, sibling of `core/tools/`
+
+The journey server has a home of its own beside the shared tools: its start file, its package, its
+tests filed by test layer, their bootstrap and its changelog. Its definition documents sit in
+`core/mcp/docs/`, as a product's do (§ 3 Product), and `core/mcp/docs/PRD.md` names it the
+kensaiapp server.
+
+- `core/mcp/kensaiapp_server.py` — `[create]` — the start file, the one way a session or the agent
+  runner starts the journey server. The agent runner, `core/tools/agent_run.py`, runs it through
+  `core/tools/locked_python.sh` with `--role tech-lead` and no seat stamp, to fetch the Tech Lead's
+  two skills for the change chain's plan step. A session adds the server as an MCP server under the
+  name `kensaiapp`, with an
+  add line from the header of `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py`, and each add
+  line runs this file through `core/tools/locked_python.sh`. It puts `core/mcp/`, which holds the
+  `kensai_mcp` package, first on Python's import path and `core/tools/` second, each made absolute
+  and never resolved. So the server, `core/tools/skill_path.py` and `core/tools/seat.py` all
+  import, and a `core/` reached through a link stays the `core/` the server derives its launcher
+  and skills root from. It then runs the server and exits with its status. Importing it runs
+  nothing.
+- `core/mcp/kensai_mcp/` — `[create]` — the journey server's package, in the four layers
+  `core/tools/kensai/` has: `domain/`, `ports/`, `adapters/` and `entrypoints/`. Its `__init__.py`
+  holds a docstring naming the package's one job and `__version__`, and nothing else. Its modules
+  import each other by their dotted name under `kensai_mcp`, and nothing outside the server imports
+  them. It holds no test. `core/tools/testing/test_architecture.py` checks its layers with the
+  rules it applies to `kensai`.
+- `core/mcp/kensai_mcp/domain/` — `[create]` — the domain layer. Its `__init__.py` holds a
+  docstring only, and it holds one package, `journey/`.
+- `core/mcp/kensai_mcp/domain/journey/` — `[create]` — the server's decisions, each in a module of
+  its own below. Its `__init__.py` holds a docstring only.
+- `core/mcp/kensai_mcp/domain/journey/mcp_stdio.py` — `[create]` — the Model Context Protocol over
+  stdio for any set of tools handed to it: line framing, `initialize`, the 2026-07-28 revision's
+  `server/discover`, `ping`, `tools/list` and `tools/call`. Handed a skill catalogue, it also
+  declares the resources capability and the skills extension, `io.modelcontextprotocol/skills`, and
+  answers its list, get and read requests from the catalogue. Its reply to `initialize` carries the
+  instructions it is handed. It knows nothing of what a tool does, and it uses the standard library
+  alone. `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/skill_serving.py` — `[create]` — the catalogue of the skills
+  the server serves: each a skill folder shown under a served name, which may differ from the
+  folder's own. A skill's listing gives its URI, `skill://<served name>/SKILL.md`, its whole
+  frontmatter as the served `SKILL.md` states it, and the manifest of every file it holds with each
+  file's SHA-256 and size. A skill served under its folder's name is served byte for byte. One
+  served under another name has its one plain `name:` line replaced and nothing else. Every other
+  file is served as it is on disk, as text or, when it is not UTF-8, as base64. A URI naming no
+  listed file is refused. A skill whose listing cannot be told truly is left out with its reason: a
+  `SKILL.md` that is not UTF-8, has no closed frontmatter, writes its frontmatter in a shape the
+  reader does not read or names it otherwise than its served name, or holds a file that cannot be
+  read, and a served name already taken. A skill that fails a later listing is left out of that
+  listing alone and reported. Its frontmatter reader reads the YAML subset skills use, since the
+  server uses the standard library alone, and refuses every shape it would read differently from a
+  YAML parser. It reaches the disk only through the port of `core/mcp/kensai_mcp/ports/journey.py`
+  handed to it. `mcp_stdio.py` and `server.py` import it.
+- `core/mcp/kensai_mcp/domain/journey/journey_reading.py` — `[create]` — reads one project's
+  journey from an instance's files (the picked seed's stations, the trail's entries, each open
+  station's reached-when) and returns it as data. It reaches the disk only through one port handed
+  to it, and it only reads. `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/change_step_reading.py` — `[create]` — reads the steps one
+  project's change walk is waiting on from the two state files a change walk is kept in,
+  `system/logs/chain-change-<project>-state.json`, the change launcher's, and
+  `system/logs/chain-walk-<project>-state.json`, the walk launcher's. It answers from the one whose
+  walk has no end, else the one that ended, and from the one started later when both are in the
+  same group. It returns them as data, with the file it read, the change that walk carries, and a
+  status that names the case it met when no step is waiting. It tells a change walk from another
+  kind, and an ended walk from one with no end, the way `chain_board.py` does. It reaches the disk
+  only through one port handed to it, and it only reads. `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/walk_states_reading.py` — `[create]` — reads the state files
+  the launchers keep under `system/logs/` for one project's four kinds of walk, the walk, the change
+  walk, the build-idea queue and the product-docs walk, and returns one entry for each, with its
+  case, its end as the file records it, its reason and the steps it is on. It tells one kind of walk
+  from another by what the file holds, never by its name, the way `chain_board.py` does. It reads
+  the walk and change files through `change_step_reading.py`, so the two readings cannot disagree on
+  a change walk. It reaches the disk only through one port handed to it, and it only reads.
+  `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/refine_reports_reading.py` — `[create]` — finds one project's
+  refine reports, the `shukuba-refine` reports in its seed folders under
+  `system/projects/<project>/journey/nemawashi/` and the `nemawashi-refine` reports in
+  `system/projects/<project>/docs/nemawashi-refine/`, and picks the latest by when its content first
+  entered the repository's history, which it reads by running `git log`. It returns that report's
+  path, its kind and the rows of its `## Next moves` table, each cell as the report writes it. It
+  reaches the disk and runs `git` only through two ports handed to it, and it only reads.
+  `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/journey_moves.py` — `[create]` — the journey moves the server
+  can ask for, each a move of `pm`, `principal-pm` or `scrum-master` that a skill's `launcher.md`
+  starts. It reads each skill's `**Agent:**` and `**Arguments:**` fields the way the skill launcher
+  reads them, from the `launcher.md` the port of `core/mcp/kensai_mcp/ports/journey.py` hands it,
+  which `core/mcp/kensai_mcp/adapters/journey.py` finds through `core/tools/skill_path.py`. It
+  leaves out a move whose file names another agent or does not read. It judges one call's values
+  before the launcher runs, refusing a missing argument and a value the launcher would read as its
+  own option. It reaches the disk and runs the launcher only through collaborators handed to it.
+  `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/owner_launchers.py` — `[create]` — the owner's five launchers
+  the server runs, `walk`, `change`, `build-idea`, `product-docs` and `prd-and-finish-line`, as a
+  closed list in listing order, and the three ways one is run: a start with the project alone, a
+  stop with `--stop` and a preview with `--dry-run`. It judges one call's values before anything
+  runs, refusing a root holding a NUL, a project that is not one folder name or begins with `-`, and
+  a launcher not on the list. A call that passes runs one program once,
+  `<folder>/<name>/launcher.sh` in the launchers folder it is handed, with the instance root as its
+  working directory. It holds no message and no protocol text. It runs the program only through the
+  port of `core/mcp/kensai_mcp/ports/journey.py` handed to it. `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/launcher_call.py` — `[create]` — the ending of one program's
+  run: its exit status, the signal that ended it, or why it could not be started, with what it wrote
+  to standard output and to standard error, kept apart. It holds the ending only. The port that
+  returns it is in `core/mcp/kensai_mcp/ports/journey.py`, and the adapter that runs the program is
+  in `core/mcp/kensai_mcp/adapters/journey.py`. It knows nothing of moves or the protocol.
+  `server.py`, `journey_moves.py`, `owner_launchers.py`, `core/mcp/kensai_mcp/ports/journey.py` and
+  `core/mcp/kensai_mcp/adapters/journey.py` import it.
+- `core/mcp/kensai_mcp/domain/journey/instance_root.py` — `[create]` — finds the nearest instance
+  root at or above a folder: the folder itself when it is one, else the first folder above it that
+  is, else none. It reaches the disk only through the port of
+  `core/mcp/kensai_mcp/ports/journey.py` handed to it. `server.py` imports it.
+- `core/mcp/kensai_mcp/ports/` — `[create]` — the ports layer. Its `__init__.py` holds a docstring
+  only.
+- `core/mcp/kensai_mcp/ports/journey.py` — `[create]` — the server's six ports, each a plain class
+  that names its methods and holds no logic: the marks of an instance root, which asks of one folder
+  whether it is one; the journey's files; a walk's state file; a skill's `launcher.md`; the process
+  that runs one program, a launcher or git; and a served skill's files. It imports nothing that
+  reaches the machine. `instance_root.py`, `journey_reading.py`, `change_step_reading.py`,
+  `walk_states_reading.py`, `refine_reports_reading.py`, `journey_moves.py`, `owner_launchers.py`,
+  `skill_serving.py` and `core/mcp/kensai_mcp/adapters/journey.py` import it.
+- `core/mcp/kensai_mcp/adapters/` — `[create]` — the adapters layer. Its `__init__.py` holds a
+  docstring only.
+- `core/mcp/kensai_mcp/adapters/journey.py` — `[create]` — answers each port of
+  `core/mcp/kensai_mcp/ports/journey.py` from the machine: the disk for the instance-root marks,
+  the journey's files, a walk's state file, a skill's `launcher.md` and a served skill's files, each
+  a regular file reached through no link and with no second hard link, tested again on every read,
+  and a subprocess for the launchers and for git. A folder is an instance root when it holds a file
+  `AGENTS.md` and a folder `system/projects/`, so a main checkout, each change worktree of one and a
+  satellite each are one, and no folder inside one of them is. `server.py` imports it, and no other
+  module does.
+- `core/mcp/kensai_mcp/entrypoints/` — `[create]` — the entry layer. Its `__init__.py` holds a
+  docstring only, and it holds one package, `kensaiapp/`.
+- `core/mcp/kensai_mcp/entrypoints/kensaiapp/` — `[create]` — the server's entry package. Its
+  `__init__.py` holds a docstring naming the package's one job and `__version__`, the version the
+  server reports, and nothing else.
+- `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py` — `[create]` — the MCP server's main
+  module. It offers three reading tools: `read_journey`, which returns a project's journey as data,
+  `read_change_step`, which returns the steps a project's change walk is waiting on, and
+  `read_walk_states`, which returns where each of a project's four walks stands and the next moves
+  of its latest refine report. It also offers one move tool for each move it can ask for on the list
+  in `journey_moves.py`, such as `ask_shukuba_retire`. Seven launcher tools run the owner's five
+  launchers under `core/launchers/`. `start_walk`, `start_change`, `start_build_idea`,
+  `start_product_docs` and `start_prd_and_finish_line` each start one launcher for a project.
+  `stop_launcher` runs a named launcher's `--stop`. `preview_launcher` runs a named launcher's
+  `--dry-run`, returns what it printed, and starts nothing. Which tools a start lists is fixed when
+  the server starts. A start given `--role` with `pm`, `principal-pm` or `scrum-master` lists the
+  three reading tools and that seat's move tools, and no launcher tool. A start given any other role
+  lists the three reading tools only. A start inside a launched run, which carries the seat stamp
+  `KENSAIAPP_SEAT` that `core/tools/seat.py` reads, lists no tool, whatever its role. A start with
+  no role and no stamp lists every tool: the three reading tools, the move tools, then the seven
+  launcher tools. A call that names a tool the start does not list is refused as a call to a tool
+  the server does not hold. A move tool asks `core/launchers/skill/launcher.sh` to start the move
+  under the owning seat's agent, and returns `started` or `refused` without waiting for the run. A
+  launcher tool runs `<launcher> <project>`, `<launcher> <project> --stop` or `<launcher> <project>
+  --dry-run` once, with the instance root as its working directory, and returns as soon as the
+  launcher exits, with its exit and what it wrote. `--launcher` replaces the skill launcher, and
+  `--launchers-folder` replaces all five of the owner's launchers at once, each then found as
+  `<folder>/<name>/launcher.sh`. A call that leaves `instance_root` out answers for the nearest
+  instance root at or above the server's working directory, which the server finds once, when it
+  starts. It also serves skills through the skills extension: the skills of each role its
+  `SERVED_ROLES` names, today the Tech Lead alone, each read from that role's group,
+  `skills/<role>/.claude/skills/`. A start given `--role` serves that role's skills when it is a
+  served role and none otherwise, a start with no role serves every served role's, and a start under
+  the seat stamp serves none. The agent runner is one client of it: before the change chain's plan
+  step it starts the server with `--role tech-lead`, withholding the seat stamp, and fetches
+  `development-plan` and `ad-hoc-plan`, which the step's run then reads from the runner's copy (§
+  Shared-tools layer, the `<CORE>/tools/agent_run.py` entry). A start that serves no skill declares
+  no skills extension, and a skill
+  left out is named on standard error when the server starts. Its reply to `initialize` and to
+  `server/discover` tells a session when to use it. The server's own process writes nothing in any
+  journey folder. It is the composition root that wires `journey_reading.py`,
+  `change_step_reading.py`, `walk_states_reading.py`, `refine_reports_reading.py`,
+  `journey_moves.py`, `owner_launchers.py`, `launcher_call.py`, `mcp_stdio.py`, `skill_serving.py`,
+  `instance_root.py`, `core/mcp/kensai_mcp/ports/journey.py` and
+  `core/mcp/kensai_mcp/adapters/journey.py` to the process's standard input and output. It builds
+  the adapters, and no other module imports one. Its header gives the lines that add the server to a
+  session.
+- `core/mcp/conftest.py` — `[create]` — the bootstrap of every pytest run under `core/mcp/`. It puts
+  `core/mcp/` and `core/mcp/tests/` first on Python's import path and appends `core/tools/`. It then
+  applies, by name, what `core/tools/conftest.py` applies to every test: the guardrail fixtures and
+  hooks of `core/tools/testing/pytest_guardrails.py`, the hang-limit guard's collection hook from
+  `core/tools/hang_limit_guard.py`, and the session pin and the notifier net from
+  `core/tools/testing/suite_fixtures.py`. A run of `core/mcp/` reads its time limit from
+  `core/pytest.ini`.
+- `core/mcp/tests/` — `[create]` — the journey server's tests, filed by test layer in three folders.
+  A test is filed by what it touches while it runs. No test file under it shares a basename with
+  another tracked test file, because two test files of one name stop a run with a collection error
+  (`core/launchers/test_hang_limit_in_launchers.py`, "two test files of one name stop a run"). Where
+  one subject's tests fall in more than one layer, the file in the lowest layer is named
+  `test_<subject>.py`, and a file in a higher layer is named `test_<subject>_integration.py` or
+  `test_<subject>_e2e.py`.
+- `core/mcp/tests/server_test_support.py` — `[create]` — what the server's test files share: every
+  path a test needs, derived once from the package's and this module's own place, and every helper
+  and fixture more than one test file uses. A helper only one test file uses stays in that file. It
+  holds no test.
+- `core/mcp/tests/unit/` — `[create]` — layer 1: the tests that touch nothing real, as
+  `core/doctrine/engineering/testing_doctrine.md` § *A unit test hands its unit fakes and touches
+  nothing real* states it. `uv run --locked pytest core/mcp/tests/unit/` runs this layer alone.
+- `core/mcp/tests/integration/` — `[create]` — layer 2: the tests that touch something real, the
+  repository's own files and git among them, without starting the server as its own process.
+- `core/mcp/tests/e2e/` — `[create]` — layer 5: the tests whose subject is the server started from
+  its start file as its own process and spoken to over stdio. Among them, one test runs each of the
+  four add lines of the server's header as written, and each start answers `initialize` and lists
+  the tools.
+- `core/mcp/CHANGELOG.md` — `[create]` — what changed in `core/mcp/` for a user of a fresh clone,
+  in the shape `core/templates/product-templates/changelog_template.md` fixes (§ 3 Product, *The
+  changelog — one file per product path records what changed for a user of a fresh clone*).
+
 ### Owner-run launcher folder — `core/launchers/`, sibling of `core/tools/`
 
 `[create]` — a per-launcher folder for an owner-run launcher that carries its own nested test file.
-**This is the destination for every owner-run launcher**; the flat `core/tools/launch-*.sh` set above is
-the not-yet-migrated remainder, moving here incrementally, one launcher at a time (owner decision,
-2026-07-27). Sibling of `core/tools/`, not nested inside it: `core/tools/` is system-called machinery
-(a kensaiapp element calls it), while a launcher here is owner-run (the owner invokes it directly) — the
-two are separate homes under `core/`. Audit enumerates these paths; Init auto-creation follows the same
+**This is the destination for every owner-run launcher but one**; the flat `core/tools/launch-*.sh`
+set above is the not-yet-migrated remainder, moving here incrementally, one launcher at a time
+(owner decision, 2026-07-27). The one owner-run launcher that left this folder is the
+product-skeleton launcher, now `core/tools/kensai/entrypoints/product-skeleton/launcher.sh`
+(§ Shared-tools layer), which moved by rule 1 of `core/tools/unmoved_modules.md`. Sibling of
+`core/tools/`, not nested inside it: `core/tools/` is system-called machinery (a kensaiapp element
+calls it), while a launcher here is owner-run (the owner invokes it directly) — the two are
+separate homes under `core/`. Audit enumerates these paths; Init auto-creation follows the same
 later-increment posture as the `.claude/` layer.
 
 Each folder is `core/launchers/<identity>/` holding `launcher.sh` (the script itself is named for its
@@ -1084,8 +1454,12 @@ linking the flat skills, the instance's own skills and every workflow, plus only
 the run is granted, and merged settings whose hooks point into the pin. A launcher grants the skill
 it starts (`--grant-skill`), and the grant follows each granted skill's `depends-on:` into the
 groups that names, so a Claude run needs no group `--add-dir` to see its skill and sees no other
-group's. The Codex path is unchanged: it still reaches a grouped skill's group with its own
-`--add-dir`, read off where the skill lives.
+group's. Every other Codex run still reaches a grouped skill's group with its own `--add-dir`, read
+off where the skill lives. The change chain's plan step is the one exception on both paths: its run
+is given `development-plan` and `ad-hoc-plan` from the copy the agent runner fetched from the
+journey server, on Claude through a plugin of the run's own that links every other skill the grant's
+plugin links, and on Codex as the selected `SKILL.md` with no group `--add-dir` (§ Shared-tools
+layer, the `<CORE>/tools/agent_run.py` entry).
 
 A launcher that reads anything else under `<CORE>` — a prompt, a lens, a doctrine file — has a **second**
 path to rewrite, and that one is *not* silent: it is guarded and dies loudly on the first invocation. The
@@ -1093,13 +1467,16 @@ watcher path is the one a migration can get wrong without noticing; both still h
 
 - `core/launchers/test_core_resolution.py` — `[create]` — the cross-launcher contract suite, at the
   root of `core/launchers/` beside `conftest.py` rather than inside a launcher folder, because it
-  asserts a property of the *set* — every `launcher.sh` on disk, and the `CORE_DIR` resolution
-  mechanism itself over a synthetic tree — never the behaviour of one launcher. Pins: no file under
-  `core/launchers` reaches `core/tools/` by counting folders; every `launcher.sh` derives `CORE_DIR`
-  by the one sanctioned expression; a launcher nested a level below its siblings
-  resolves the same `<CORE>` a flat one does and spawns the real watcher with its override unset; a
-  launcher with no `launchers/` ancestor at all refuses loudly rather than guessing. Its basename is
-  globally unique, per the naming rule below.
+  asserts a property of the *set* — every `launcher.sh` in either launcher home,
+  `core/launchers/` and `core/tools/kensai/entrypoints/`, and the `CORE_DIR` resolution mechanism
+  itself over a synthetic tree — never the behaviour of one launcher. Pins: no file under
+  `core/launchers` or under a launcher folder outside it reaches `core/tools/` by counting folders;
+  every `launcher.sh` derives `CORE_DIR` by the one sanctioned expression of its home, which strips
+  at `/launchers/` in the first and at `/tools/kensai/` in the second; a launcher nested a level
+  below its siblings resolves the same `<CORE>` a flat one does and spawns the real watcher with
+  its override unset; every launcher refuses, before it reads `<CORE>`, when its home's boundary
+  gave none, and one with no `launchers/` ancestor at all refuses loudly rather than guessing. Its
+  basename is globally unique, per the naming rule below.
 - `core/launchers/cold-read/launcher.sh` — `[create]` — one command opens the blind cold reads over a
   skill's producing stack, and stops: reads the skill's `stack.json` through
   `<CORE>/tools/coldread/manifest.py` and builds N+1 FIXED `claude --bg` prompts
@@ -1260,10 +1637,11 @@ watcher path is the one a migration can get wrong without noticing; both still h
   `--keep-awake`, and the absence of any `claude` spawn, `caffeinate` or `run_telemetry` call. The
   engine is stubbed throughout; its decisions are `core/tools/test_chain_development.py`'s.
 - `core/launchers/walk/launcher.sh` — `[create]` — the entry command for a change unit's
-  whole life, from the station that names it to the seal that lands it on `main` and the
+  whole life, from the picked seed's route to the seal that lands it on `main` and the
   `shukuba-refine` run that re-reads the route after it: the same walk `change` makes,
-  entered two steps earlier at `shukuba-open` and `tobiishi-open`, which that command requires a
-  caller to have run by hand. Started on a project whose last unit is sealed and not yet refined, it
+  entered five steps earlier — the route's cut, blind review and fold (`stations-from-seed`,
+  `stations-blind-review`, `stations-from-seed`), `shukuba-open` and `tobiishi-open` — which that
+  command requires a caller to have run by hand. Started on a project whose last unit is sealed and not yet refined, it
   enters at the refine. It resolves `<project>` and its `Product
   path:` the way its chain siblings do and hands the walk to the **same engine**,
   `core/tools/chain_development.py --start`, naming the table with `--steps walk` — a literal
@@ -1373,7 +1751,7 @@ watcher path is the one a migration can get wrong without noticing; both still h
 - `core/launchers/product-card/launcher.sh` — `[create]` — the owner's one move after the foundation
   step settles: the **card half** (the `product-card` skill in Principal PM posture, writing the
   card's architecture-determined fields and the product's `README.md`) and then the **skeleton half**
-  (`core/launchers/product-skeleton/launcher.sh`), in that order. Takes a project name — a bare word;
+  (`core/tools/kensai/entrypoints/product-skeleton/launcher.sh`), in that order. Takes a project name — a bare word;
   a path is refused. **It is the one launcher here that waits.** Every sibling fires `claude --bg`
   and exits in about a second behind a completion watcher; this one runs `claude -p` in the
   foreground and blocks, because `product-skeleton` reads `Languages:` and `Language roots:` off the
@@ -1391,46 +1769,6 @@ watcher path is the one a migration can get wrong without noticing; both still h
   stub skeleton launcher reached through `LAUNCH_PRODUCT_CARD_SKELETON`, both recording argv, so
   the order and the already-framed skip are asserted on invocation counts rather than on a disk that
   looks the same either way. No case pays for a model run.
-- `core/launchers/product-skeleton/launcher.sh` — `[create]` — the owner-run command that gives a
-  product its skeleton once its foundation step has settled: resolves `<project>` and its
-  `Product path:` the way its siblings do, then reads the card's `Languages:` and `Package slug:`
-  and the product's `docs/SDD.md` § 3 parts table. **Not the fleet's archetype — this one spawns no
-  model at all.**
-  Every other launcher here builds a fixed `claude --bg` prompt behind an `--agent` seat; this one
-  is a copier — it copies the language tree(s) `core/templates/skeleton-templates/<language>/`
-  holds for each declared language (excluding that tree's own `README.md`, substituting every
-  `__PROJECT__` token in file content and path names with the card's `Package slug:`, or with the
-  unit's last path segment when the SDD's units table places the tree at a unit), creates one
-  directory per the SDD's parts-table row when the SDD has no units table, and
-  exits — no `--agent`, no `--permission-mode`, no completion watcher, no `--keep-awake`. It
-  **inspects nothing else it copies**: a tree carrying a placeholder-shaped token the launcher
-  cannot substitute is caught by `core/tools/test_skeleton_trees.py` at authoring time, not by the
-  launcher at the owner's copy time — the trees are ours, and a scan that runs where the copy
-  happens can only refuse something too late, having already had to guess which angle brackets and
-  braces were placeholders and which were code. A
-  language folder holding only its own `README.md` (`shell/`, today) is a declared absence and is
-  skipped and reported rather than copied or refused; a declared language with no folder at all is
-  fatal. It never overwrites a file or directory the product already has, and it places each
-  frame (a language root, a unit of the SDD's units table, or a language's product-level tree)
-  whole or not at all against what the product already holds: a frame with any of its files other
-  than a `.gitkeep` already in the product is reported as already built, and none of it is placed. Same bare-identity folder
-  name as its neighbours; invoked `<CORE>/launchers/product-skeleton/launcher.sh <project>
-  [--dry-run]` from the instance root. Built through `ad-hoc-implementation`, created 2026-09-02
-  under the bare-identity name — no relocation, so no provenance sentence.
-- `core/launchers/product-skeleton/test_product_skeleton.py` — `[create]` — its contract-test
-  suite, flat beside the launcher. Named for the identity rather than `test_launcher.py`, per the
-  uniqueness rule above. Builds its own fake project card, `docs/SDD.md` and skeleton-templates
-  tree per test, except the tests that read a real tree through the pin (the Rust tree by a card's
-  spelling, the Swift tree at a package unit) — the templates root the launcher reads is itself
-  overridable (`LAUNCH_PRODUCT_SKELETON_TEMPLATES_ROOT`), the one env-override seam this launcher
-  needs though it spawns no watcher to justify the pattern's usual reason. Pins the argument
-  contract, the path-shaped-positional refusal, the project/`Product path:` resolution, the three
-  before-anything-is-written refusals, `Package slug:` substitution in content and in a path name,
-  the three per-language outcomes, that a file the launcher does not understand is copied byte for
-  byte (a generic, HTML markup, a format-string brace escape), a tree's own `README.md` never
-  copied, the parts-table rows
-  becoming directories in the right places, the never-overwrite guard, `--dry-run`'s full listing
-  with every refusal still firing, and that no model is ever spawned.
 - `core/launchers/skill/launcher.sh` — `[create]` — the **general** launcher: one file for every skill
   that declares an unattended launch, naming none of them. Takes `<skill> [<argument>...]`, resolves
   the skill's directory through `core/tools/skill_path.py`, and reads that directory's `launcher.md`
@@ -1458,7 +1796,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   `**Agent:**`, because a grouped skill is hidden from a session at startup; a flat skill gains no
   flag there either. On the Claude path a grouped skill's group reaches the run through the pin's
   plugin instead ("Every launcher enters the pin first", above), and the launcher passes no group
-  `--add-dir` at all. `--provider hf` is the Claude run, aimed at Hugging Face's router, and it is refused before anything spawns when `~/.env` holds no non-empty `HF_TOKEN`. `--provider ollama` is the Claude run, aimed at the local Ollama server, and it is refused before anything spawns when that server does not answer. `--provider codex`
+  `--add-dir` at all. The change chain's plan step is the exception on both paths (THE PLAN STEP'S
+  SERVED SKILLS). `--provider hf` is the Claude run, aimed at Hugging Face's router, and it is refused before anything spawns when `~/.env` holds no non-empty `HF_TOKEN`. `--provider ollama` is the Claude run, aimed at the local Ollama server, and it is refused before anything spawns when that server does not answer. `--provider codex`
   is the first parallel provider path: it asks `<CORE>/tools/agent_run.py` to launch detached on the
   intelligence file's model and effort, and prepends
   explicit instructions to read the named agent and skill because Codex has no Claude-style
@@ -1496,10 +1835,7 @@ watcher path is the one a migration can get wrong without noticing; both still h
 
 ### Git-native hooks — commit-time enforcement via `core.hooksPath`
 
-`[create]` — git-native hooks that run on every commit-creating operation, whichever surface (a human,
-Codex, or Claude) runs `git commit`: a `commit-msg` hook that presence-checks the required commit
-trailers, and a `pre-commit` hook that blocks a commit whose staged content carries a written-forward
-violation, a test that reads the machine it runs on, or a line added to a record that names the machine committing. Distinct from the `.claude/hooks/` layer above: those are Claude Code harness hooks; these
+`[create]` — git-native hooks that run on every commit-creating operation, whichever surface (a human, Codex, or Claude) runs `git commit` or `git merge`: a `commit-msg` hook that presence-checks the required commit trailers, a `pre-commit` hook that blocks a commit whose staged content carries a written-forward violation, a test that reads the machine it runs on, a line added to a record that names the machine committing, a step back from the queue of unmoved modules, or a file of the server below `core/tools/kensai/`, and a `pre-merge-commit` hook that blocks a step back from that queue, or such a file of the server below `core/tools/kensai/`, in the commit a one-step `git merge` makes. Distinct from the `.claude/hooks/` layer above: those are Claude Code harness hooks; these
 are git's own. Audit enumerates these paths; Init auto-creation follows the same later-increment
 posture as the `.claude/` layer.
 
@@ -1509,12 +1845,13 @@ posture as the `.claude/` layer.
   that `core/`, whichever repository is committing.
 - `core/tools/verify_commit_msg.py` — the trailer checker the shim runs through the runner; enumerated
   in the shared-tools layer above (its home-of-record).
-- `core/githooks/pre-commit` — `[create]` — git-native hook shim (bash), beside `commit-msg`: self-locates core the same way, resolves the committing repo separately via `--show-toplevel` (the two roots differ whenever a satellite commits), and runs `core/tools/locked_python.sh` with `written_forward.py`, then `check_test_isolation.py`, then `check_record_privacy.py`, each in `--staged` mode; all three run, and any one refusing refuses the commit. Does not fire on a `--no-ff` merge — git invokes `pre-merge-commit` for that, and none is registered.
+- `core/githooks/pre-commit` — `[create]` — git-native hook shim (bash), beside `commit-msg`: self-locates core the same way, resolves the committing repo separately via `--show-toplevel` (the two roots differ whenever a satellite commits), and runs `core/tools/locked_python.sh` with `written_forward.py`, then `core/tools/testing/check_test_isolation.py`, then `check_record_privacy.py`, then `core/tools/kensai/entrypoints/check_unmoved_modules.py`, then `core/tools/kensai/entrypoints/check_server_marks.py`, each in `--staged` mode; all five run, and any one refusing refuses the commit. The fourth, the queue checker, holds the queue of unmoved modules, `core/tools/unmoved_modules.md`, to the commit: it refuses a module the queue misses, an entry, a count or a total that does not match the commit, more entries than the last commit's queue holds or an entry it lacks, and a listed module whose content a file the commit adds or changes carries off the queue, except the one carrier the queue's opening rules exempt. A listed module changed in place is not refused. The queue checker judges a commit only when the commit or the last commit holds the queue. The fifth, the server-mark check, refuses a file of the server below `core/tools/kensai/`, whether or not the commit adds or changes it; the marks it judges by are described in the entry for `core/tools/kensai/domain/server_marks.py` (§ Shared-tools layer). Git runs this hook on every commit `git commit` makes, the commit that concludes a two-step merge included, and not on the commit a one-step `git merge` makes, which meets `pre-merge-commit` instead.
 - `core/tools/written_forward.py` — the written-forward checker the shim runs through the runner;
   enumerated in the shared-tools layer above (its home-of-record).
-- `core/tools/check_test_isolation.py` — the test-isolation checker the shim runs through the
+- `core/tools/testing/check_test_isolation.py` — the test-isolation checker the shim runs through the
   runner; enumerated in the shared-tools layer above (its home-of-record).
 - `core/tools/check_record_privacy.py` — the record-privacy checker the shim runs through the runner; enumerated in the shared-tools layer above (its home-of-record).
+- `core/githooks/pre-merge-commit` — `[create]` — git-native hook shim (bash), beside `pre-commit`: self-locates core and resolves the committing repo the same way, and runs `core/tools/locked_python.sh` with `core/tools/kensai/entrypoints/check_unmoved_modules.py`, the queue checker, then with `core/tools/kensai/entrypoints/check_server_marks.py`, the server-mark check, each in `--staged` mode. It runs none of `pre-commit`'s other three checkers and uses no `exec`: both run whatever the other answers, and it exits 1 if either refused. The server-mark check refuses a file of the server below `core/tools/kensai/`. Git runs it before the commit of every `git merge` that commits by itself, the one-step merge `core/tools/commit_builder.py merge` makes with no `--bump` among them, and not for `git merge --no-commit`. A refusal stops the merge's commit and leaves the merge in progress. The commit that concludes a two-step merge meets `pre-commit` instead. The queue checker judges a merge only when its commit or the last commit holds the queue. `commit-msg` also runs at every merge, the one-step merge and the commit that concludes a two-step merge alike, and checks the merge's trailers, in a repository that holds the queue and in one that holds none, a satellite whose `core.hooksPath` routes here included.
 
 > **Wired by `resolve_core.py`, because the clone cannot carry it.** `core.hooksPath` is **local,
 > untracked** git config, so no clone brings it and until it is set the hook is inert — a commit with no
@@ -1611,8 +1948,23 @@ its own § *What does not live here* sanctions. Which shapes exist and how the s
 
 `[create]` — the **fat authoring prompts** the thin definition skills read on demand. **A prompt lives
 beside the skill that reads it**, as that skill's `prompts/rich.md` (a thin judgment prompt beside it is
-`prompts/thin.md`, as `seed-pick`'s is). **`core/prompts/` holds only what no single skill owns** —
+`prompts/thin.md`, as `seed-pick`'s is). **A skill's `prompts/` may instead hold one prompt per phase,
+read by phase**, as `development-implementation`'s does: its `SKILL.md` states which phase prompt is
+read when, and a run reads only the prompts of the phases it enters. The rule that shape meets is
+`authoring_layers.md` § *The carriers*, **The skill and its prompt**.
+**`core/prompts/` holds only what no single skill owns** —
 a prompt more than one skill reads, or one a seat's session or a launcher reads with no skill above it.
+**One exception, the owner's call of 2026-12-01: a prompt that only skills of one seat read, where the
+journey server serves those skills together, lives in the skill that owns it.** Each other skill of
+that seat names it by a path relative to its own folder, through the parent folder the skills share,
+such as `../development-plan/prompts/plan.md` from `ad-hoc-plan`. That path resolves wherever the
+seat's skills are read, because the copy the agent runner fetches from the journey server, the
+repository and a pin each hold a seat's skills side by side, one folder per skill. A skill of another
+seat sits in another group, so it names the prompt through `<CORE>` instead, as
+`development-design`'s `SKILL.md` and `development-implementation`'s `prompts/build.md` cite
+`<CORE>/../skills/tech-lead/.claude/skills/development-plan/prompts/plan.md`. A prompt under `core/prompts/` sits in no skill
+folder, so the journey server does not serve it. The Tech Lead's planning body is the prompt this
+exception was made for.
 The move into the skills was the owner's call, 2026-10-04. Each definition
 skill is a thin orchestrator that **points at** its prompt, and the prompt **owns the authoring
 doctrine** — so a content fix lands in the prompt, never in the skill (the shipped `product-prd` /
@@ -1688,6 +2040,7 @@ and returns nothing today. Stated
   `stations-blind-review`: what a fresh run reads and what it must not, the map from every ruling to
   the bar that proves it, the five findings, and the review's shape. The PM's fourth lens, and it sits
   between `stations-from-seed`'s and the first station.
+- `skills/product-owner/.claude/skills/change-blind-review/prompts/rich.md` — Product Owner blind-read lens, read by `change-blind-review`: what a fresh run reads and what it must not, the map from every part of the request and every requirement a record places on the change to the spec's words that carry it, the three finding kinds every review carries, how a finding quotes, and the review's shape. It reads a change spec the way `stations-blind-review`'s lens reads a route.
 - `skills/principal-architect/.claude/skills/product-architecture/prompts/rich.md` — Principal Architect recording-and-binding
   lens, read by `product-architecture`: the inputs and their authority order, the three surfaces the SDD
   surfaces a decision on, the three significance gates, the ownership test, the constraint bar and its
@@ -1719,12 +2072,14 @@ seed tests of `core/roles/loaders/principal_pm_global.md` nor the seed shape of
   idea cut only: one seed unless the idea's own words name more, a routing seed only when the owner asks for one,
   and no input from a `drop/` folder, a revert or a dropped attempt as grounding or a proof subject. It sits
   beside the skill rather than in the shared lens because `seeds-from-product-docs` reads that lens too.
-- `core/prompts/tech_lead_create_tl_instruction.md` — the Tech Lead's planning body, read by
-  `development-plan` and `ad-hoc-plan`: how a `tl_instruction.md` is reviewed, cut into tasks,
+- `skills/tech-lead/.claude/skills/development-plan/prompts/plan.md` — the Tech Lead's planning body,
+  read by `development-plan` and by `ad-hoc-plan`, which reads it at
+  `../development-plan/prompts/plan.md`: how a `tl_instruction.md` is reviewed, cut into tasks,
   written and committed once the change's spec and design are in its worktree. The two skills differ
   in how they reach that point — the pipeline's spec and design, or stubs `ad-hoc-plan` writes from a
-  brief — and in nothing they plan by. The plan's shape stays `development-plan`'s
-  `references/tl_instruction_template.md`.
+  brief — and in nothing they plan by. It lives in `development-plan` rather than in `core/prompts/`
+  under this section's one exception, so the journey server serves it with that skill. The plan's
+  shape stays `development-plan`'s `references/tl_instruction_template.md`.
 - `core/prompts/senior_engineer_repair_dependencies.md` — the Senior Engineer's rules for answering a
   product's dependency advisories: the edge of a repair, the audit the NFDR names, the owner's repair
   rulings quoted word for word, the one answer each advisory takes, the exception record and its upkeep
@@ -1737,7 +2092,7 @@ seed tests of `core/roles/loaders/principal_pm_global.md` nor the seed shape of
 - `skills/qa/.claude/skills/red-behaviour/prompts/rich.md` — QA's scenario lens: the three scenario rules, how the way in is read from the product's NFDR and the four cases in which none is recorded, and the closing message. Read by `red-behaviour`.
 - `core/prompts/ratify_skill.md` — skill-ratification lens.
 - `skills/companion/.claude/skills/companion-self-answer/prompts/rich.md` — the answering lens, read by `companion-self-answer`: the
-  four checks in order with check 1 gating the rest, the six verdicts each carrying its *why*, and the
+  four checks in order, with check 1 deciding where each answer goes and gating none of the others, the six verdicts each carrying its *why*, and the
   rule that a verdict the run needs and cannot name is reported rather than forced into the nearest
   word. Like `ratify_skill.md` it serves a judgment rather than a seat: its launcher resolves the
   posture per run from the companion being answered. It creates no document either: it decides, and
@@ -1953,13 +2308,13 @@ Product changelog (`core/templates/product-templates/`, model-read — authored 
   a user of a fresh clone*.
 
 Product skeleton trees (`core/templates/skeleton-templates/`) — **script-facing**, copied wholesale
-(never read by a model) by `core/launchers/product-skeleton/launcher.sh`, matching
+(never read by a model) by `core/tools/kensai/entrypoints/product-skeleton/launcher.sh`, matching
 `core/templates/README.md`'s consumer split: `__PROJECT__` is the one substitution token, and each
 tree's own `README.md` documents it for a reader of this repo and is excluded from the copy. One
 folder per language a project card's `Languages:` may declare — the six language answers this
-manifest owes are `javascript/`, `python/`, `rust/`, `swift/` and `typescript/`, each a real tree, and
-`shell/`, which holds **only its own `README.md`** — a declared absence, not an unwritten tree, and
-the launcher skips it (reporting the skip) rather than copying it or refusing the run over it.
+manifest owes are `javascript/`, `python/`, `rust/`, `shell/`, `swift/` and `typescript/`, each a real tree.
+The launcher skips a language folder holding only its own `README.md`, reporting the skip, rather than copying
+it or refusing the run over it.
 
 Behave starter (`core/templates/behave-starter/`) — **script-facing**, one folder a product
 receives whole, as `.behave` directly under the product folder, every file at the same relative path
@@ -2121,7 +2476,7 @@ folder** in the canonical instance:
     `spawn_satellite.py` from `templates/instance_setup_seed_template.md`. The one idea setup
     authors, so a new instance's seedbed is never empty. A **recommendation** — the owner may edit or
     delete it, so its absence in an existing instance is not a gap. Its items are walked by running
-    the skill and ticking the item; **no station is opened**, unlike a project's setup seed (§2).
+    the skill and ticking the item. **No station is opened.** A project's setup seed (§2) opens none either. The definition chain ticks its lines from what is on disk (`setting_up_a_project.md` § Then the journey).
   - `system/nemawashi/<seed>.md` — any other seed (`<seed>` = `<YYYY-MM-DD>_<slug>`) — `[user]`.
   - `system/nemawashi/unpicked/` — the candidate pool, holding any number at any time — `[create]` (directory stub).
   - `system/nemawashi/trail/` — seeds that **ripened into work** moved here — `[create]` (directory stub).
@@ -2266,10 +2621,17 @@ the definition chain a project starts with, stamped rather than hand-written.
       (pipeline-authored, never created by setup). Holds the change arc, in order:
       `change_request.md` → `change_spec.md` → `change_design.md` → `tl_instruction.md` →
       `change_text.md` → `flow_findings/` → code → `changelog-report.md` → `code-integrity-report.md` →
-      `security-report.md`.
+      `security-report.md`. A Tobiishi whose `change_design.md` reads `**Needs a plan:** no` holds the same arc less `tl_instruction.md`, because the chain passed its plan step.
+      A Tobiishi on the small lane, whose `change_request.md` reads `**Lane:** small`, holds a shorter arc:
+      `change_request.md` → code → `changelog-report.md` → `code-integrity-report.md` →
+      `security-report.md`. A Tobiishi relabelled full keeps the small run's `changelog-report.md` and
+      `code-integrity-report.md` under `small_lane/` in its folder, beside the full lane's arc. A sealed
+      small Tobiishi's `trail/<key>/` also holds `files_and_lines.md`, the files and lines it touched.
       A change planned by `ad-hoc-plan` from a brief also holds `ad_hoc_plan_brief.md`, its input,
       beside `change_request.md`, and an `ad-hoc-plan` run leaves `ad_hoc_plan_report.md` there,
       save the three stops its `SKILL.md` § *The run's report* names.
+      A change folder may also hold `spec-review.md`, a fresh run's blind read of its `change_spec.md`, written and committed by `change-blind-review`.
+      Once `development-specs`'s fold run has folded that review, the folder's `change_spec.md` carries a `**Review folded:**` line in its head, naming the review, and a last section, `## Review fold`, with one line for each of the review's findings.
     - `journey/tobiishi/trail/` — crossed stones: sealed Tobiishi moved here on seal — `[create]`
       (directory stub).
     - `journey/tobiishi/drop/` — Tobiishi dropped **unsealed** by `tobiishi-drop`, whole and unedited.
@@ -2530,8 +2892,26 @@ project to files under another project's path therefore names the project it was
 
 **Changes to the root files a fresh clone gets are logged in `core/tools/CHANGELOG.md`.** Those files
 sit at the root of the instance: `pyproject.toml`, `uv.lock`, `.python-version`, `AGENTS.md`,
-`CLAUDE.md`, `Containerfile`, `.gitignore`, `.env.example`, `.providers.toml.example` and
-`.telemetry.env`.
+`CLAUDE.md`, `Containerfile`, `.gitignore`, `.gitattributes`, `.env.example`,
+`.providers.toml.example` and `.telemetry.env`.
+
+**Every changelog merges by union.** Every instance holds a root `.gitattributes` with one rule,
+`CHANGELOG.md merge=union`. Where a branch and `main` both add entries at the same place, a merge
+then keeps both sides' entries. It does not stop on a conflict, so a seal taking `main`'s advance
+does not halt there.
+
+**A product that is its own repository holds the rule in its own `.gitattributes`.** The instance
+root's file covers every product inside the instance's repository, and it reaches no further,
+because git reads attributes only from the repository a file belongs to. So
+`core/tools/kensai/entrypoints/product-skeleton/launcher.sh` gives the root `.gitattributes` of a
+product that is the top of a repository of its own the same rule, `CHANGELOG.md merge=union`, on
+every real run that it does not refuse. It keeps the product's own lines whole and first. It gives
+a product inside the instance none, because the instance root's file already covers it.
+
+**Union keeps both sides of a conflicting place, whatever they hold.** Where one side rewords or
+moves an entry beside the other side's addition, both versions stay, and the entry stands twice.
+Where one side removes such an entry, the entry comes back. So a change that rewords, moves or
+removes entries reads its changelog after taking `main`'s advance, and deletes what union kept.
 
 **A change a clone must act on to keep working goes under `### Upgrading`.** After such a change, the
 clone has to install something, re-run something or type something differently. The entry says what
@@ -2786,3 +3166,4 @@ These are **paths that are referenced from inside template-owned files but never
 | `<CORE>/launchers/chain-product/launcher.sh` | `<CORE>/launchers/product-docs/launcher.sh` |
 | `<CORE>/launchers/chain-agari/launcher.sh` | `<CORE>/launchers/prd-and-finish-line/launcher.sh` |
 | `<CORE>/launchers/prd-and-dod/launcher.sh` | `<CORE>/launchers/prd-and-finish-line/launcher.sh` |
+| `<CORE>/doctrine/engineering/testing_python.md` | `<CORE>/doctrine/engineering/languages/python/testing.md` |

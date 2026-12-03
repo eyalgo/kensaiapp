@@ -1,5 +1,5 @@
 ---
-version: "1.22.0"
+version: "1.25.0"
 ---
 
 # Stamping scope — dispositions and drift criteria
@@ -86,7 +86,8 @@ files).
 ### `system/projects/<name>/project.md`
 Required field: `Product path:` (the project→product binding). Drift: `Product path:` absent. The other
 fields (`Source material`, `Type`, `Definition`, `Manages`, `Execution type`, `Package slug`,
-`Test command`, `Behave`, `Setup command`, `Dependencies command`, `Languages`, `Parallelism`) are
+`Unit-tier command`, `Test command`, `Behave`, `Setup command`, `Dependencies command`, `Languages`,
+`Language roots`, `Parallelism`) are
 **not** drift-checked.
 
 ### Instance + per-project doctrine files (`[create]`, stamped verbatim from templates)
@@ -105,6 +106,11 @@ Drift: any unsubstituted placeholder still present — `<project>`, `<image-name
 **`.claude/` is tracked normally** — there is **no `.claude/*` blanket-ignore and no `!.claude/...` whitelist**. The single Claude Code entry is `.claude/settings.local.json` (machine-local overrides only).
 Drift: the `.claude/settings.local.json` ignore line missing. Additionally, flag a **legacy `.claude/*` blanket-ignore** (with its `!.claude/...` whitelist lines) if still present.
 Fix: append the `.claude/settings.local.json` line if missing. **Removing the legacy blanket is report-only** — `[special]` is append-only; the audit flags the stale blanket but Product performs the removal.
+
+### `.gitattributes` — changelogs merge by union (`[create]`)
+One line, `CHANGELOG.md merge=union`, after a leading comment naming its owner,
+`kensaiapp_structure.md` § *The changelog*. `[create]` — created on Init if missing.
+Drift: the file present without that line. Fix: append the line.
 
 ### `.claude/settings.json` — project Claude Code config (`[create]`, drift report-only)
 Committed project config: the hooks wiring, and nothing else. Permissions and the `worktree` setting go in `.claude/settings.local.json`. `[create]` — created on Init if missing, **never auto-overwritten**. A satellite's is the exception: `link_satellite.py` writes it from its host's. Drift is **report-only**:

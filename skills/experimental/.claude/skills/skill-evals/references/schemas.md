@@ -345,6 +345,20 @@ every `project.md` as a change the run made.
 
 ---
 
+## answer.md
+
+Written by the executor of an answer-only run, one per configuration. Located at `<eval-name>/{with_skill|without_skill}/outputs/answer.md`.
+
+A run is answer-only when its task asks for the run's own reply, such as a decision, and requests no file. The workflow's executor and grader prompts call such a run a reply-only task. A task that requests a file, in `outputs/` or at a location the skill resolves, is file-producing, even when the run writes no file. No `answer.md` is asked of a file-producing run.
+
+`answer.md` holds the run's complete answer, verbatim and unabridged. A summary of the work does not stand in for it. Every run, answer-only or file-producing, also writes `outputs/transcript.md`, the log of what it did and the decisions it made.
+
+Both grading tiers, structural and nuanced, grade each assertion of an answer-only run on `answer.md`, read whole. An assertion that names another file of the run's outputs, such as `transcript.md`, is graded on that file alone. A missing, empty or unreadable `answer.md` fails every assertion graded on it. `transcript.md` is never read in its place, even where the transcript quotes the answer.
+
+The agent that writes fixes in the `eval-fix` workflow (`.claude/workflows/eval-fix.js`) reads `answer.md` for every assertion of an answer-only run that failed in either configuration. The viewer shows `answer.md`, with its full text, as the run's output, and keeps `transcript.md` out of the output list. When the viewer is launched with the previous iteration's workspace, it also shows that iteration's output files for the same run.
+
+---
+
 ## run_delta.json
 
 Output from `harvest_run.py`, one per configuration. Located at

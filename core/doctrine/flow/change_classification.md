@@ -1,5 +1,5 @@
 ---
-version: "2.2.2"
+version: "3.0.0"
 ---
 
 # Change classification — two axes
@@ -61,17 +61,17 @@ the same mechanism serves a preserving bug, refactor, or nfdr change.
 |---|---|---|
 | `development-specs` | mint new CP-rules | pin a **characterization contract** (existing behaviour as the locked invariant); new halt `behaviour-delta-detected` if drafting reveals behaviour actually changes |
 | `development-design` | new interfaces + test additions | **structural target** + interface-invariance constraint; §5 becomes test-*continuity*: no tests for *new* behaviour (there is none), but **adding characterization tests that pin existing behaviour is encouraged** — they tighten the regression fence without changing behaviour |
-| `development-plan` | behaviour tasks | move/structural tasks; `#### Invariant gate` ("full existing suite green; public imports identical") instead of `#### Behaviours to verify` |
-| `development-implementation` | TDD red → green | **TDD under green** — the existing suite is the guardrail; baseline green → change → green; **no red phase**. The one exception: tests `change_spec.md` names as red before the change, because it repairs what they check, may be red at baseline and must be green after |
+| `development-plan` | behaviour tasks | move/structural tasks; `#### Invariant gate` ("existing tests green, by a run narrower than the whole suite; public imports identical") instead of `#### Behaviours to verify` |
+| `development-implementation` | TDD red → green | **TDD under green** — the existing tests are the guardrail, run narrower than the whole suite at each task, and the close runs the whole suite once; baseline green → change → green; **no red phase**. The one exception: tests `change_spec.md` names as red before the change, because it repairs what they check, may be red at baseline and must be green after |
 
 ### A product with no code
 
 The table above assumes code: an import surface, a test suite, modules to move. A product made only
-of documents has none of these. Its card reads `Test command: none` (`development_flow.md`), it
-declares `Suite: none`, and its contract is what its documents state. A preserving change rewords,
-reorders, splits or moves that text and leaves every statement true. Each stage keeps its preserving
-shape and swaps code for documents, using its own `*.preserving_docs.md` template, or for the plan,
-its template's docs block.
+of documents has none of these. Its card reads `Test command: none` (`development_flow.md`),
+the close passes the suite part of its work for it, and its contract is what its documents state.
+A preserving change rewords, reorders, splits or moves that text and leaves every statement true.
+Each stage keeps its preserving shape and swaps code for documents, using its own
+`*.preserving_docs.md` template, or for the plan, its template's docs block.
 
 **An invariant is one statement, with two places.** It is quoted as the documents state it now, with
 the document and section it stands in before the change, and the document and section it will stand
@@ -114,9 +114,9 @@ listed under *Records this change makes false* and carried as owed, as it is for
 | `development-specs` | `## Invariants` lists every statement the change touches, each with its two places. They come from the request and the documents' own words, never from a reading of what the text might imply. `## Structural Goal` names the arrangement the change makes. `behaviour-delta-detected` fires on any statement the change would drop, weaken or add |
 | `development-design` | The blast radius lists every document touched or citing a moved statement's old place, by the four statuses of `change_design_template.preserving_docs.md`, except a product record that cites it, which goes under *Records this change makes false* and stays owed. The Layout Plan confirms or settles each invariant's after-place where the spec left a section open. §4 Code Strategy is `None — no code`. Test continuity is `No suite — each invariant is checked by reading`. The cold read asks whether every invariant is placed, whether any is stated twice, and whether anything new is stated. A "yes" to the last is a STOP for reclassification, as a changed signature is for code |
 | `development-plan` | A task covers every document a moved statement leaves or enters, so no commit leaves a statement stated nowhere or twice. A reword confined to one document is a task of its own. `#### Invariant gate` lists the task's invariants, each with its before-place and after-place check. A check is a reading, or a `git grep` listing as the paragraph above sets out. The `#### Implement` body still ends in `No new tests — TDD under green` |
-| `development-implementation` | The preserving lane with checks instead of a suite run. Baseline: every invariant holds at its before-place. If one does not, the documents are not what the spec described, and the run halts as on an unexpected red at baseline. Then the edit. After: every invariant holds at its after-place and nowhere else. If one does not, that is the reclassification event, and the run halts as it would on a test gone red. Each invariant's quoted text before and after the edit goes in `Developer Review Notes`, which are never omitted on this path. `Suite: none` |
+| `development-implementation` | The preserving lane with checks instead of a suite run. Baseline: every invariant holds at its before-place. If one does not, the documents are not what the spec described, and the run halts as on an unexpected red at baseline. Then the edit. After: every invariant holds at its after-place and nowhere else. If one does not, that is the reclassification event, and the run halts as it would on a test gone red. Each invariant's quoted text before and after the edit goes in `Developer Review Notes`, which are never omitted on this path. |
 | `development-code-integrity` | No test to write and no suite to run. The report re-checks each invariant against the branch and is committed on its own (that skill's *How the tests get run*, in Step 2) |
-| `tobiishi-seal` | On the one-repo path, after taking `main`'s advance, the seal re-runs every after-check that is a command, in its between-two-commits form. The before-checks are meant to fail by then. A reading-only check is not re-run. A failing command halts the seal as a failing suite would. A product in its own repo takes no advance at the seal, so code-integrity's re-check is its last |
+| `tobiishi-seal` | On the one-repo path, after taking `main`'s advance, the seal re-runs every after-check that is a command, in its between-two-commits form. The before-checks are meant to fail by then. A reading-only check is not re-run. A failing command halts the seal `deliver-precondition-failed`. A product in its own repo takes no advance at the seal, so code-integrity's re-check is its last |
 
 ---
 
@@ -127,7 +127,7 @@ listed under *Records this change makes false* and carried as owed, as it is for
 - **`refactor`** — always `preserving`, always elective (restructure code that is *already correct*). Distinct from the constant green→refactor step inside per-task TDD; this is a *pipeline-level* refactor of already-landed code.
 - **`nfdr`** — a non-functional change (dependency/library swap, observability, build/tooling), **either** behaviour value. It is `preserving` where the toolchain moves under unchanged observable behaviour, and `changing` where the change alters what an enforcement command reports — a check that gains a rule, or a rule identifier that moves, is a new observable even though no product behaviour moved. Source-of-truth is `nfdr.md`.
 
-A product's first skeleton is not a change and takes no category: `<CORE>/launchers/product-skeleton/`
+A product's first skeleton is not a change and takes no category: `<CORE>/tools/kensai/entrypoints/product-skeleton/`
 stamps it before the pipeline runs. The `greenfield-skeleton` category that stood here, with the
 behaviour axis N/A, was retired on 2026-09-11 — the owner's call — so every change carries both labels.
 

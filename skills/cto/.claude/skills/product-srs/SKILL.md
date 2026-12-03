@@ -4,7 +4,7 @@ description: CTO-posture skill that authors a project's SRS — the technical so
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "4.9.0"
+  version: "4.11.0"
   created: "2026-07-10"
   category: product-definition
   tags: srs, cto, product-definition, technical-source-of-truth, upstream-chain
@@ -37,6 +37,12 @@ well as in an interactive `cto:` session.
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cto`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CTO role required.** If invoked outside CTO posture (neither a `cto:` session nor the `cto`
 subagent), stop and say: *"product-srs requires CTO posture. Switch? (Open a session with the
@@ -225,7 +231,10 @@ this run — a halt between Step 2 and Step 3 included — ever leaves an empty 
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
 its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject/body, the
-directional). The builder stages, derives `Role:`, and lays the whole trailer block; this step
+directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:`, and lays the whole
+trailer block; this step
 never hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the
 directional *shape*. What follows is only the values product-srs feeds it.
 
@@ -253,7 +262,8 @@ instance-relative path when `<repo>` is `.`).
 
 **Actor:** `--actor cto --skill product-srs` when running as the `cto` agent (the usual path —
 the subagent, or a `--bg` run launched `--agent cto`); from an interactive `cto:` session with no
-agent named, `--role CTO --skill product-srs` instead. Both derive `Role: CTO`; why `--skill` is
+agent named, `--role CTO --skill product-srs` instead. Both derive `Role: CTO`, and either one goes
+with `--reasoning-effort`, as above; why `--skill` is
 explicit is the recipe's to say. Subject/body, the directional, and the surface / co-author
 trailers are the recipe's variables — fill them per the recipe, not from an example copied here.
 

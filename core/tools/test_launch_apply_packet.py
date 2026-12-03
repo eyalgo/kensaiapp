@@ -39,7 +39,7 @@ from test_support_python3_stub import python3_calls_outside_uv, python3_that_onl
 
 _SCRIPT = Path(__file__).resolve().parent / "launch-apply-packet.sh"
 _TOOLS_DIR = Path(__file__).resolve().parent
-_PIN_TOOLS = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py",
+_PIN_TOOLS = ("pin.py", "pin_run.sh", "locked_python.sh", "agent_run.py", "model_assignment.py", "task_context.py", "seat.py",
                "env_file.py", "hook_wiring.py")
 # The provider reader, the one file it reads, and the two modules the reader imports: the launcher
 # asks the reader for its `launch-apply-packet` entry before it looks at the packet.

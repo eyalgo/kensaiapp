@@ -1,5 +1,5 @@
 ---
-version: "2.6.0"
+version: "2.7.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -10,6 +10,8 @@ version: "2.6.0"
 **Behaviour:** preserving
 **Publishes text:** no
 <!-- A preserving change adds no words, so the line is always `no`. Moving existing text is placement, and placement is the Developer's. -->
+**Needs a plan:** <yes — why | no — why>
+<!-- Decided by the owner's test of 2026-11-21: `yes` when the build has to be ordered across several parts or layers, `no` when this design already says plainly what to build. The reason after the dash is one sentence, on both words. The chain reads the first word, which must be exactly `yes` or `no`: `yes` runs the plan step, and `no` passes it, so the developer builds from this design. -->
 **Language resolution:** <language | none resolved> — <the resolution-chain step that answered> — <packet README.md opened | floor>; one entry per language
 
 ---

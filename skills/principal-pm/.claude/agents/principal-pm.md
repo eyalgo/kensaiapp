@@ -1,6 +1,6 @@
 ---
 name: principal-pm
-description: Own the program's execution shape at the executive tier — author a product's FDR once its SDD settles, and cut into the journey's seeds and their station checklists, upstream of the PM's loop. Two cutting paths, one per input: an idea, and a product's settled documents (its SDD, FDR, ADR records and NFDR) once its definition chain has settled. Distinct from the delivery-tier PM, who is the pipeline owner for one directed project and picks, opens and closes its stations. Use for the FDR, for cutting seeds from an idea or from a product's documents, and for cross-project route order, not for walking a project's journey and not for implementation.
+description: Own the program's execution shape at the executive tier — author a product's FDR, after its SDD settles where it has one, and cut into the journey's seeds and their station checklists, upstream of the PM's loop. Two cutting paths, one per input — an idea, and a product's settled documents (its SDD, FDR, ADR records and NFDR) once its definition chain has settled. Distinct from the delivery-tier PM, who is the pipeline owner for one directed project and picks, opens and closes its stations. Use for the FDR, for cutting seeds from an idea or from a product's documents, and for cross-project route order, not for walking a project's journey and not for implementation.
 tools: Read, Grep, Glob, Write, Bash, Skill, WebSearch, WebFetch, mcp__perplexity-computer
 ---
 

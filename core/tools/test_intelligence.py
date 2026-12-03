@@ -260,7 +260,7 @@ _OPUS, _SONNET, _FABLE = "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5
 _HAIKU = "claude-haiku-5-5"
 HIGH, MEDIUM, LOW = agent_run.Effort.HIGH, agent_run.Effort.MEDIUM, agent_run.Effort.LOW
 
-# The 29 chain skills that carry `intelligence/claude.md`, with the values CP-171 states —
+# The 31 chain skills that carry `intelligence/claude.md`, with the values CP-171 states —
 # written out, never derived. nemawashi-retire departs from CP-171: Haiku, the owner's call of
 # 2026-10-16.
 _CLAUDE_INTELLIGENCE = {
@@ -282,20 +282,22 @@ _CLAUDE_INTELLIGENCE = {
     "development-plan": (_SONNET, MEDIUM),
     "development-content": (_OPUS, HIGH),
     "development-audit": (_SONNET, MEDIUM),
-    "tobiishi-open": (_SONNET, MEDIUM),
+    "tobiishi-open": (_OPUS, MEDIUM),
     "tobiishi-seal": (_SONNET, MEDIUM),
     "shukuba-open": (_SONNET, MEDIUM),
     "seed-pick": (_SONNET, MEDIUM),
     "seeds-from-product-docs": (_SONNET, MEDIUM),
     "stations-from-seed": (_SONNET, MEDIUM),
+    "stations-blind-review": (_OPUS, HIGH),
     "nemawashi-retire": (_HAIKU, LOW),
     "shukuba-retire": (_SONNET, LOW),
     "changelog-line": (_OPUS, MEDIUM),
     "product-sdd": (_FABLE, HIGH),
     "red-behaviour": (_OPUS, HIGH),
+    "change-blind-review": (_OPUS, HIGH),
 }
 
-# The 30 skills the chains launch: the 29 above, plus the one that carries no folder.
+# The 32 skills the chains launch: the 31 above, plus the one that carries no folder.
 _CHAIN_LAUNCHED = frozenset(_CLAUDE_INTELLIGENCE) | {"companion-self-answer"}
 
 # The skills outside the chains that carry a folder, which `skill_intelligence.md` § *Scope*
@@ -307,7 +309,6 @@ _OUT_OF_CHAIN_INTELLIGENCE = {
     "first-what-left": (_OPUS, HIGH),
     "ad-hoc-plan": (_OPUS, MEDIUM),
     "dependency-repair": (_HAIKU, MEDIUM),
-    "stations-blind-review": (_OPUS, HIGH),
 }
 
 
@@ -328,10 +329,12 @@ def _engine_launched_skills() -> set[str]:
     return documents | steps | kinds | {"companion-self-answer"}
 
 
-def test_the_chain_launched_set_is_the_thirty_skills():
+def test_the_chain_launched_set_is_the_thirty_two_skills():
     derived = _engine_launched_skills()
 
-    assert len(_CHAIN_LAUNCHED) == 30
+    assert len(_CHAIN_LAUNCHED) == 32
+    assert "stations-blind-review" in derived
+    assert "change-blind-review" in derived
     assert "red-behaviour" in derived
     assert "red-behaviour" not in _OUT_OF_CHAIN_INTELLIGENCE
     assert "changelog-line" in derived
@@ -394,6 +397,16 @@ def test_each_chain_skill_carries_its_claude_intelligence():
         read[name] = (found.model, found.effort)
 
     assert read == _CLAUDE_INTELLIGENCE
+
+
+@pytest.mark.parametrize("provider", ["claude", "codex", "gemini", "ollama"])
+def test_the_review_skill_carries_the_spec_skills_model_and_effort_per_provider(provider):
+    namesake = intelligence.read(_skill_dir("development-specs"), provider)
+
+    found = intelligence.read(_skill_dir("change-blind-review"), provider)
+
+    assert found is not None and found.model
+    assert (found.model, found.effort) == (namesake.model, namesake.effort)
 
 
 def test_product_sdd_declares_one_claude_run():

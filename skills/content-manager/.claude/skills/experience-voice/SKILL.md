@@ -4,7 +4,7 @@ description: Content-Manager-posture skill that authors a kensaiapp instance's v
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.8.0"
+  version: "1.10.0"
   created: "2026-08-12"
   category: instance-setup
   tags: experience-layer, instance-setup, content-manager, voice, ordered-pair
@@ -50,6 +50,12 @@ carries — met by how an entry is worded, never by passing anything.
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" content-manager`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Content Manager role required.** If invoked outside Content Manager posture (neither a
 `content-manager:` session nor the `content-manager` subagent), stop and say: *"experience-voice
@@ -250,7 +256,9 @@ next intake. A companion with no slot filled is not consumed — no trail cycle,
 ### Step 3 — Commit through the builder
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply
-its variables. The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+its variables. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+The builder stages, derives `Role:`, and lays the whole trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional
 *shape*. What follows is only the values this skill feeds it.
 
@@ -277,7 +285,8 @@ changed neither document, and has nothing to stage, make no file change at all. 
 
 **Actor:** `--actor content-manager --skill experience-voice` when running as the `content-manager`
 agent; from an interactive `content-manager:` session with no agent named, `--role "Content Manager"
---skill experience-voice` instead. Both derive `Role: Content Manager`.
+--skill experience-voice` instead. Both derive `Role: Content Manager`, and either one goes with
+`--reasoning-effort`, as above.
 
 **Provenance:** `--prompt experience-voice/rich` on every commit this skill builds.
 Step 2 authored against that prompt, and the flag is what records it; omitting it positively records

@@ -50,6 +50,7 @@ class Seat:
     skill: str
     path: Path
     text: str
+    section_text: str
 
 
 def _collapse(text: str) -> str:
@@ -63,8 +64,20 @@ def _seats() -> list[Seat]:
             continue
         found = sorted(_REPO.glob(f"skills/*/.claude/skills/{step.skill}/SKILL.md"))
         assert len(found) == 1, f"{step.skill}: {found}"
-        seats.append(Seat(step.id, step.skill, found[0], _collapse(found[0].read_text("utf-8"))))
+        seats.append(_seat(step.id, step.skill, found[0]))
     return seats
+
+
+def _seat(step_id: str, skill: str, path: Path) -> Seat:
+    """The seat's section sits in one file among its `SKILL.md` and its prompts. A seat whose
+    section sits in a prompt has all of them as its text, so a whole-skill check misses none."""
+    files = [path, *sorted((path.parent / "prompts").glob("*.md"))]
+    headed = [file for file in files
+              if re.search(rf"^#{{3,4}} {re.escape(_SECTION)}$", file.read_text("utf-8"), re.M)]
+    assert len(headed) == 1, f"{skill}: {_SECTION} is headed in {headed}"
+    read = [path] if headed[0] == path else files
+    text = " ".join(_collapse(file.read_text("utf-8")) for file in read)
+    return Seat(step_id, skill, path, text, _collapse(headed[0].read_text("utf-8")))
 
 
 _SEATS = _seats()
@@ -74,7 +87,7 @@ _EACH_SEAT = pytest.mark.parametrize("seat", _SEATS, ids=[seat.step_id for seat 
 def _section(seat: Seat) -> str:
     """The seat's own section on asking, up to the next heading of its level or above."""
     heading = rf"#{{3,4}} {re.escape(_SECTION)} "
-    match = re.search(heading + r"(.*?)(?= #{2,4} |$)", seat.text)
+    match = re.search(heading + r"(.*?)(?= #{2,4} |$)", seat.section_text)
     assert match, f"{seat.skill} has no section {_SECTION}"
     return match.group(1)
 
@@ -155,7 +168,7 @@ def test_the_asking_run_ends_at_the_ask_with_no_commit_after_it_and_no_halt_repo
 def test_the_asking_run_is_named_among_the_ways_each_seat_ends():
     implementation = next(seat for seat in _SEATS if seat.step_id == "implementation")
     design = next(seat for seat in _SEATS if seat.step_id == "design")
-    workflow_three = re.search(r"3\. Close — (.*?) ### Step 1 ", implementation.text)
+    workflow_three = re.search(r"3\. Close — (.*?) #{2,4} ", implementation.text)
     signal = re.search(r'Signal: \*\*"change_design: clean\."\*\*(.*?)(?= #{2,4} |$)', design.text)
 
     assert workflow_three and "leave an ask of QA's step and end" in workflow_three.group(1)
@@ -177,8 +190,12 @@ def _developer() -> Seat:
     return next(seat for seat in _SEATS if seat.step_id == "implementation")
 
 
+def _developer_prompt(name: str) -> str:
+    return _collapse((_developer().path.parent / "prompts" / name).read_text("utf-8"))
+
+
 def test_the_developers_skill_says_the_plan_before_the_ask_stands():
-    section = _section(_developer())
+    section = _developer_prompt("review.md")
 
     assert "A plan written before the ask stands" in section
     assert "works from the same `tl_instruction.md`, from its first unfinished task" in section
@@ -187,7 +204,7 @@ def test_the_developers_skill_says_the_plan_before_the_ask_stands():
 
 
 def test_the_developers_skill_says_the_ask_is_its_only_way_back_to_qas_files():
-    section = _section(_developer())
+    section = _developer_prompt("build.md")
 
     assert "The ask is the developer's only way back to QA's files" in section
     assert ("QA's files are the change's scenarios, the step definitions they run on, "

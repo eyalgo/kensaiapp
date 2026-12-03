@@ -4,7 +4,8 @@ Before anyone designs a change, somebody has to say what the product already doe
 without leaving holes the next person fills in by guessing. `product-fdr` is the **Principal PM**'s
 tool for producing that document, `docs/fdr.md`: the behavioural contract plus the product decisions
 a later change must honour or escalate. It belongs to the **foundation step** — written once per
-product, from the settled PRD, SRS and SDD, after the SDD settles.
+product, from the PRD, and from the SRS and
+the SDD where the product has them, after the SDD settles where there is one.
 
 **Its finish line is that nothing is left open**, and it gets there without ever asking a question
 mid-run. The skill drafts the whole FDR best-effort and parks what it cannot settle in a companion
@@ -18,9 +19,10 @@ work headless as well as in a session.
 
 ## What It Does
 
-- **Derives the FDR from the three settled upstream documents** — the PRD, the SRS and the SDD — and
-  halts rather than guessing when one of them is missing.
-- **Surfaces rather than interviews.** Anything the three sources do not settle becomes an item in
+- **Derives the FDR from what exists** — the PRD, the project's finish line and what the card's
+  `Source material:` line names, and the SRS and the SDD where the product has them. Only a missing
+  PRD halts it.
+- **Surfaces rather than interviews.** Anything its sources do not settle becomes an item in
   the companion, led with the run's reasoning and, for a drafted call, with the answer to confirm.
 - **Keeps the owner's answers.** Every answered companion is copied whole to `docs/trail/fdr/`
   before the fold rewrites it, so what the owner decided and why stays readable and citable.
@@ -28,7 +30,8 @@ work headless as well as in a session.
   error conditions and its product decisions belong in the FDR; module names, class names, file
   paths and code strategy belong to the SDD and the ADR. The test that draws the line is the
   authoring prompt's.
-- **Runs once per product**, in the foundation step — after the SDD, not at project setup.
+- **Runs once per product**, in the foundation step — after the SDD where the product has one, and
+  otherwise after project setup.
 
 ## File Structure
 
@@ -64,8 +67,9 @@ and its companion stand.
 
 ## When to Use
 
-Reach for this when **a product's foundation is being laid** — its SDD has settled and the
-behavioural contract every later change is built against has to be written — or when an answered
+Reach for this when **a product's foundation is being laid** — its PRD is written, its SDD has
+settled where it has one, and the behavioural contract every later change is built against has to be
+written — or when an answered
 companion is waiting to be folded back in.
 
 Not for: a single scoped change to an existing product (`development-specs`), the upstream documents

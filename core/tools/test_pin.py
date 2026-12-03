@@ -10,7 +10,9 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -332,6 +334,187 @@ class TestHostLinks:
 
         assert {"core/tools/tool.py", ".claude/skills/example/SKILL.md"} <= listed
         assert {"skills/grp/.claude/skills/g/SKILL.md", *_ROOT_LOCK_FILES} <= listed
+
+
+_FIRST_MOMENT = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+_SECOND_MOMENT = datetime(2027, 6, 7, 8, 9, 10, tzinfo=timezone.utc)
+
+
+def _clock(*moments: datetime):
+    """A checked mock of `pin.PinClock` that gives `moments` in turn."""
+    clock = create_autospec(pin.PinClock, spec_set=True, instance=True)
+    clock.now.side_effect = list(moments or (_FIRST_MOMENT, _SECOND_MOMENT))
+    return clock
+
+
+def _listed_host(root: Path) -> Path:
+    """A plain folder, with no git: files of two modes, an unlisted file and two links."""
+    (root / "core" / "tools").mkdir(parents=True)
+    (root / "core" / "tools" / "tool.py").write_bytes(b"print('tool')\r\n\x00")
+    (root / "core" / "tools" / "run.sh").write_text("#!/bin/sh\n")
+    (root / "core" / "tools" / "run.sh").chmod(0o755)
+    (root / "core" / "tools" / "unlisted.py").write_text("not listed\n")
+    (root / "uv.lock").write_text("lock\n")
+    (root / "uv.lock").chmod(0o600)
+    (root / ".claude").mkdir()
+    (root / ".claude" / "file-link").symlink_to("../core/tools/tool.py")
+    (root / ".claude" / "dir-link").symlink_to("../core/tools")
+    return root
+
+
+def _make_listed(host: Path, pins_home: Path, *relpaths: str, **overrides) -> pin.Pin:
+    """`pin.make_listed` of `relpaths`, handed the real disk and a mock clock unless a case
+    says otherwise."""
+    arguments = {"source_head": None, "files": pin.PinFiles(), "clock": _clock(), **overrides}
+    return pin.make_listed(host, pins_home, relpaths=iter(relpaths), **arguments)
+
+
+def _held(root: Path) -> set[str]:
+    """Every file and link under `root`, by its relpath."""
+    return {
+        str(path.relative_to(root))
+        for path in root.rglob("*")
+        if path.is_symlink() or path.is_file()
+    }
+
+
+class TestMakeListed:
+    def test_each_listed_relpath_is_copied_with_bytes_and_mode(self, tmp_path, pins_home):
+        host = _listed_host(tmp_path / "host")
+        relpaths = ("core/tools/tool.py", "core/tools/run.sh", "uv.lock")
+
+        made = _make_listed(host, pins_home, *relpaths)
+
+        assert made.root.parent == pins_home
+        assert made.core == made.root / "core"
+        assert _held(made.root) == {*relpaths, "pin.json"}
+        for relpath in relpaths:
+            assert (made.root / relpath).read_bytes() == (host / relpath).read_bytes(), relpath
+            assert (made.root / relpath).stat().st_mode == (host / relpath).stat().st_mode, relpath
+
+    def test_a_listed_link_is_copied_as_a_link_with_the_same_target_text(
+        self, tmp_path, pins_home
+    ):
+        host = _listed_host(tmp_path / "host")
+
+        made = _make_listed(host, pins_home, ".claude/file-link", ".claude/dir-link")
+
+        assert _held(made.root) == {".claude/file-link", ".claude/dir-link", "pin.json"}
+        for name, target in (("file-link", "../core/tools/tool.py"), ("dir-link", "../core/tools")):
+            link = made.root / ".claude" / name
+            assert link.is_symlink(), name
+            assert os.readlink(link) == target
+
+    def test_a_listed_relpath_with_nothing_at_its_source_is_skipped(self, tmp_path, pins_home):
+        host = _listed_host(tmp_path / "host")
+
+        made = _make_listed(host, pins_home, "core/gone/away.py", "uv.lock")
+
+        assert _held(made.root) == {"uv.lock", "pin.json"}
+
+    @pytest.mark.parametrize("source_head", ["a" * 40, None])
+    def test_the_manifest_records_source_head_only_when_given(
+        self, tmp_path, pins_home, source_head
+    ):
+        host = _listed_host(tmp_path / "host")
+
+        made = _make_listed(host, pins_home, source_head=source_head)
+
+        manifest = json.loads((made.root / "pin.json").read_text())
+        expected = {
+            "id": made.id,
+            "source_host_root": str(host),
+            "created": _SECOND_MOMENT.isoformat(),
+        }
+        if source_head is not None:
+            expected["source_head"] = source_head
+        assert manifest == expected
+        assert made.source_head == source_head
+        assert (made.root / "pin.json").read_text().endswith("}\n")
+
+    def test_the_id_is_stamped_from_the_first_moment_and_created_from_the_second(
+        self, tmp_path, pins_home
+    ):
+        host = _listed_host(tmp_path / "host")
+        later = _FIRST_MOMENT + timedelta(days=400)
+        clock = _clock(_FIRST_MOMENT, later)
+
+        made = _make_listed(host, pins_home, clock=clock)
+
+        stamp, suffix = made.id.split("-")
+        assert stamp == "20260102T030405Z"
+        assert len(suffix) == 6 and suffix.isalnum() and suffix == suffix.lower()
+        assert made.root == pins_home / made.id
+        manifest = json.loads((made.root / "pin.json").read_text())
+        assert manifest["created"] == later.isoformat()
+        assert clock.now.call_count == 2
+
+    def test_the_manifest_is_written_after_every_copy(self, tmp_path, pins_home):
+        files = create_autospec(pin.PinFiles, spec_set=True, instance=True)
+        host = tmp_path / "host"
+
+        made = _make_listed(host, pins_home, "core/a.py", "uv.lock", files=files)
+
+        assert [name for name, _, _ in files.mock_calls] == [
+            "create_directory",
+            "ensure_directory",
+            "copy_entry",
+            "ensure_directory",
+            "copy_entry",
+            "write_text",
+        ]
+        assert files.mock_calls[0].args == (made.root,)
+        assert files.mock_calls[1].args == (made.root / "core",)
+        assert files.mock_calls[2].args == (host / "core/a.py", made.root / "core/a.py")
+        assert files.mock_calls[-1].args[0] == made.root / "pin.json"
+
+    def test_of_core_and_inherited_find_the_pin(self, tmp_path, pins_home):
+        host = _listed_host(tmp_path / "host")
+
+        made = _make_listed(host, pins_home, "core/tools/tool.py")
+
+        assert pin.of_core(made.core) == made
+        assert pin.inherited({"KENSAIAPP_PIN": str(made.root)}) == made
+        assert made.source_host_root == host
+
+    def test_create_directory_refuses_what_is_already_there(self, tmp_path):
+        files = pin.PinFiles()
+        files.create_directory(tmp_path / "a" / "b")
+        (tmp_path / "file").write_text("x\n")
+
+        assert (tmp_path / "a" / "b").is_dir()
+        for taken in (tmp_path / "a" / "b", tmp_path / "file"):
+            with pytest.raises(FileExistsError):
+                files.create_directory(taken)
+
+    def test_ensure_directory_leaves_an_existing_directory(self, tmp_path):
+        files = pin.PinFiles()
+        files.ensure_directory(tmp_path / "a" / "b")
+        (tmp_path / "a" / "b" / "kept").write_text("x\n")
+
+        files.ensure_directory(tmp_path / "a" / "b")
+
+        assert (tmp_path / "a" / "b" / "kept").read_text() == "x\n"
+
+    def test_copy_entry_answers_whether_the_source_was_there(self, tmp_path):
+        files = pin.PinFiles()
+        (tmp_path / "here").write_text("x\n")
+        (tmp_path / "dangling").symlink_to("nowhere")
+
+        assert files.copy_entry(tmp_path / "here", tmp_path / "copy") is True
+        assert files.copy_entry(tmp_path / "dangling", tmp_path / "link-copy") is True
+        assert files.copy_entry(tmp_path / "gone", tmp_path / "gone-copy") is False
+        assert (tmp_path / "copy").read_text() == "x\n"
+        assert os.readlink(tmp_path / "link-copy") == "nowhere"
+        assert not os.path.lexists(tmp_path / "gone-copy")
+
+    def test_the_pin_clock_gives_the_moment_in_utc(self):
+        assert pin.PinClock().now().utcoffset() == timedelta(0)
+
+    def test_pinned_names_are_the_trees_then_the_root_files(self):
+        assert pin.PINNED_NAMES == (
+            "core", ".claude", "skills", ".python-version", "pyproject.toml", "uv.lock",
+        )
 
 
 class TestHostFiles:

@@ -22,7 +22,7 @@ description: |
   trail", "nemawashi-retire". Not "this idea is dead" / "drop this seed" — those are nemawashi-drop's.
 license: MIT
 metadata:
-  version: "1.5.0"
+  version: "1.7.0"
   category: journey
   risk: safe
   created: "2026-09-24"
@@ -47,6 +47,12 @@ after it — **it makes no judgment**, so it runs unattended.
 section it leans on at each step rather than restating it.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" scrum-master`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Scrum Master only.** Run in a `scrum-master:` session or as the `scrum-master` subagent — the skill
 launcher starts it as the latter (`launcher.md`). Invoked from anywhere else, halt at once, say the
@@ -129,7 +135,10 @@ picked seeds*. No line there → nothing to remove, and say so in Step 6.
 
 Per `<CORE>/docs/journey_move.md` § *The commit*: the rename declared with `--staged` naming both halves
 (for a folder-seed, the old and new path of every file it holds), `--add` for the context file only
-when a line was removed, `--add` for the seed's new path only when Step 4 corrected it, no `--skill`.
+when a line was removed, `--add` for the seed's new path only when Step 4 corrected it, no `--skill`,
+and `--reasoning-effort`. Pass `--reasoning-effort` exactly as the run's bootstrap names the level,
+and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 **For a folder-seed, read the halves off the index, never from memory** — a seed folder holds reports
 beside `seed.md`, and a list written by hand misses one:
@@ -147,7 +156,8 @@ Pass every path it prints to `--staged`, old and new halves both.
   --subject "retire: nemawashi/<slug> → trail/" \
   --actor scrum-master \
   --directional "Finish-line: <project> — progress: <the seed's idea>, walked, retired to trail" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 **A refusal naming paths under this seed's two folders is your own move, not another session's**

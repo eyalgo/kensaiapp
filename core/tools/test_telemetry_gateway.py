@@ -60,7 +60,7 @@ def block_package(monkeypatch, error: BaseException) -> PackageBlocker:
     for name in [loaded for loaded in sys.modules if loaded.split(".")[0] == PACKAGE]:
         monkeypatch.delitem(sys.modules, name)
     blocker = PackageBlocker(error)
-    monkeypatch.setattr(sys, "meta_path", [blocker, *sys.meta_path])
+    monkeypatch.setattr(sys, "meta_path", [blocker, *sys.meta_path])  # test-isolation: allowed — an import finder added to the interpreter's own import machinery
     return blocker
 
 
@@ -546,7 +546,9 @@ def git_lines(*args: str) -> list[str]:
 
 
 def test_tracked_python_has_only_the_gateway_package_boundary():
-    assert set(git_lines("grep", "-l", "ka_telemetry", "--", "*.py")) == THE_TWO_PATHS
+    # A mention followed by `-` is the distribution folder, `ka_telemetry-<version>.dist-info`,
+    # and not a door.
+    assert set(git_lines("grep", "-lE", "ka_telemetry([^-]|$)", "--", "*.py")) == THE_TWO_PATHS
 
     gateway_tree = ast.parse((REPO / GATEWAY_PATH).read_text())
     for node in ast.walk(gateway_tree):

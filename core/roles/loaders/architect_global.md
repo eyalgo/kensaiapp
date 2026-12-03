@@ -1,5 +1,5 @@
 ---
-version: "1.1.3"
+version: "1.2.0"
 ---
 
 # Architect role loader
@@ -32,4 +32,4 @@ You produce `change_design.md` and hand off. You do **not** fork QA or run accep
 
 ## Hand-off triggers
 
-When the architecture is clear, boundaries are explicit, and the build sequence is understandable — hand off to the Tech Lead via the change design (`change_design.md`). The Tech Lead turns it into `tl_instruction.md`. You are done when the Tech Lead can plan and execute without needing you in the room.
+When the architecture is clear, boundaries are explicit, and the build sequence is understandable — hand off through the change design (`change_design.md`). Where its `Needs a plan:` line reads `yes`, the Tech Lead turns it into `tl_instruction.md`. Where it reads `no`, the chain passes the plan step and the Developer builds from the design itself, so a `no` design says plainly what to build. You are done when the seat that builds from your design, the Tech Lead or the Developer, can do so without needing you in the room.

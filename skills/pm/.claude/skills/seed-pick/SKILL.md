@@ -13,7 +13,7 @@ description: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.11.0"
+  version: "1.13.0"
   created: "2026-09-14"
   category: journey
   tags: nemawashi, pick, pm, journey
@@ -27,6 +27,12 @@ metadata:
 the two in order.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" pm`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **PM only.** Run in a `pm:` session or as the `pm` subagent; anywhere else, halt, say the posture is
 wrong, and name the way in. The move commits with nobody asked, so the seat is the check.
@@ -91,7 +97,9 @@ picked seeds*). An instance with no such file or section prints
 
 ### 4 — Commit
 
-Per `<CORE>/doctrine/governance/commit_via_builder.md`. Drop `--add` when step 3 printed the skip line:
+Per `<CORE>/doctrine/governance/commit_via_builder.md`. Pass `--reasoning-effort` exactly as the run's
+bootstrap names the level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Drop `--add` when step 3 printed the skip line:
 
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
@@ -99,7 +107,8 @@ Per `<CORE>/doctrine/governance/commit_via_builder.md`. Drop `--add` when step 3
   --subject "pick: <seed>" --body "$(cat <record file>)" \
   --actor pm --skill seed-pick --prompt seed-pick/thin \
   --directional "Finish-line: <project> — progress: <seed> is the active seed" \
-  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>"
+  --surface "Claude Code" --co-authored-by "<your model> <noreply@anthropic.com>" \
+  --reasoning-effort "<resolved runtime effort>"
 ```
 
 ### 5 — Report

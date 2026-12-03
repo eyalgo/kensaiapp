@@ -22,9 +22,12 @@ to this one from the day it landed. If a future edit adds a skill name here, tha
   would ever fold in.
 - **Reads the header for the run's four facts** — the document, the skill that re-runs it, the slot
   labels the owner fills, and the trail promise (which is the producing skill's to keep, not this one's).
-- **Selects the items that are the owner's** — those carrying an owner slot still at its placeholder.
-  Filled slots are answers already given; items with no owner slot belong to another actor and are
-  reported, not written.
+- **Selects the items that are the owner's** — those carrying an owner slot still at its placeholder,
+  unless the item is file housekeeping, kensaiapp's own rules or a technical choice another step owns,
+  which is set aside and named, not walked.
+  Filled slots are answers already given, except a slot a stand-in answered (it ends
+  `(stand-in answer, not the owner's)`), which is counted apart and named, not walked; items with no
+  owner slot belong to another actor and are reported, not written.
 - **Walks them one at a time**, in plain language, with the item's own context compressed and the skill's
   own opinion offered where it has grounds for one — and writes each answer into its slot as it goes.
 - **Opens a companion on another document** when an item turns out to belong there — on the owner's word,

@@ -1,5 +1,5 @@
 ---
-version: "1.5.2"
+version: "1.7.0"
 ---
 
 # experience-visual — the CDO's lens for an instance's visual experience layer
@@ -184,6 +184,12 @@ answered asks the owner for a decision they were not owed. An item put in § 2 t
 settle ships an ungrounded entry into the fence behind the word *confirm*, which is the failure
 § An entry needs an origin exists to prevent.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 Which of § 2's two item shapes fits is
 `<CORE>/templates/experience-templates/visual_open_issues_template.md`'s, stated at its § 2.
 
@@ -208,11 +214,17 @@ decides only whether anything is left over.
 
 ## On a re-run — fold, don't re-author
 
-A second run meets two documents that already exist and an owner who has answered. Its work is to
+A second run meets two documents that already exist and a companion that has been answered. Its work is to
 **fold** those answers in, not to author the layer again from the evidence. Settled content is
 stable: an entry, a value, a marker or a declared absence already in a document stays as written
 unless something new bears on it, and new means an owner's answer, a fresh citation, or a limit this
 instance has since taken on.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered companion,
+read the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's
+and never tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it
+unknown", never defaulted to the owner.
 
 Re-deriving from scratch is the expensive failure. It produces prose that is defensible on its own
 terms and silently drops what the owner decided two cycles ago, and nothing downstream catches it,

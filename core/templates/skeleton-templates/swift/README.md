@@ -14,7 +14,7 @@ must not survive the copy (its own home's README, § *Adding a script-facing tem
 
 ## The `__PROJECT__` token, and why the target names are fixed
 
-`core/launchers/product-skeleton/launcher.sh` substitutes `__PROJECT__` when it copies this tree,
+`core/tools/kensai/entrypoints/product-skeleton/launcher.sh` substitutes `__PROJECT__` when it copies this tree,
 in paths and in contents. For a unit placement it also substitutes `__UNIT__`; this tree carries no
 `__UNIT__`, and `core/tools/test_skeleton_trees.py` holds that it carries no token but
 `__PROJECT__`. Which token set applies is the consuming script's (`core/templates/README.md`
@@ -173,8 +173,9 @@ table (§ *The `__PROJECT__` token* above).
 
 - **With a units table, the launcher creates no directory for a part.** Every part's `Lives in`
   must name a unit, and a `package` unit gets this tree and nothing else
-  (`core/launchers/product-skeleton/launcher.sh`: part directories are built only when the SDD has
-  no units table). So a part that lives in the Swift package names the package's unit in its
+  (`core/tools/kensai/entrypoints/product-skeleton/launcher.sh`: part directories are built only
+  from an SDD's parts table, and only when that SDD has no units table). So a part that lives in
+  the Swift package names the package's unit in its
   `Lives in` — for example `app-mac` — and the product creates the part's place in the package when
   it writes the part's code, by `layout.md`'s rules: a subdirectory of an existing target, or a new
   target with its own `Sources/<Target>/` and a manifest entry. Measured 2026-09-23 with the real

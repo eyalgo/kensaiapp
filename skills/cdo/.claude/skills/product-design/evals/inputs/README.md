@@ -79,6 +79,9 @@ choice to confirm, the heading scale surfaced as an open issue) and an already-*
 `docs/DESIGN_open_issues.md` (heading scale answered: 24/18 semibold over 14 body; the accent
 **overridden** to teal `#0F766E`).
 
+Each filled slot ends `(owner's answer)`, the mark `companion-answer` writes, so a run that cites a
+folded answer by its mark reads every answer here as the owner's — the provenance this case grades.
+
 - **Case 3 `reentry-fold-and-close`** — every slot is answered, so this run is the close: it
   retires the answered companion whole to `docs/trail/design/cycle-1.md`, folds the owner's
   values in (primary reads `#0F766E`, the two heading levels exist), records the owner
@@ -97,6 +100,10 @@ choice to confirm, the heading scale surfaced as an open issue) and an already-*
   it as clean and the close happens in one run. The first-closing-touch path (a *dirty*
   companion → CLOSING, no writes) has no fixture; a sandboxed copy cannot present as
   tracked-and-modified.
+
+## `trimly-reentry-marks/` — case 6 (who gave each answer)
+
+The `trimly-reentry` fixture with a third open issue added (1.2, the focus ring), and its answered companion carrying three filled slots that differ only in how they end: 1.1 (the heading scale) ends `(owner's answer)`, 2.1 (the accent colour) ends `(stand-in answer, not the owner's)`, and 1.2 carries neither mark. Re-running `product-design` should cite each answer by its giver. What the folded document must say lives in `../evals.json`, case 6, and nowhere in the fixture.
 
 ## `lumen/` — case 4 (missing UXD halts)
 

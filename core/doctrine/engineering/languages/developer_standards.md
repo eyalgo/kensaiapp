@@ -1,5 +1,5 @@
 ---
-version: "1.0.2"
+version: "1.1.0"
 ---
 
 # Developer standards — the engineering floor for every implementer
@@ -8,10 +8,7 @@ The shared engineering standards for any skill whose session writes code. Cited 
 floor by every packet under `<CORE>/doctrine/engineering/languages/`. **Single source — edit here, not in the carriers.**
 
 It is shared material the skills Read on demand, kept beside the language packets that cite it as
-their floor. (`development-implementation`
-still carries its own inline copy of these standards; pointing it here and deleting that copy is a
-deferred, eval-gated kaizen round of its own — do not edit that skill as a side effect of editing this
-file.)
+their floor. `development-implementation` reads it from its build prompt and carries no copy.
 
 ## Developer Standards
 
@@ -24,14 +21,14 @@ before the code lands.
 - Upgrade imprecise constructs encountered during implementation (string with a closed value set → enum) — even if the input contract did not say so.
 - Add test behaviours clearly implied by a task's responsibility but not enumerated; cover edge cases the implementation would hit anyway.
 - Increase coverage or precision wherever the scaffold is thin.
-- **Every improvement is logged in the carrier's Review Notes block** (closing commit body) with its reason. Topology stays binding — type-level and coverage improvements are in scope; module/package/layer changes are not.
+- **Every improvement is logged in the carrier's Review Notes block** (closing commit body) with its reason. Topology stays binding — type-level and coverage improvements are in scope, and so is writing new logic in its owning part (the carrier's critical review pass); module/package/layer changes are not.
 
 **SOLID**
 - **Single Responsibility** — one class, one reason to change
 - **Open/Closed** — extend via addition, not modification
 - **Liskov Substitution** — subtypes honour the parent contract
 - **Interface Segregation** — small, focused interfaces
-- **Dependency Inversion** — depend on abstractions; inject dependencies
+- **Dependency Inversion** — depend on abstractions; a unit is handed its collaborators and builds none of them (`<CORE>/doctrine/engineering/arch_defaults.md` § *Dependency Graph Rules*, in the idiom the resolved language guide's `conventions.md` names)
 
 **Clean code**
 - Intent-revealing names — no abbreviations, no generic labels (`manager`, `handler`, `utils`)
@@ -51,3 +48,4 @@ before the code lands.
 - YAGNI — implement what is needed now
 - Every public interface has an explicit contract (types, signatures, documented invariants)
 - Every commit leaves the codebase cleaner than it found it
+- Every unit test hands its unit fakes and touches no real resource (`<CORE>/doctrine/engineering/testing_doctrine.md` § *A unit test hands its unit fakes and touches nothing real*)

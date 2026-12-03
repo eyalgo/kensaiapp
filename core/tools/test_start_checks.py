@@ -33,6 +33,7 @@ from pathlib import Path
 import pytest
 
 import pin
+from testing.launcher_scripts import launcher_script, launcher_scripts
 from test_pin_run import (
     _LOCKED_PYTHON_SH,
     _REPO_ROOT,
@@ -84,6 +85,12 @@ _TOOL_MODULES = (
     "pin",
     "record_declarations",
     "skill_path",
+)
+# The files of the `kensai` package those modules import.
+_PACKAGE_MODULES = (
+    "kensai/__init__.py",
+    "kensai/domain/__init__.py",
+    "kensai/domain/moved_files.py",
 )
 
 # A stop message is one message of five lines (change_text.md, "The lines a launch prints").
@@ -193,6 +200,12 @@ def _environment(
     }
 
 
+def _copy_package_modules(tools: Path) -> None:
+    for relative in _PACKAGE_MODULES:
+        (tools / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(_TOOLS_DIR / relative, tools / relative)
+
+
 def with_real_tooling(scene: Scene) -> Scene:
     """Give the scene's core the tool, the builder and the runner the real installer goes
     through, and its instance root the files that runner reads."""
@@ -200,6 +213,7 @@ def with_real_tooling(scene: Scene) -> Scene:
     tools.mkdir(parents=True, exist_ok=True)
     for name in _TOOL_MODULES:
         shutil.copy2(_TOOLS_DIR / f"{name}.py", tools / f"{name}.py")
+    _copy_package_modules(tools)
     shutil.copy2(_LOCKED_PYTHON_SH, tools / "locked_python.sh")
     for name in _ROOT_LOCK_FILES:
         shutil.copy2(_REPO_ROOT / name, scene.root / name)
@@ -951,7 +965,7 @@ class TestWhichLaunchesAreChecked:
 def _usage_project_argument(launcher_source: str) -> str:
     """What a launcher's own `usage` text says about a project: `first`, `flag` or `none`."""
     found = re.search(
-        r"usage: (?:<CORE>/launchers/[\w-]+/launcher\.sh|launch-[\w-]+)(?: ([^\n\"]*))?",
+        r"usage: (?:<CORE>/(?:[\w-]+/)+launcher\.sh|launch-[\w-]+)(?: ([^\n\"]*))?",
         launcher_source,
     )
     assert found, "a launcher states no usage line the table can be held to"
@@ -966,8 +980,8 @@ def _usage_project_argument(launcher_source: str) -> str:
 class TestTheProjectTableMatchesTheLaunchers:
     def test_the_project_table_matches_every_launchers_own_usage(self, tmp_path):
         scene = make_scene(tmp_path)
-        launcher_sources = sorted(_LAUNCHERS_DIR.glob("*/launcher.sh"))
-        assert launcher_sources
+        launcher_sources = launcher_scripts(_CORE_DIR)
+        assert launcher_script(_CORE_DIR, "product-skeleton") in launcher_sources
         mismatches: list[str] = []
 
         for source in launcher_sources:
@@ -1007,7 +1021,7 @@ class TestTheProjectTableMatchesTheLaunchers:
 
     def test_every_exempted_or_inheriting_name_is_a_launcher_on_disk(self):
         for name in (*_DEFINITION_LAUNCHERS, *_INHERITING_LAUNCHERS):
-            assert (_LAUNCHERS_DIR / name / "launcher.sh").is_file(), name
+            assert launcher_script(_CORE_DIR, name).is_file(), name
 
 
 # --- the hook, seen through launchers (layer 5) ---
@@ -1053,6 +1067,7 @@ def _named_host(root: Path) -> Path:
     `pin_run.sh`; its core holds the Behave starter, so a pin of it does too."""
     _init_pin_run_host(root)
     shutil.copytree(_STARTER_DIR, root / "core" / "templates" / "behave-starter")
+    _copy_package_modules(root / "core" / "tools")
     for name in _TOOL_MODULES:
         target = root / "core" / "tools" / f"{name}.py"
         if not target.exists():
@@ -1332,7 +1347,7 @@ def _real_launch(tmp_path: Path, name: str, *launch_args: str) -> subprocess.Com
     (tmp_path / "pins").mkdir(exist_ok=True)
     cards_before = card_bytes(instance)
     result = subprocess.run(
-        ["bash", str(_LAUNCHERS_DIR / name / "launcher.sh"), *launch_args],
+        ["bash", str(launcher_script(_CORE_DIR, name)), *launch_args],
         cwd=str(instance),
         capture_output=True,
         text=True,

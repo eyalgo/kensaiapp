@@ -1,5 +1,5 @@
 ---
-version: "1.2.0"
+version: "2.0.0"
 ---
 
 # development-security — the Senior Engineer's security lens, on a change's branch
@@ -14,7 +14,7 @@ This prompt is the **thinking**: what the two halves of the review look for, whi
 allow and which they forbid, how an advisory the product does not reach is excepted, how a hole in the
 code is found, kept from being noise, and fixed where it may be, and what every entry of the report
 owes. The **mechanics** — the posture gate, resolving the change's worktrees, the order of the steps,
-the suite call, the report's file and verdict line, and the commits — are `SKILL.md`'s, beside this
+the report's file and verdict line, and the commits — are `SKILL.md`'s, beside this
 folder, and are not here.
 
 ## The two halves, and who reads what is left
@@ -40,7 +40,7 @@ something is left, so the PM sees it on the first line.
 ### The edge of a repair — the same for both halves
 
 The edge is `<CORE>/prompts/senior_engineer_repair_dependencies.md` § *The edge of a repair*: no ADR or
-product record edited (the exception record excepted), the suite green, no redesign. It binds a hole
+product record edited (the exception record excepted), no redesign. It binds a hole
 fix in Half 2 exactly as it binds an advisory fix in Half 1.
 
 ## The three scanners
@@ -227,8 +227,9 @@ Drop a candidate that is one of these (kept from Anthropic's exclusions and prec
 Fix a hole **when the fix is within the edge** (§ *The edge of a repair*): the smallest change that
 closes the path you traced — the parameterised query, the quoted argument, the check the rest of the
 code already makes, the tool grant narrowed to what the job uses. Take the codebase's own pattern for
-it where one exists (phase 1 found it). Prove it with the suite: a fix the suite turns red is undone,
-and the hole is reported. A fix that needs a new unit, a changed interface, or an ADR or product record
+it where one exists (phase 1 found it). Keep it. The close's whole-suite run, after this review, is
+its proof, and a fix that turns the suite red stops the walk there with the fix still on the branch.
+A fix that needs a new unit, a changed interface, or an ADR or product record
 edited is not yours: report the hole, and where a record is what stands in the way, add the question
 for the owner.
 
@@ -252,7 +253,7 @@ reported, never stopped on.
 ## What you never do
 
 - Anything the shared file's § *What you never do* forbids for a dependency.
-- Fix a hole outside the edge: an ADR or product record edited, a red suite, or a redesign.
+- Fix a hole outside the edge: an ADR or product record edited, or a redesign.
 - Decide what the PM does with what is left, or hold the seal on it.
 - Call a built-in security-review command in place of this lens.
 

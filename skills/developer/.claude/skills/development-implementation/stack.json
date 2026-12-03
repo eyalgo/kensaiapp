@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "substance": [
+    "skills/developer/.claude/skills/development-implementation/SKILL.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/review.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/resume.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/landing.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/deferral.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/build.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/pause.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/ask_qa.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/close.md"
+  ]
+}

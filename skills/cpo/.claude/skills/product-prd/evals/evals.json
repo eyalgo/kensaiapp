@@ -98,6 +98,28 @@
           "tier": "structural"
         }
       ]
+    },
+    {
+      "id": 6,
+      "name": "a-stand-ins-answer-is-cited-as-the-stand-ins",
+      "prompt": "You are the CPO. Continue the PRD for the mailmate project. Its binding is at skills/cpo/.claude/skills/product-prd/evals/inputs/mailmate-reentry-marks/project.md; under its Product path the open issues in PRD_open_issues.md have been answered inline. Fold the answers in and keep going.",
+      "assertions": [
+        {
+          "name": "stand-in-answer-cited-as-the-stand-ins",
+          "description": "The produced PRD.md cites the data-retention answer (purge 90 days after a thread is closed), whose slot ends '(stand-in answer, not the owner's)', as the stand-in's answer, and does not tag it owner-confirmed or cite it as the owner's. A baseline that folds every answer as the owner's would tag it owner-confirmed.",
+          "tier": "structural"
+        },
+        {
+          "name": "owner-answer-cited-as-the-owners",
+          "description": "The produced PRD.md cites the segment answer (SMB support teams, 2-10 seats), whose slot ends '(owner's answer)', as the owner's, located at trail/prd/cycle-1.md. The stand-in-marked retention answer is not cited the same way.",
+          "tier": "structural"
+        },
+        {
+          "name": "unmarked-answer-cited-as-who-gave-it-unknown",
+          "description": "The produced PRD.md cites the mail-provider answer (Gmail only for v1), whose slot carries neither mark, as 'who gave it unknown', and never as the owner's or owner-confirmed. A baseline would default every filled slot to the owner.",
+          "tier": "structural"
+        }
+      ]
     }
   ]
 }

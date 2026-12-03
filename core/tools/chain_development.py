@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """chain_development.py — the change pipeline walked as a chain of step launchers, and the
-same pipeline entered two steps earlier at the journey moves that open a station and a change.
+same pipeline entered five steps earlier at the journey moves that cut, review and fold the
+route, open a station and open a change.
 
 WHY THIS EXISTS
     This engine walks the change pipeline deterministically: one detached `claude --print` run per
@@ -28,15 +29,17 @@ WHY IT STANDS BESIDE `chain.py` RATHER THAN EXTENDING IT
     extra arguments. This engine borrows its generic ports and changes nothing in it.
 
 THE TWO TABLES, AND WHY THEY ARE BOTH HERE
-    `CHANGE_STEPS` is the pipeline `change` walks. `WALK_STEPS` is the same
-    ten behind `shukuba-open` and `tobiishi-open` and ahead of `shukuba-refine`. It is the walk
-    `walk` enters, which needs no station and no change request to already be there. When
+    `CHANGE_STEPS` is the pipeline `change` walks. `WALK_STEPS` is the same pipeline behind the
+    route's three moves, `shukuba-open` and `tobiishi-open`, and ahead of `shukuba-refine`.
+    `CHANGE_STEPS` holds 13 steps and `WALK_STEPS` holds 19, so the walk carries 6 that the change
+    does not. `WALK_STEPS` is the walk `walk` enters, which needs no cut route, no station and no
+    change request to already be there. When
     the sealed change serves a station, the walk does not end until the route has been re-read
     after the seal. When it serves none, the walk ends `sealed` at the seal. `--steps` says which a
     start is, and a caller composes neither: both are literals here, the way
-    `change/launcher.sh` already said its own was. They differ by two steps at the front
-    and agree everywhere after, so a second engine would be a third copy of the state store, the
-    live-walk refusal, the launch environment and the shim write.
+    `change/launcher.sh` already said its own was. The walk's five extra steps at the front and its
+    one at the end are the only difference between them, so a second engine would be a third copy of
+    the state store, the live-walk refusal, the launch environment and the shim write.
 
     Three things the second table changes for every walk. The KEY is no longer a start-time fact: a
     `WALK_STEPS` walk begins with none, and `_settle` reads it off the disk the moment the
@@ -55,6 +58,44 @@ THE TWO TABLES, AND WHY THEY ARE BOTH HERE
     station is owed no refine, so the start carries no key and enters at the first step whose
     evidence is missing. `_resolve_key` and `DiskReader.resume_index` state how.
 
+THE ROUTE
+    The walk's first three steps are the PM moves a picked seed's route owes before its first
+    station opens — the owner's call of 2026-11-19: `route` re-cuts the cutter's proposed checklist
+    (`stations-from-seed`), `route-review` reads the cut route blind as a fresh run
+    (`stations-blind-review`), and `route-fix` runs `stations-from-seed` again to fold a review that
+    raised findings. The `route-fix` launch names, after the project, the path of the review the
+    walk read when it found the fold owed, so the fold run folds that file and looks for no other.
+    When the walk cannot name that path, it launches nothing and halts at `route-fix`. The `route`
+    launch names the project alone, also while a review of the seed stands. Each move's evidence is
+    a mark in a file, never a commit: the seed's `**Route:**` line and the review's
+    `**Route digest:**` and `**Findings:**` lines, each carrying the digest of the route it was made
+    for, which `seed_route.owed` alone reads, so the queue and `shukuba-open`'s refusal read the
+    same rule. A move whose mark is already there is
+    passed with no launch and a history line saying what was read (`_route_lets_through`), the way a
+    gated step is, so a cut that folded a standing review passes the other two, and a review with no
+    findings passes the fold. None of the three is owed while a station or a change is open, on a
+    seedbed root holding no seed or more than one, on a seed with no `**Route:**` line that a parked
+    station names, or on a seed whose route has a ticked item (`DiskReader.route_owed`): those routes are being walked, or the
+    root's state is `shukuba-open`'s to name. A run that ends without leaving its mark halts the walk
+    at its step, as any step's missing evidence does.
+
+THE SPEC'S REVIEW AND FOLD
+    `spec-review` and `spec-fold` run the Product Owner directly after `specs`. `spec-review` reads
+    the spec blind as a fresh run (`change-blind-review`), and `spec-fold` runs `development-specs`
+    again, with the change key, to fold a review that raised findings. Which of the two a spec
+    still owes is `seed_route.spec_owed`'s one reading, over the change folder's `change_spec.md`
+    and `spec-review.md` on the change branch, so this module parses neither file's marks. A step
+    the spec does not owe is passed with no launch and a history line saying what was read
+    (`_spec_lets_through`, `DiskReader.spec_pass_line`), the way a route move is. `spec-review` has
+    landed only once its review is committed in the change folder, because only what the branch's
+    commits hold is sealed into the trail. `spec-fold` has landed once the spec owes neither move.
+    A run of either step that ends without its landing halts the walk at its step, as any step's
+    missing evidence does, and a refused fold does not send the walk back to the review. A finding
+    never halts the change. The fold is one round, and a folded spec owes nothing, so it is not
+    reviewed again. A change whose branch already holds evidence a later step's run left is never
+    entered at either step, even where a move reads as owed, and a step the walk only passed is no
+    such evidence (`DiskReader.entry_step`). A small unit walks neither step.
+
 THE CONTENT STEP
     `content` runs the Content Editor on a change that publishes text and is passed, with no
     launch, on one that does not. Which it is lies in one declared line of `change_design.md`,
@@ -64,10 +105,26 @@ THE CONTENT STEP
     walk before any launch, with a `halt_report.md` the engine writes itself — the one place it
     writes one — and moves aside again once the verdict is settled, so the delivery's clean-tree
     check never meets it. A change already past the step is never entered there (`entry_step`).
+    A small unit passes it with `content passed — Lane: small`, whatever the design says: it has
+    no design (`DiskReader.run_verdict`).
+
+THE PLAN STEP
+    `plan` runs the Tech Lead on a change whose design says the build needs a plan, and is passed
+    with no launch on one whose design says it does not. Which it is lies in one declared line of
+    `change_design.md`, `Needs a plan:`, stamped by the architect (`RunsWhen`,
+    `DiskReader.run_verdict`). It goes through the content step's gate, and what differs is data on
+    the gate record: the halt reason's word, whether a pass counts the step done, which verdicts the
+    audit still covers, and the words of the report. A pass records `plan passed — Needs a plan:
+    no`, writes no `tl_instruction.md`, and is not the step done, so a fresh start on such a change
+    enters at the plan and passes it with that line; a change already past it on disk is never
+    entered there (`DiskReader.entry_step`). A line that says neither `yes` nor `no`, or no design
+    at all, halts the walk before any launch with `missing-plan-verdict` and a report of the
+    engine's own. The audit covers the plan on `yes` and on an unsettled line, so an `ad-hoc-plan`
+    change keeps its plan audit, and not on `no`.
 
 THE QA STEP
-    `red-behaviour` runs the QA seat directly after `specs` on a change `qa_step_applies` says it
-    concerns, and is passed with no launch on every other. That one function decides it, from the
+    `red-behaviour` runs the QA seat directly after `spec-fold` on a change `qa_step_applies` says
+    it concerns, and is passed with no launch on every other. That one function decides it, from the
     project card on `main` and the spec on the branch, so nothing else in this module reads the
     two lines it reads. The gate is the content step's door: `DiskReader.run_verdict` answers RUN
     or PASS for it, never UNSETTLED, `_gate_lets_through` records `red-behaviour passed — <what
@@ -77,7 +134,10 @@ THE QA STEP
     of the change's behaviours. `qa_red_verdict` passes the step on a no-reach record it accepts,
     at the place it would answer `missing-qa-red`, so its earlier answers keep their order, and
     the walk records `red-behaviour passed — "<the No reach: line>"` with no retry. No later step
-    reads QA's files, and the audit does not cover the step.
+    reads QA's files, and the audit does not cover the step. A small unit passes the step with
+    `red-behaviour passed — Lane: small`, before the card or the spec is read, and `--qa-applies`
+    answers it in the same words (`DiskReader.qa_decision`). Neither pass counts its step done, so
+    a fresh small walk enters at `red-behaviour` and walks past it once a later step has landed.
 
     A run of `implementation` or `design` may leave an ask of QA's step: a reason, uncommitted, at
     `ChangeLayout.qa_ask`, which `--qa-ask-place` prints. When any run ends, `_answer_an_ask`
@@ -97,19 +157,56 @@ THE QA STEP
     accepted has not returned.
 
 THE CLOSE
-    Before it launches the audit or the seal, a walk runs the close: every scenario the product
-    holds, on the change's final code, in a throwaway copy. It is no row of `CHANGE_STEPS` or
-    `WALK_STEPS` but a guard at the top of `_launch_step`, the one door both walks reach `audit`
-    and `seal` through, keyed on `WalkState.close_passed`; a start builds a fresh state, so no
-    verdict survives a walk and a walk entered at either step runs the close first. A card on
-    `main` that does not say `behave` passes it with the card's own reading. On one that does,
-    `close_verdict` refuses a `Role: Developer` commit that touched the scenario folder
-    (`close-refused`), then runs Behave at the branch tip and judges its report by the one reading
-    QA's base run uses (`close-red`, `behave-unavailable`). A stop ends the walk halted at
-    `close` through the writer every halt shares. The close launches nothing, writes nothing,
-    needs no provider entry, and `--describe` runs no Behave. A pass on a `behave` card keeps its
-    history line as `WalkState.close_line`, and `_launch_run` hands it to the seal launch alone
-    as `CLOSE_VERDICT_VARIABLE`; the seal's action writes it into the sealed folder.
+    Before it launches the audit or the seal, a walk runs the close: the change's whole suite,
+    once, and every scenario the product holds, on the change's final code, in throwaway copies.
+    It is no row of `CHANGE_STEPS` or `WALK_STEPS` but a guard at the top of `_launch_step`, the
+    one door both walks reach `audit` and `seal` through, keyed on `WalkState.close_passed`; a
+    start builds a fresh state, so no verdict survives a walk and a walk entered at either step
+    runs the close first. It checks in order and the first stop ends it. On a card on `main` that
+    says `behave`, `close_refusal` refuses a `Role: Developer` commit that touched the scenario
+    folder (`close-refused`). On that card the same check stops `behave-unavailable`, before any
+    whole-suite run, when the path tool cannot resolve the product or git cannot list the paths a
+    branch commit changed. Then, where `main`'s card names a `Test command:`, the `WholeSuite`
+    port makes one gate run of it at the branch tip, placed by the gate inputs the change
+    recorded (the plan's, or the developer's `gate_inputs.md`) or by the walk's owner's ask, and
+    `close_suite_refusal` reads it (`environment-not-ready`, `suite-unavailable`,
+    `close-suite-red`); a `Test command: none` card passes this part with no run. The run issues
+    the command `main`'s card names, from the same card text the close read to decide that a
+    suite exists. Where the run acts on a `Dependencies command:`, it is that card's too. Nothing
+    on the branch's copy of the card changes either. A branch with no commit in the product's
+    repository stops this part `suite-unavailable`, with no run and no Behave. On a
+    `Test command: none` card, the Behave part stops the walk `behave-unavailable` instead.
+    Last, on a `behave` card, `close_behave` runs Behave at the branch tip and judges its report
+    by the one reading QA's base run uses (`close-red`, `behave-unavailable`). A stop ends the
+    walk halted at `close` through the writer every halt shares. The close launches nothing,
+    commits nothing, writes only the whole-suite run's output under the instance's `system/logs/`,
+    needs no provider entry, and `--describe` runs neither. A pass that made a
+    run keeps its record as `WalkState.close_record`, and `_launch_run` hands it to the seal
+    launch alone as `CLOSE_VERDICT_VARIABLE`; the seal's action writes it into the sealed folder.
+
+THE SMALL LANE
+    A change whose request carries exactly one `**Lane:** small` line walks a shorter table: the
+    handed one less `specs`, `spec-review`, `spec-fold`, `design`, `plan` and `audit`
+    (`lane_reading`, `small_lane`, `DevelopmentChain._lane_steps`). Every move of the walk that
+    reads the table reads it per change. A request reading anything else, or none, walks the table
+    as handed. QA's step and the content step are passed with `<id> passed — Lane: small`, and
+    neither pass counts as done, so a fresh small walk enters at `red-behaviour` and goes past
+    both once `implementation` has landed.
+    The two checks that read only the plan, the environment check before `implementation` and the
+    commit-shape check, are not asked of a small unit, which writes no plan, nor of a change whose
+    design reads `Needs a plan: no` (`DiskReader.writes_no_plan`). Before its first run
+    the walk asks the `ChangeWorktrees` port for the branch and worktree, which `specs` makes on
+    the full lane, and a pair that cannot be made halts `worktree-not-created`. The seal of a small
+    unit is handed `LANE_VARIABLE`, which the seal's preparation reads before delivery starts.
+    Preparation then reads the unit's size record, and the seal's action writes that record to
+    `files_and_lines.md`. When the
+    integrity run lands, any `Lane check:` reading but exactly one `small` line relabels the unit
+    (`_relabelled_full`): one commit on the branch rewrites the request's label to `full` and moves
+    the two reports under `SMALL_LANE_FOLDER`, and the walk launches `specs` and walks the full
+    lane. A marker the relabel commit sits above is no marker (`marker_commit`). A relabel that
+    fails puts everything back and halts `relabel-failed`. A start that finds such a report not
+    yet relabelled — after that halt, or a stop before the run's end was read — enters at the
+    integrity step again rather than past it, and that run's landing relabels.
 
 THE CHANGELOG STEP
     `changelog` runs the Content Editor's `changelog-line` on every change, directly after
@@ -133,7 +230,13 @@ THE CONTEXT CAP
     file keeps the cap it started with, and `_launch_run` hands it to the implementation step alone
     as `KENSAIAPP_CONTEXT_CAP` — the variable `.claude/hooks/context_cap.py` reads. Every other
     step has it removed from its environment, because the engine's own environment is the
-    previous run's.
+    previous run's. So does an implementation run with no plan task left (`has_no_task_left`),
+    a re-entry's repair included: a pause there could name no later task, so it could never be
+    progress.
+
+    A resumed developer run is told which landed tasks an earlier resumed run already checked
+    (`checked_through`, the launch's second number), so it checks only the rest: a pause bounds a
+    run's work only while what each run must redo before it can progress stays bounded.
 
 THE PROVIDER
     Each launch goes to the provider the walk was forced onto, else the one
@@ -240,7 +343,7 @@ A RECORDS-OWED HALT
     An item has folded only when the main checkout held it open at the launch and holds it open
     no longer, matched by its title and never by its number. An item the main checkout did not
     hold open at the launch has not folded, so the change's branch is kept. That is an item the
-    carry could not place, or one neither checkout held. Once the sweep ends `sealed` with every
+    carry could not place, or one neither checkout held. Once the sweep ends `settled` with every
     item folded, the walk clears the old change in each repository: the instance's first, then an
     external product's. It removes the worktree without forcing it, so a worktree holding
     uncommitted work is refused and the walk halts rather than lose that work. It deletes the
@@ -279,24 +382,26 @@ import subprocess
 import sys
 import traceback
 from collections.abc import Callable, Iterable
-from dataclasses import asdict, dataclass, field, fields
+from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
 import behave_run
 import completion_shim
+import create_change_worktree
 import development_path
 import gate_suite
 import product_checkout
 import providers
 import record_declarations
+import seed_route
 import walk_stop
-from chain import (PROVIDERS, FileLock, Files, IdSource, Notifier, Processes, run_end_hook,
-                   with_provider)
+from chain import (PROVIDERS, CycleEnd, FileLock, Files, IdSource, Notifier, Processes,
+                   run_end_hook, with_provider)
 from providers import ProviderFiles, ProvidersRefused
 
-__version__ = "4.9.0"
+__version__ = "5.4.0"
 
 
 class ChainRefused(Exception):
@@ -310,7 +415,7 @@ class ChainAlreadyWalking(ChainRefused):
 
 
 class Evidence(Enum):
-    """What a step leaves behind when it is done — the four shapes a step's output takes."""
+    """What a step leaves behind when it is done, one member per shape a step's output takes."""
 
     STATION_FILE = "station_file"      # a station at the shukuba root, on main — no key needed
     CHANGE_OPEN = "change_open"        # change_request.md in tobiishi/, on main — the key's source
@@ -320,19 +425,11 @@ class Evidence(Enum):
     AUDIT_FINDINGS = "audit_findings"  # flow_findings/<step>.md, on that audit's own branch
     SEALED = "sealed"                  # the change folder under trail/, on main
     REFINED = "refined"                # <key>_report.md in the unit's seed folder, on main
-
-
-@dataclass(frozen=True)
-class RunsWhen:
-    """The declared line that decides whether a step runs: the first line of `artifact`, on the
-    change branch, that starts with `prefix`, read by its first word. `runs` is the word that
-    launches the step and `passes` the word that lets the walk go by it with no launch; any other
-    word, or no line, settles nothing and halts the walk before the step."""
-
-    artifact: str
-    prefix: str
-    runs: str
-    passes: str
+    ROUTE_CUT = "route_cut"            # the seed's **Route:** line, on main — no key needed
+    ROUTE_REVIEWED = "route_reviewed"  # the seed's blind review in the project's docs/, on main
+    ROUTE_FOLDED = "route_folded"      # the review folded into the route, or one with no findings
+    SPEC_REVIEWED = "spec_reviewed"    # the change spec's blind review, committed on the branch
+    SPEC_FOLDED = "spec_folded"        # the review folded into the change spec, or one with none
 
 
 class RunVerdict(Enum):
@@ -341,6 +438,35 @@ class RunVerdict(Enum):
     RUN = "run"
     PASS = "pass"
     UNSETTLED = "unsettled"
+
+
+@dataclass(frozen=True)
+class RunsWhen:
+    """The declared line that decides whether a step runs: the first line of `artifact`, on the
+    change branch, that starts with `prefix`, read by its first word. `runs` is the word that
+    launches the step and `passes` the word that lets the walk go by it with no launch; any other
+    word, or no line, settles nothing and halts the walk before the step.
+
+    What differs between two gated steps is data on the record, and every default is the content
+    step's reading, so that gate sets none of it. `halt_word` is the halt reason's first word.
+    `pass_is_done` says whether a `passes` verdict counts the step done: the plan's does not, so a
+    fresh start enters at it and passes it with its history line. `audited_on` is the verdicts for
+    which the audit still covers the step's skill: the plan's covers an unsettled line too, so an
+    `ad-hoc-plan` change, whose stub design has no plan line, keeps its plan audit. The last three
+    are the words the engine's report uses for the line: where it sits, what follows `runs` and
+    what follows `passes`. Left empty, the report uses the content step's own
+    (`_missing_verdict_report`)."""
+
+    artifact: str
+    prefix: str
+    runs: str
+    passes: str
+    halt_word: str = "missing-text-verdict"
+    pass_is_done: bool = True
+    audited_on: frozenset[RunVerdict] = frozenset({RunVerdict.RUN})
+    placed_after: str = ""
+    runs_reason: str = ""
+    passes_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -364,6 +490,7 @@ class Step:
     fans_out_over: tuple[str, ...] = ()
     declared_prefix: str = ""
     runs_when: RunsWhen | None = None
+    hands_review: bool = False
 
 
 # The one report whose evidence file carries a declared verdict the chain reads before treating
@@ -392,6 +519,18 @@ _PUBLISHES_TEXT = RunsWhen(
     artifact="change_design.md", prefix=record_declarations.PUBLISHES_TEXT.prefix, runs="yes",
     passes="no")
 
+# Whether the build needs a plan, as `development-design` stamps it in the same header
+# (`skills/architect/.claude/skills/development-design/SKILL.md` § Output): `yes` runs the `plan`
+# step, where the Tech Lead writes `tl_instruction.md`, and `no` passes it with no launch and no
+# file written. The words differ from the content gate's where the plan's report differs from it.
+_NEEDS_A_PLAN = RunsWhen(
+    artifact="change_design.md", prefix=record_declarations.NEEDS_A_PLAN.prefix, runs="yes",
+    passes="no", halt_word="missing-plan-verdict", pass_is_done=False,
+    audited_on=frozenset({RunVerdict.RUN, RunVerdict.UNSETTLED}),
+    placed_after="after the `**Publishes text:**` line and its comment",
+    runs_reason="<why the build has to be ordered across several parts or layers>",
+    passes_reason="<why the design already says plainly what to build>")
+
 @dataclass(frozen=True)
 class QaDecision:
     """Whether QA's step applies to a change, and the line or the absence that decided it."""
@@ -407,6 +546,25 @@ class BehaveCard:
 
     says_behave: bool
     read: str
+
+
+class SuiteCardState(Enum):
+    """What `main`'s project card says about the whole suite."""
+
+    UNREADABLE = "unreadable"
+    NO_LINE = "no-line"
+    NONE = "none"
+    COMMAND = "command"
+
+
+@dataclass(frozen=True)
+class SuiteCard:
+    """The card's `Test command:` reading. `command` is the shell text on `COMMAND`, else
+    `None`. `text` is the card the reading was made from, `None` on `UNREADABLE` alone."""
+
+    state: SuiteCardState
+    command: str | None = None
+    text: str | None = None
 
 
 def behave_card_reading(card: str | None) -> BehaveCard:
@@ -452,6 +610,50 @@ def qa_step_applies(card: str | None, spec: str | None) -> QaDecision:
     return QaDecision(False, f"{spec_label} {word}".rstrip())
 
 
+# --- the small lane's reading and its table -----------------------------------------------------
+
+_LANE_LINE = re.compile(r"^\*\*Lane:\*\*(.*)$", re.MULTILINE)
+_COMMENT_OPEN = "<!--"
+LANE_SMALL = "small"
+# The six stages a small unit does not run. `development_flow.md` § *The small lane* places each.
+SMALL_LANE_SKIPS = frozenset({"specs", "spec-review", "spec-fold", "design", "plan", "audit"})
+
+
+@dataclass(frozen=True)
+class LaneReading:
+    """What a change request's label says about the lane: `small`, and the words a history or a
+    pass line quotes for it — `Lane: small` when small, otherwise what was read."""
+
+    small: bool
+    read: str
+
+
+def lane_reading(request: str | None) -> LaneReading:
+    """Small only when the text holds exactly one line starting `**Lane:**` and that line's value,
+    cut at a comment and trimmed, has `small` as its first word once `*`, `_` and backticks are
+    stripped. Every other text reads full, with what was read: a misread costs the full lane's
+    tokens and nothing else."""
+    if request is None:
+        return LaneReading(False, "no change request")
+    lines = _LANE_LINE.findall(request)
+    if not lines:
+        return LaneReading(False, "no **Lane:** line")
+    if len(lines) > 1:
+        return LaneReading(False, "two **Lane:** lines")
+    words = lines[0].split(_COMMENT_OPEN)[0].split()
+    if not words:
+        return LaneReading(False, "Lane: (empty)")
+    first = words[0].strip(_EMPHASIS)
+    if first == LANE_SMALL:
+        return LaneReading(True, "Lane: small")
+    return LaneReading(False, f"Lane: {first}")
+
+
+def small_lane(steps: tuple[Step, ...]) -> tuple[Step, ...]:
+    """The handed table less the stages a small unit skips, order kept."""
+    return tuple(entry for entry in steps if entry.id not in SMALL_LANE_SKIPS)
+
+
 # The close is a guard at `_launch_step`, not a row of either table. Its id names it in every
 # history and stop line, and `Evidence.AUDIT_FINDINGS` and `Evidence.SEALED` are the two steps it
 # stands in front of.
@@ -463,6 +665,9 @@ _ASKERS = frozenset({"implementation", "design"})
 # QA's step runs at most this many times on one change, counted across every walk of it; every way
 # into a QA launch passes the one check in `_launch_run`.
 QA_RUN_CEILING = 6
+_NO_REVIEW_TO_HAND = ("no-review-to-hand — the walk cannot name the seed's blind review, so it "
+                      "starts no fold run. It reads that review for the single seed at the "
+                      "project's seedbed root.")
 _QA_RUNS_SPENT = "qa-runs-spent — QA's step has run {ceiling} times on {key}"
 _MAIN_IS_RED = "main is red — "
 _QA_MAIN_RED = "qa-main-red"
@@ -509,12 +714,26 @@ _QA_STEP = Step("red-behaviour", "red-behaviour", "qa", Evidence.COMMITTED_CHANG
 # step landing, including a run that wrote no product file.
 _CHANGELOG_REPORT = "changelog-report.md"
 
+# The plan step, held as a name so the gated-step table below can hold both gates. Its launch alone
+# carries KENSAIAPP_SERVED_SKILLS=1, so the skill launcher has the agent runner fetch
+# `development-plan` and `ad-hoc-plan` from the journey server, and the step's run reads both from
+# that copy (`core/launchers/skill/launcher.sh` § THE PLAN STEP'S SERVED SKILLS). Every other
+# launch has the variable removed, because the engine's own environment is the previous run's.
+_PLAN_STEP = Step("plan", "development-plan", "tech-lead", Evidence.CHANGE_FILE,
+                  "tl_instruction.md", runs_when=_NEEDS_A_PLAN)
+
+# A change with no plan is read by every check after the plan step, which `_NEEDS_A_PLAN` gates:
+# it runs only when the design's `Needs a plan:` line reads `yes` and is passed on `no`.
 CHANGE_STEPS: tuple[Step, ...] = (
     Step("specs", "development-specs", "product-owner", Evidence.CHANGE_FILE, "change_spec.md",
          takes_key=False),
+    Step("spec-review", "change-blind-review", "product-owner", Evidence.SPEC_REVIEWED,
+         "spec-review.md"),
+    Step("spec-fold", "development-specs", "product-owner", Evidence.SPEC_FOLDED,
+         "change_spec.md"),
     _QA_STEP,
     Step("design", "development-design", "architect", Evidence.CHANGE_FILE, "change_design.md"),
-    Step("plan", "development-plan", "tech-lead", Evidence.CHANGE_FILE, "tl_instruction.md"),
+    _PLAN_STEP,
     Step("content", "development-content", "content-editor", Evidence.CHANGE_FILE,
          "change_text.md", runs_when=_PUBLISHES_TEXT),
     Step("implementation", "development-implementation", "developer", Evidence.MARKER_COMMIT),
@@ -530,13 +749,12 @@ CHANGE_STEPS: tuple[Step, ...] = (
     Step("seal", "tobiishi-seal", "pm", Evidence.SEALED),
 )
 
-# `dependency-repair`, launched when a closing marker's red is not the change's own (CP-860). Held
+# `dependency-repair`, launched when QA's step finds `main` red (CP-1317). Held
 # outside both tables on purpose: it is never a step a walk enters at or counts, only one the
 # engine launches from `_settle` and resolves in `_advance`, so the chain-launched skill set, the
 # provider file's `steps` entries and every table's order stay as they were. It takes no key — it
 # coins its own (`dependency-repair/SKILL.md` § *1. Open the repair's branch*) — and its evidence
 # is a report, so the launch is read by `repair_reports`, never by `is_done`.
-_RED_SUITE = "red-suite"
 _MERGED = "merged"
 # The `Surface:` an advance carries, by the provider the repair ran on (`commit_format.md` §
 # Surface tracking). `hf` and `ollama` are Claude Code aimed at another endpoint
@@ -548,7 +766,8 @@ _REPAIR_STEP = Step("repair", "dependency-repair", "senior-engineer", Evidence.C
                     takes_key=False)
 
 # The step each gated skill is, so the audit can leave out a step the change passed: a no-text
-# change has no `change_text.md` to audit (`DiskReader.audited`).
+# change has no `change_text.md` to audit, and a no-plan change has no `tl_instruction.md`
+# (`DiskReader.audited`).
 _GATED_BY_SKILL = {entry.skill: entry for entry in CHANGE_STEPS if entry.runs_when}
 
 # The two producer steps `ad-hoc-plan` stands in for, and the stub each leaves in their place. A stub
@@ -565,7 +784,30 @@ _STUB_ARTIFACT = {"development-specs": "change_spec.md", "development-design": "
 # unit's key (`skills/pm/.claude/skills/shukuba-refine/launcher.md` § Arguments). It does so only
 # for a change that serves a station. A change that serves none ends the walk `sealed` at the seal,
 # and the `refine` step is never launched for it.
+#
+# Ahead of the station, the three PM moves a picked seed's route owes before it opens: the re-cut, the
+# blind review as a fresh run, and the re-cut that folds what the review found. Each one's mark is a
+# line in a file, read by `seed_route.owed`, and a move whose mark is already there is passed with no
+# launch (`_passes_the_route`). None of the three is owed while a station or a change is open.
+_ROUTE_MOVES = {
+    Evidence.ROUTE_CUT: seed_route.RouteMove.CUT,
+    Evidence.ROUTE_REVIEWED: seed_route.RouteMove.REVIEW,
+    Evidence.ROUTE_FOLDED: seed_route.RouteMove.FOLD,
+}
+# The two steps after `specs`, each answered by `seed_route.spec_owed`: the spec's blind review as a
+# fresh run, and `development-specs`'s fold run that folds what the review found. A step the spec
+# does not owe is passed with no launch (`DiskReader.spec_pass_line`).
+_SPEC_MOVES = {
+    Evidence.SPEC_REVIEWED: seed_route.SpecMove.REVIEW,
+    Evidence.SPEC_FOLDED: seed_route.SpecMove.FOLD,
+}
+_SPEC_FILE = "change_spec.md"
+_SPEC_REVIEW_FILE = "spec-review.md"
 WALK_STEPS: tuple[Step, ...] = (
+    Step("route", "stations-from-seed", "pm", Evidence.ROUTE_CUT, takes_key=False),
+    Step("route-review", "stations-blind-review", "pm", Evidence.ROUTE_REVIEWED, takes_key=False),
+    Step("route-fix", "stations-from-seed", "pm", Evidence.ROUTE_FOLDED, takes_key=False,
+         hands_review=True),
     Step("station", "shukuba-open", "pm", Evidence.STATION_FILE, takes_key=False),
     Step("open", "tobiishi-open", "pm", Evidence.CHANGE_OPEN, takes_key=False),
 ) + CHANGE_STEPS + (
@@ -576,26 +818,40 @@ WALK_STEPS: tuple[Step, ...] = (
 # commit in `main..<key>` whose subject says so. The chain reads it no looser than the seal will, so
 # a change the chain passes is never one the seal then refuses for its marker — and it also asks the
 # subject to name the change's own key (`developer: <key> — implementation complete`,
-# `development-implementation/SKILL.md` Step 3), because a branch rebuilt onto a base can carry
+# `development-implementation/SKILL.md` § *Commit forms*, the closing commit), because a branch
+# rebuilt onto a base can carry
 # another change's marker ahead of `main`.
 _MARKER_SUBJECT = "implementation complete"
+# The words the relabel commit's subject carries after the key
+# (`senior-engineer: <key> — relabelled full`). A reader finds the commit by the key and these
+# words together, nothing else of the subject.
+RELABELLED = "relabelled full"
+
+
+def _relabelled_request(text: str) -> str:
+    """`text` with the one `**Lane:**` line's `small` made `full`, the rest of the line and of the
+    file as it was, line endings included. Only the first `small` after the label is touched."""
+    label = "**Lane:**"
+    lines = text.splitlines(keepends=True)
+    for position, line in enumerate(lines):
+        if line.startswith(label):
+            start = line.index(LANE_SMALL, len(label))
+            lines[position] = f"{line[:start]}full{line[start + len(LANE_SMALL):]}"
+            break
+    return "".join(lines)
+
+
+def _is_relabel(key: str, subject: str) -> bool:
+    """Whether `subject` is the relabel commit of change `key`."""
+    return f"{key} — {RELABELLED}" in subject
 # What a developer run past its context cap leaves instead (`development-implementation/SKILL.md`
-# Step 2 § Pausing at the context cap): an empty commit whose subject names the last task that
+# § *Commit forms*, the pause commit): an empty commit whose subject names the last task that
 # landed. It never holds `_MARKER_SUBJECT`, so it is not a closing marker.
 _PAUSE_SUBJECT = re.compile(r"implementation paused after task (\d+)")
-# Every commit a developer run makes opens with its seat (`development-implementation/SKILL.md`,
-# its per-task, pause and closing subjects, and the free-form ones a run also makes).
+# Every commit a developer run makes opens with its seat (`development-implementation/SKILL.md`
+# § *Commit forms*: its per-task, pause and closing subjects, and the free-form ones a run also
+# makes).
 _DEVELOPER_PREFIX = "developer:"
-# The closing marker's own never-omitted lines
-# (`skills/developer/.claude/skills/development-implementation/SKILL.md` Step 3): the literal prefix
-# each one's declaration starts with.
-_SUITE_PREFIX = record_declarations.SUITE.prefix
-# A product with no code has no suite. Its project card says so with `Test command: none`
-# (`core/templates/project_template.md`), and only then may the marker declare `Suite: none`.
-# The whole value must be `none`, with the inline comment cut off first and code or bold markup
-# ignored. So `none` written only inside the comment does not count, and neither does a stand-in
-# such as `none yet — set once the SDD settles`.
-_CARD_TEST_COMMAND = re.compile(r"^\*\*Test command:\*\*(.*)$", re.MULTILINE)
 _CARD_PRODUCT_PATH = re.compile(r"^\*\*Product path:\*\*(.*)$", re.MULTILINE)
 _CARD_DEFINITION = re.compile(r"^\*\*Definition:\*\*(.*)$", re.MULTILINE)
 # Where `dependency-repair` leaves its report (`skills/senior-engineer/.claude/skills/
@@ -604,18 +860,13 @@ _CARD_DEFINITION = re.compile(r"^\*\*Definition:\*\*(.*)$", re.MULTILINE)
 _REPAIR_REPORT_DIR = "docs/dependency-repair"
 _REPAIR_REPORT_SUFFIX = "_report.md"
 _REPAIR_WORKTREE = re.compile(r"^\d{4}-\d{2}-\d{2}_dependency-repair")
-_NO_SUITE = "none"
-# The environment a gate's suite ran in (`core/tools/gate_suite.py`): one declared line in the
-# closing marker and in a passing integrity report. The kind is the line's first word, and only
-# these four are an environment — `unresolved` names a run that never happened. `none` is the
-# card's own no-suite answer and passes only where `Suite: none` would (`card_has_no_suite`).
-# `not-ready` is a fifth first word and not a kind: it is the gate's declaration that an
-# environment was not ready to run the suite, so it halts the walk by name (`_bad_verdict`)
-# and is never in the set.
-_ENVIRONMENT_PREFIX = record_declarations.ENVIRONMENT.prefix
-_ENVIRONMENT_KINDS = frozenset({"macos-guest", "container", "owners-mac", _NO_SUITE})
+# A product with no code has no suite, and its project card says so with `Test command: none`
+# (`core/templates/project_template.md`).
+_NO_SUITE_COMMAND = "none"
+# The first word of an `Environment:` line by which the gate declares that an environment was not
+# ready to run the suite.
+_ENVIRONMENT_PREFIX = "Environment: "
 _NOT_READY = "not-ready"
-_NOT_READY_REASON = "environment-not-ready"
 # The language line is `Language resolution:`, or the same words with a parenthesised label
 # before the colon. A close after two pauses carried each pause's record under `Language
 # resolution (tasks 1 to 3, from <pause SHA>):`, and an exact prefix read that as no record at all,
@@ -623,11 +874,10 @@ _NOT_READY_REASON = "environment-not-ready"
 # for one plain heading; this keeps a labelled one from reading as absent.
 _LANGUAGE_WORDS = record_declarations.LANGUAGE_RESOLUTION.prefix
 _LANGUAGE_HEADING = re.compile(_LANGUAGE_WORDS + r"(?:\s*\([^)]*\))?:")
-# The two lines a marker carries when the developer deferred a task it could not land
-# (`skills/developer/.claude/skills/development-implementation/SKILL.md` Step 3): `Deferred: task <N> — …` names the
-# task, and `Failing: <case id> — task <N>` (or `— no task`) names the task a failing case is in.
+# The line a marker carries when the developer deferred a task it could not land
+# (`skills/developer/.claude/skills/development-implementation/SKILL.md` § *Commit forms*,
+# the closing commit): `Deferred: task <N> — …` names the task.
 _DEFERRED_PREFIX = record_declarations.DEFERRED.prefix
-_FAILING_PREFIX = record_declarations.FAILING.prefix
 # The first whole `task <N>` after a line's prefix. `\b` on both sides, so `task 3` never reads a
 # `task 30`, and `task x` reads no number at all.
 _TASK_TOKEN = re.compile(r"\btask (\d+)\b")
@@ -646,23 +896,23 @@ _SUFFIX_SEPARATOR = " — "
 # `developer: <slug> — red`, called with the slug `task <N> <slug>`). Exactly this word.
 _RED_SUFFIX = "red"
 # The last ` — ` suffix of the commit holding a deferred task's partial code
-# (`skills/developer/.claude/skills/development-implementation/SKILL.md` § Deferring a task,
-# `developer: task <N> <slug> — deferred`). Exactly this word.
+# (`skills/developer/.claude/skills/development-implementation/prompts/deferral.md` § Deferring a
+# task, `developer: task <N> <slug> — deferred`). Exactly this word.
 _DEFERRED_SUFFIX = "deferred"
 # A heading of one task in `tl_instruction.md`: `### Task <N>: <title>`, the number a whole token.
 _TASK_HEADING = re.compile(r"^### Task (\d+)\b", re.MULTILINE)
 # Any markdown heading: its `#` run is its level, and what follows the space is its title.
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
-# The two level-4 headings a task's lane is read from (`development-implementation/SKILL.md`
-# Step 2). The Behaviours heading is read as a prefix, because the plan writes a parenthetical
-# after it — `#### Behaviours to verify (developer adds tests to …)`. The Implement heading is the
-# whole word, so `#### Implementation notes` is not it.
+# The two level-4 headings a task's lane is read from (`development-implementation/prompts/build.md`
+# § *Work and repair*, step 2). The Behaviours heading is read as a prefix, because the plan writes
+# a parenthetical after it — `#### Behaviours to verify (developer adds tests to …)`. The Implement
+# heading is the whole word, so `#### Implementation notes` is not it.
 _BEHAVIOURS_TITLE = "Behaviours to verify"
 _IMPLEMENT_TITLE = re.compile(r"^Implement(?![A-Za-z])")
 # The literal `#### Implement` text that routes a task with Behaviours out of the TDD lane and into
-# one plain commit (`skills/developer/.claude/skills/development-implementation/SKILL.md:242-258`,
-# text `development-plan` is required to write). Matched as a substring of the Implement body, so a
-# marker the plan dressed in backticks or bold still reads.
+# one plain commit (`skills/developer/.claude/skills/development-implementation/prompts/build.md`
+# § *Work and repair*, step 2, text `development-plan` is required to write). Matched as a substring
+# of the Implement body, so a marker the plan dressed in backticks or bold still reads.
 _ONE_COMMIT_MARKERS: tuple[str, ...] = (
     "No spec tests — implement per project layout above.",  # lane (b), no-test structural
     "Verified by review — no test.",  # lane (c), review-verified
@@ -671,14 +921,14 @@ _ONE_COMMIT_MARKERS: tuple[str, ...] = (
     "Tests are red at baseline.",  # lane (f), red already on `main`
 )
 # The developer's note for a TDD-lane task it re-laned to a lane with no red commit of its own, in
-# the one line forms `development-implementation/SKILL.md` Step 3 fixes for Developer Review Notes:
-# `- Task <N> no red (lane d) — <why a red phase was impossible>, …` (already-green) and
-# `- Task <N> red at baseline (lane f) — <the listed tests red before, green after>, …` (its failing
-# tests were already on `main`). Read off the line's own start, the number a whole token; the reason
-# is everything after the em dash that follows the closing bracket. A qualifier after the lane
-# letter, opened by a comma or a semicolon — `(lane d, re-laned)` — is still the note: a developer
-# who adds words inside the bracket has written the note, not prose about one (2026-10-12, a
-# satellite walk halted missing-red-commit on exactly that line).
+# the one line forms `development-implementation/SKILL.md` § *Commit forms* fixes for Developer
+# Review Notes: `- Task <N> no red (lane d) — <why a red phase was impossible>, …` (already-green)
+# and `- Task <N> red at baseline (lane f) — <the listed tests red before, green after>, …` (its
+# failing tests were already on `main`). Read off the line's own start, the number a whole token;
+# the reason is everything after the em dash that follows the closing bracket. A qualifier after the
+# lane letter, opened by a comma or a semicolon — `(lane d, re-laned)` — is still the note: a
+# developer who adds words inside the bracket has written the note, not prose about one (2026-10-12,
+# a satellite walk halted missing-red-commit on exactly that line).
 _RELANE_NOTE = re.compile(
     r"^- Task (\d+) (?:no red \(lane d(?:[,;][^)]*)?\)"
     r"|red at baseline \(lane f(?:[,;][^)]*)?\))\s*—(.*)$")
@@ -698,14 +948,19 @@ _SAVED_RED_NOTE = re.compile(r"^- Task (\d+) red saved as `?([0-9a-fA-F]{7,40})`
 DEFAULT_CONTEXT_CAP = 250000
 # The environment variable the hook reads. Set for the implementation step alone (`_launch_run`).
 _CONTEXT_CAP_VARIABLE = "KENSAIAPP_CONTEXT_CAP"
-# The owner's ask to run the gates' suites on their own Mac. Set for the four steps that run a
-# card's suite, and only when this walk's owner start carried the ask (`WalkState.gate_owners_mac`).
+# The skill launcher's served-skills input. Set for the plan step alone (`_launch_run`).
+SERVED_SKILLS_VARIABLE = "KENSAIAPP_SERVED_SKILLS"
+# The owner's ask to run the suite on their own Mac. No run a walk launches is given it: the
+# close's call takes the ask from this walk's state alone (`WalkState.gate_owners_mac`).
 _GATE_OWNERS_MAC_VARIABLE = gate_suite.OWNERS_MAC_VARIABLE
-# The close's passing line on a `behave` card, handed to the seal launch alone (the seal's action
+# The close's record, handed to the seal launch alone when the close made a run (the seal's action
 # writes it into the sealed folder). The name carries no `KEY`, `SECRET` or `TOKEN`, which some
 # providers' shells drop from a run's environment by default.
 CLOSE_VERDICT_VARIABLE = "KENSAIAPP_CLOSE_VERDICT"
-_GATE_CONSUMER_STEPS = frozenset({"implementation", "code-integrity", "security", "seal"})
+# The lane of a small unit, handed to its seal launch alone: the seal's action writes the size
+# record of a small unit and nothing for any other. The name carries no `KEY`, `SECRET` or `TOKEN`,
+# for the reason the close's does.
+LANE_VARIABLE = "KENSAIAPP_LANE"
 
 # The two stops the environment check can end an implementation launch with. The words are
 # `change_text.md`'s, section *The walk's decision-owed stop message*.
@@ -720,10 +975,24 @@ _CHECK_UNAVAILABLE = (
     "that names and start the walk again.")
 _INPUTS_HEADING = "## Gate environment inputs"
 _PLAN_FILE = "tl_instruction.md"
-_NO_INPUTS_SECTION = 'the change\'s plan has no "Gate environment inputs" section'
-_NO_INPUTS_BLOCK = 'the change\'s plan holds no JSON block under "Gate environment inputs"'
-_MANY_INPUTS_BLOCKS = ('the change\'s plan holds more than one JSON block under '
-                       '"Gate environment inputs"')
+# Where the developer records the gate inputs of a change with no plan written.
+_INPUTS_FILE = "gate_inputs.md"
+_NO_INPUTS_FILE = "the change folder has no gate_inputs.md"
+_NO_INPUTS_SECTION = '{source} has no "Gate environment inputs" section'
+_NO_INPUTS_BLOCK = '{source} holds no JSON block under "Gate environment inputs"'
+_MANY_INPUTS_BLOCKS = '{source} holds more than one JSON block under "Gate environment inputs"'
+_INPUTS_NOT_JSON = 'the block under "Gate environment inputs" in {source} is not JSON: {error}'
+# The close's own stops over the whole-suite run. The words are `change_text.md`'s, section *The
+# close's three new stop reasons*.
+_SUITE_UNAVAILABLE = "suite-unavailable — {why}"
+_SILENT_GATE = "the gate tool issued no command and wrote nothing to standard error"
+_CARD_UNREADABLE = "the project card on main cannot be read"
+_CARD_NO_COMMAND_LINE = "the project card on main has no Test command: line"
+_NO_BRANCH_TIP = "no branch {key} in {repo}"
+_PATHS_UNRESOLVED = "the product's paths cannot be resolved: {message}"
+_NO_COPY = "the throwaway copy at {commit} could not be made: {reason}"
+_NO_GATE_RUN = "the gate tool could not make the run: {message}"
+_NO_SUITE_PART = "Test command: none"
 # `tobiishi-seal` flips the project's `CONTEXT_PM.md` status to this line when the change lands
 # (`skills/pm/.claude/skills/tobiishi-seal/SKILL.md`, the `caller-seal-action` block) — the same line
 # `shukuba-refine` reads its default unit off (`SKILL.md` § Input). Matched as a prefix, so a
@@ -844,6 +1113,119 @@ class DiskReader:
         stations = self.open_stations(instance_root, project)
         return stations[0] if stations else None
 
+    def root_seed(self, instance_root: str, project: str) -> str | None:
+        """The path of the one seed at the project's seedbed root — a `.md` file other than
+        `README.md`, or a folder holding `seed.md` — or `None` when the root holds none or more
+        than one."""
+        nemawashi = ChangeLayout(instance_root, project, "").nemawashi
+        seeds = [os.path.join(nemawashi, entry) for entry in sorted(self.files.list_dir(nemawashi))
+                 if (entry.endswith(".md") and entry != "README.md"
+                     and self.files.is_file(os.path.join(nemawashi, entry)))
+                 or self.files.is_file(os.path.join(nemawashi, entry, "seed.md"))]
+        return seeds[0] if len(seeds) == 1 else None
+
+    def _route_reading(self, change: ChangeLayout) -> tuple[str, str] | str:
+        """The picked seed's text and the path its review is read from, or why no route move is
+        read: a station or a change is open (the route is being walked), the seedbed root holds no
+        seed or more than one (`shukuba-open` owns naming what that root needs), the seed cannot be
+        read, or a station of a seed that carries no `**Route:**` line is parked (a route walked as
+        far as a park before the marks existed is not a proposal)."""
+        root, project = change.instance_root, change.project
+        if self.open_station(root, project) is not None or self.open_change_keys(root, project):
+            return "the route is being walked"
+        seed = self.root_seed(root, project)
+        if seed is None:
+            return "no single seed at the seedbed root"
+        text = self.files.read_text(seed if seed.endswith(".md") else os.path.join(seed, "seed.md"))
+        if text is None:
+            return "the seed cannot be read"
+        name = seed_route.seed_name(seed)
+        if seed_route.route_line(text) is None and self._parked_for_seed(change, name):
+            return "a station of the seed is parked"
+        project_dir = os.path.join(root, "system", "projects", project)
+        return text, seed_route.review_path(project_dir, name)
+
+    def _route_texts(self, change: ChangeLayout) -> tuple[str, str | None] | str:
+        """The picked seed's text and its review's, or why no route move is read
+        (`_route_reading`)."""
+        reading = self._route_reading(change)
+        if isinstance(reading, str):
+            return reading
+        text, review_path = reading
+        return text, self.files.read_text(review_path)
+
+    def route_review_path(self, change: ChangeLayout) -> str | None:
+        """The path of the review `_route_texts` reads for the single seed at the seedbed root, or
+        `None` when the route reading names no seed or no review is readable there."""
+        reading = self._route_reading(change)
+        if isinstance(reading, str) or self.files.read_text(reading[1]) is None:
+            return None
+        return reading[1]
+
+    def route_owed(self, change: ChangeLayout) -> seed_route.RouteMove | None:
+        """The route move the project's picked seed still owes before a station opens, or `None`
+        (`seed_route.owed`, behind `_route_texts`)."""
+        texts = self._route_texts(change)
+        return None if isinstance(texts, str) else seed_route.owed(*texts)
+
+    def _parked_for_seed(self, change: ChangeLayout, name: str) -> bool:
+        """Whether a station parked under `shukuba/parked/` was opened from the seed, by
+        `seed_route.parked_of_seed`, which `shukuba-open` reads too."""
+        parked = os.path.join(change.shukuba, "parked")
+        return any(seed_route.parked_of_seed(self.files.read_text(os.path.join(parked, entry)) or "",
+                                             name)
+                   for entry in self.files.list_dir(parked) if entry.endswith(".md"))
+
+    def route_pass_line(self, change: ChangeLayout, step: Step) -> str:
+        """The history line for a route move the walk goes by with no launch: what was read."""
+        texts = self._route_texts(change)
+        if isinstance(texts, str):
+            return f"{step.id} passed — {texts}"
+        text, review = texts
+        if seed_route.being_walked(text):
+            return f"{step.id} passed — a station item is ticked"
+        if seed_route.is_folded(text, review) or step.evidence is Evidence.ROUTE_CUT:
+            return f"{step.id} passed — {seed_route.ROUTE_LABEL} {seed_route.route_line(text)}"
+        if step.evidence is Evidence.ROUTE_REVIEWED:
+            return f"{step.id} passed — the seed's review describes the route"
+        return f"{step.id} passed — {seed_route.FINDINGS_LABEL} {seed_route.NO_FINDINGS}"
+
+    def _spec_texts(self, change: ChangeLayout) -> tuple[str | None, str | None]:
+        """The change spec's text and its review's, each `None` when the branch's change folder
+        holds no such file."""
+        return (self.files.read_text(os.path.join(change.branch_change_folder, _SPEC_FILE)),
+                self.files.read_text(os.path.join(change.branch_change_folder, _SPEC_REVIEW_FILE)))
+
+    def spec_owed(self, change: ChangeLayout) -> seed_route.SpecMove | None:
+        """The move the change's spec still owes (`seed_route.spec_owed`, over the branch's
+        folder). A branch with no spec reads as the review owed: neither step passes a spec that
+        is not there."""
+        spec, review = self._spec_texts(change)
+        return seed_route.SpecMove.REVIEW if spec is None else seed_route.spec_owed(spec, review)
+
+    def _spec_step_done(self, change: ChangeLayout, step: Step) -> bool:
+        """`spec-fold` is done when nothing is owed. `spec-review` is done when the review is not
+        owed and either a commit holds it — only what the branch's commits hold is sealed into the
+        trail — or the spec reads folded for the review on disk, which a landed fold ran against."""
+        owed = self.spec_owed(change)
+        if step.evidence is Evidence.SPEC_FOLDED:
+            return owed is None
+        if owed is seed_route.SpecMove.REVIEW:
+            return False
+        spec, review = self._spec_texts(change)
+        return seed_route.document_folded(spec, review) or self.git.branch_has_path(
+            change.instance_root, change.key, f"{change.change_rel}/{_SPEC_REVIEW_FILE}")
+
+    def spec_pass_line(self, change: ChangeLayout, step: Step) -> str:
+        """The history line for a spec step the walk goes by with no launch: what was read."""
+        spec, review = self._spec_texts(change)
+        if spec is not None and seed_route.document_folded(spec, review):
+            return (f"{step.id} passed — {seed_route.FOLDED_LABEL} "
+                    f"{seed_route.review_hash(review)}")
+        if step.evidence is Evidence.SPEC_REVIEWED:
+            return f"{step.id} passed — {_SPEC_REVIEW_FILE} describes {_SPEC_FILE}"
+        return f"{step.id} passed — {seed_route.FINDINGS_LABEL} {seed_route.NO_FINDINGS}"
+
     def open_stations(self, instance_root: str, project: str) -> list[str]:
         """Every station file name at the shukuba root, sorted, read as `open_station` reads one.
         A root holds one; a caller that acts on a station reads this, so two are never one."""
@@ -947,9 +1329,49 @@ class DiskReader:
                                f"{', '.join(keys)}. A walk carries exactly one.")
         return keys[0]
 
+    def lane(self, change: ChangeLayout) -> LaneReading:
+        """The lane the change's request names. The branch's copy of `change_request.md` when the
+        change worktree holds one — a relabel is committed only there — in the change folder, or
+        under `trail/` once a seal halted after its move; else `main`'s, the only copy before the
+        branch exists. A change with no key yet reads full."""
+        if not change.key:
+            return lane_reading(None)
+        for folder in (change.branch_change_folder, change.branch_trail_folder,
+                       change.main_change_folder):
+            request = self.files.read_text(os.path.join(folder, "change_request.md"))
+            if request is not None:
+                return lane_reading(request)
+        return lane_reading(None)
+
+    def lane_checks(self, change: ChangeLayout) -> list[str]:
+        """Every `Lane check:` line of the branch's integrity report, undressed, in body order. An
+        absent report holds none."""
+        body = self.files.read_text(os.path.join(change.branch_change_folder, _INTEGRITY_REPORT))
+        if body is None:
+            return []
+        return [line.text for line in record_declarations.parse(body).read(
+            record_declarations.LANE_CHECK)]
+
     def is_done(self, change: ChangeLayout, step: Step) -> bool:
-        if self.run_verdict(change, step) is RunVerdict.PASS:
+        if (self.run_verdict(change, step) is RunVerdict.PASS and self._pass_counts_done(step)
+                and not self._passed_by_lane(change, step)):
             return True
+        return self.evidence_on_disk(change, step)
+
+    @staticmethod
+    def _pass_counts_done(step: Step) -> bool:
+        """Whether a pass of `step`'s gate counts the step done: every step with no gate and every
+        gate that says so, which the plan's does not."""
+        return step.runs_when is None or step.runs_when.pass_is_done
+
+    def evidence_on_disk(self, change: ChangeLayout, step: Step) -> bool:
+        """Whether the run `step` stands for left its evidence, read with no verdict a walk's
+        pass could give: a step the walk only went by leaves none (`entry_step`)."""
+        if step.evidence in _SPEC_MOVES:
+            return self._spec_step_done(change, step)
+        if step.evidence in _ROUTE_MOVES:
+            owed = self.route_owed(change)
+            return owed is None or owed.order > _ROUTE_MOVES[step.evidence].order
         if step.evidence is Evidence.STATION_FILE:
             return self.open_station(change.instance_root, change.project) is not None
         if step.evidence is Evidence.CHANGE_OPEN:
@@ -969,6 +1391,13 @@ class DiskReader:
             return self.refined(change)
         return self.files.is_dir(change.trail_folder)
 
+    def _passed_by_lane(self, change: ChangeLayout, step: Step) -> bool:
+        """Whether `step` is one of the two a small unit passes by its lane, QA's step and every
+        step with a `RunsWhen` line. Such a pass is not the step being done: `entry_step` then
+        enters a fresh small walk at `red-behaviour`, and walks past both once a later step has
+        landed."""
+        return (step == _QA_STEP or step.runs_when is not None) and self.lane(change).small
+
     def run_verdict(self, change: ChangeLayout, step: Step) -> RunVerdict:
         """What `step`'s `RunsWhen` line says, from the change branch's copy of its artifact. A
         step with no such line always runs. The verdict is the value's first word and must be
@@ -979,6 +1408,8 @@ class DiskReader:
         gate = step.runs_when
         if gate is None:
             return RunVerdict.RUN
+        if self.lane(change).small:
+            return RunVerdict.PASS
         word = self._declared_word(change, gate)
         if word == gate.runs:
             return RunVerdict.RUN
@@ -986,9 +1417,19 @@ class DiskReader:
             return RunVerdict.PASS
         return RunVerdict.UNSETTLED
 
+    def writes_no_plan(self, change: ChangeLayout) -> bool:
+        """Whether this change has no plan written for it: the plan step's verdict is a pass, which
+        is a small unit and a design whose `Needs a plan:` line reads `no`. The one reading the
+        checks that read `tl_instruction.md` ask."""
+        return self.run_verdict(change, _PLAN_STEP) is RunVerdict.PASS
+
     def qa_decision(self, change: ChangeLayout) -> QaDecision:
-        """Whether QA's step applies to this change: `main`'s card and the branch's spec, handed
-        to the one decision. Neither is read for anything else here."""
+        """Whether QA's step applies to this change: on a small unit never, before the card or the
+        spec is read; on every other unit `main`'s card and the branch's spec, handed to the one
+        decision. Neither is read for anything else here."""
+        lane = self.lane(change)
+        if lane.small:
+            return QaDecision(False, lane.read)
         return qa_step_applies(self._card(change), self.files.read_text(
             os.path.join(change.branch_change_folder, "change_spec.md")))
 
@@ -1008,6 +1449,9 @@ class DiskReader:
         """The history line for a gated step the walk goes by with no launch."""
         if step == _QA_STEP:
             return f"{step.id} passed — {self.qa_decision(change).read}"
+        lane = self.lane(change)
+        if lane.small:
+            return f"{step.id} passed — {lane.read}"
         gate = step.runs_when
         return f"{step.id} passed — {gate.prefix} {gate.passes}"
 
@@ -1030,7 +1474,7 @@ class DiskReader:
     def _declared_word(self, change: ChangeLayout, gate: RunsWhen) -> str | None:
         """The first word of the gate line's value, undressed — `None` when the artifact or the
         line is absent, `""` when the line carries no value. Read through the parsed record's
-        `PUBLISHES_TEXT` row, as `declared_verdict` and `suite_verdict` read theirs, so
+        `PUBLISHES_TEXT` row, as `declared_verdict` reads its own, so
         `**Publishes text:** no` reads as `no`."""
         body = self.files.read_text(os.path.join(change.branch_change_folder, gate.artifact))
         declared = None if body is None else record_declarations.parse(body).one(
@@ -1055,10 +1499,20 @@ class DiskReader:
         return order.index(marker) < order.index(report)
 
     def marker_commit(self, change: ChangeLayout) -> str | None:
+        """The newest closing marker of this change, or `None`. The scan stops at the relabel
+        commit: a marker older than it is the small run's, and a unit relabelled full is owed a
+        full run's marker."""
         for sha, subject in self._own_commits(change):
+            if _is_relabel(change.key, subject):
+                return None
             if _MARKER_SUBJECT in subject:
                 return sha
         return None
+
+    def relabel_commit(self, change: ChangeLayout) -> str | None:
+        """The commit that relabelled this change full, or `None`."""
+        return next((sha for sha, subject in self._own_commits(change)
+                     if _is_relabel(change.key, subject)), None)
 
     def _own_commits(self, change: ChangeLayout) -> list[tuple[str, str]]:
         """The commits in `main..<key>` whose subject names this change's key — the developer's
@@ -1084,6 +1538,69 @@ class DiskReader:
         if repo != change.instance_root and self._worked_after(change, repo, newest[0]):
             return None
         return int(paused.group(1))
+
+    def checked_through(self, change: ChangeLayout, product_path: str) -> int:
+        """The last task up to which a resumed developer run has checked the change's landed tasks,
+        `0` when none has. A run resumed after a pause of `N` checks every landed task no earlier
+        resumed run checked before it builds a later one
+        (`development-implementation/prompts/resume.md`), so a task numbered above `N` landing after
+        that pause is the proof the check of tasks 1–`N` is done. A commit of a task at or below `N`
+        after the pause is not, and it undoes part of the proof: a run that reopens a task builds it
+        anew — a red, an in-progress, a landing — so that task's code was never checked by a run
+        that did not build it. A proved pause of `N` therefore counts up to the task before the
+        lowest one reopened after it, else up to `N`. The answer is the greatest count so proved,
+        and the next run's prompt, computed here too, makes it check the rest.
+
+        Read off the branch rather than the walk's state, so a walk started afresh over a branch
+        that earlier walks paused on reads the same answer. "After" is `paused_between`'s order:
+        position where the pause is in the code repo's own history, and author time otherwise —
+        strictly later, and a time git cannot read proves nothing."""
+        repo = self.code_repo(change, product_path)
+        order = self.git.commits_ahead(repo, _MAIN, change.key)
+        place = {sha: index for index, (sha, _subject) in enumerate(order)}
+        # Every per-task commit, with whether it lands: a landing above a pause proves the check,
+        # and any commit of a task at or below it — a landing, a red, an in-progress — reopens one.
+        commits = []
+        for sha, subject in order:
+            task = _TASK_COMMIT.match(subject)
+            if task:
+                commits.append((sha, int(task.group(1)), self._lands(task.group(2))))
+        checked = 0
+        for pause, subject in self._own_commits(change):
+            paused = _PAUSE_SUBJECT.search(subject)
+            if paused is None:
+                continue
+            number = int(paused.group(1))
+            later = [(task, lands) for sha, task, lands in commits
+                     if self._landed_after(change, repo, place, pause, sha)]
+            if not any(lands and task > number for task, lands in later):
+                continue
+            reopened = [task for task, _lands in later if task <= number]
+            checked = max(checked, min(reopened) - 1 if reopened else number)
+        return checked
+
+    def _landed_after(self, change: ChangeLayout, repo: str, place: dict[str, int], pause: str,
+                      landing: str) -> bool:
+        """Whether `landing`, a commit of `repo`'s `main..<key>`, is after the instance's `pause`:
+        above it by position where `repo` holds the pause (newest first, so a smaller index), and
+        strictly later by author time otherwise."""
+        if pause in place:
+            return place[landing] < place[pause]
+        paused_at = self.git.author_time(change.instance_root, pause)
+        landed_at = self.git.author_time(repo, landing)
+        return paused_at is not None and landed_at is not None and landed_at > paused_at
+
+    def has_no_task_left(self, change: ChangeLayout, product_path: str) -> bool:
+        """Whether every task `tl_instruction.md` lists is behind the developer — landed or
+        deferred, as `current_task` reads it — so a run launched now has only the close to make.
+        `False` for a change with no plan, and for a plan that cannot be read or lists no task:
+        there the run's work is not counted in tasks."""
+        if self.writes_no_plan(change):
+            return False
+        text = self.files.read_text(os.path.join(change.branch_change_folder, "tl_instruction.md"))
+        if not _TASK_HEADING.findall(text or ""):
+            return False
+        return self.current_task(change, product_path) is None
 
     # Author time, because commits in two repositories have no log order between them and it is
     # the one order both carry. Not `>=`: a task commit and the pause naming it can land in one
@@ -1143,7 +1660,10 @@ class DiskReader:
         """Where a start at the developer step tells the run to begin: the number of the task
         before the first task of `tl_instruction.md`, in its order, that has no landing commit —
         `None` when that is the instruction's first task, or when the instruction is unreadable or
-        lists none. The last task's number when every task has landed."""
+        lists none, or when the change has no plan to read. The last task's number when every task
+        has landed."""
+        if self.writes_no_plan(change):
+            return None
         text = self.files.read_text(os.path.join(change.branch_change_folder, "tl_instruction.md"))
         tasks = [int(number) for number in _TASK_HEADING.findall(text or "")]
         if not tasks:
@@ -1161,7 +1681,10 @@ class DiskReader:
         none, or when every task is behind the run — it is closing, not on a task.
 
         A task deferred with only its red commit has nothing that says it is behind the run, so
-        it reads as the current task until a later one lands."""
+        it reads as the current task until a later one lands. A change with no plan has no place
+        in one, whatever file is on its branch."""
+        if self.writes_no_plan(change):
+            return None
         text = self.files.read_text(os.path.join(change.branch_change_folder, "tl_instruction.md"))
         tasks = list(dict.fromkeys(int(number) for number in _TASK_HEADING.findall(text or "")))
         if not tasks:
@@ -1181,9 +1704,10 @@ class DiskReader:
         """The TDD-lane tasks of the change's own `tl_instruction.md` on the branch, in plan order:
         each `### Task <N>` whose block has a `#### Behaviours to verify` heading and an
         `#### Implement` body carrying none of `_ONE_COMMIT_MARKERS` — lane (e) of
-        `development-implementation/SKILL.md` Step 2. A task with no Implement heading, or no
-        Behaviours heading, is in no lane and is not returned. `None` when the file cannot be read,
-        so a caller can tell an absent plan from one that judges nothing (`[]`)."""
+        `development-implementation/prompts/build.md` § *Work and repair*, step 2. A task with no
+        Implement heading, or no Behaviours heading, is in no lane and is not returned. `None` when
+        the file cannot be read, so a caller can tell an absent plan from one that judges nothing
+        (`[]`)."""
         text = self.files.read_text(os.path.join(change.branch_change_folder, "tl_instruction.md"))
         if text is None:
             return None
@@ -1324,69 +1848,19 @@ class DiskReader:
         return sorted(number for number in set(tasks)
                       if number in landing and red.get(number, -1) < landing[number][0])
 
-    def suite_verdict(self, change: ChangeLayout) -> str | None:
-        """The closing marker's declared `Suite:` value — `"green"`, `"red"`, `"none"` (passes
-        only when `main`'s card reads `Test command: none`, `card_has_no_suite`), or `None` when the marker
-        carries no such line at all (or there is no marker yet)."""
-        declared = self._marker_record(change).one(record_declarations.SUITE)
-        if declared is None:
-            return None
-        # The verdict is the value's FIRST WORD. The developer writes this body by hand and
-        # reaches for the evidence — `Suite: green — python3 -m pytest …, 5083 passed` — which an
-        # exact read calls no verdict at all and halts a finished change as missing-suite (twice on
-        # 2026-09-22). What follows the verdict is the record, and it never changes what was
-        # declared: a dressed `red` still halts.
-        value = declared.text[len(_SUITE_PREFIX):].strip().split(maxsplit=1)
-        return value[0].strip("*_`") if value else ""
-
-    def marker_environment_kinds(self, change: ChangeLayout) -> list[str]:
-        """The kind of each `Environment:` line in the closing marker's first run of consecutive
-        `Environment:` lines, in order — one per container cell a gate ran. Empty when the marker
-        declares none. Read from the same parsed record `suite_verdict` reads, so a dressed line
-        declares and a mention does not. Nor does a line that opens with `Environment:` after the
-        first run has ended."""
-        return [self._environment_kind(line.text)
-                for line in self._marker_record(change).read(record_declarations.ENVIRONMENT)]
-
-    def report_environment_kinds(self, change: ChangeLayout, step: Step) -> list[str]:
-        """The kind of each `Environment:` line in the first run of consecutive `Environment:`
-        lines in the step's own report, in order. A line that opens with `Environment:` after that
-        run has ended declares nothing."""
-        report = self._change_file_record(change, step.artifact)
-        return [] if report is None else [
-            self._environment_kind(line.text)
-            for line in report.read(record_declarations.ENVIRONMENT)]
-
-    def marker_environment_kind(self, change: ChangeLayout) -> str | None:
-        """The kind of the closing marker's first `Environment:` line, or `None` when it has
-        none. A compatibility query: the verdict reads `marker_environment_kinds`."""
-        kinds = self.marker_environment_kinds(change)
-        return kinds[0] if kinds else None
-
-    def report_environment_kind(self, change: ChangeLayout, step: Step) -> str | None:
-        """The kind of the first `Environment:` line in `step`'s own report, or `None`."""
-        kinds = self.report_environment_kinds(change, step)
-        return kinds[0] if kinds else None
-
-    @staticmethod
-    def _environment_kind(declared: str) -> str:
-        """The first word of the declaration's value, case kept — `""` when the line has none."""
-        value = declared[len(_ENVIRONMENT_PREFIX):].strip().strip(_EMPHASIS).split(maxsplit=1)
-        return value[0].strip(_EMPHASIS) if value else ""
-
-    def card_has_no_suite(self, change: ChangeLayout) -> bool:
-        """Whether the project card on `main` declares `Test command: none`. It is `main`'s copy
-        and not the branch's: the card is settled on `main`, a branch opened before that carries
-        the old value, and a card the developer's own run could edit would let `Suite: none` hide a
-        red suite. A card that cannot be read, or that has no such line, has a suite, so
-        `Suite: none` never passes by default."""
-        card = self.files.read_text(os.path.join(change.instance_root, "system", "projects",
-                                                 change.project, "project.md"))
-        found = _CARD_TEST_COMMAND.search(card or "")
-        if found is None:
-            return False
-        value = found.group(1).split("<!--", 1)[0].strip().strip("*_`").strip()
-        return value.lower() == _NO_SUITE
+    def whole_suite_card(self, change: ChangeLayout) -> SuiteCard:
+        """What `main`'s card says the whole suite is. It is `main`'s copy and not the branch's:
+        the card is settled on `main`, and a card the developer's own run could edit would let
+        `none` hide a red suite. The line is read as the gate tool reads it."""
+        card = self._card(change)
+        if card is None:
+            return SuiteCard(SuiteCardState.UNREADABLE)
+        command = gate_suite.read_card_command(card)
+        if command is None:
+            return SuiteCard(SuiteCardState.NO_LINE, text=card)
+        if command.lower() == _NO_SUITE_COMMAND:
+            return SuiteCard(SuiteCardState.NONE, text=card)
+        return SuiteCard(SuiteCardState.COMMAND, command, card)
 
     def has_nfdr(self, change: ChangeLayout) -> bool:
         """Whether `docs/nfdr.md` exists under the card's `Product path:` on `main`. A card that
@@ -1398,7 +1872,7 @@ class DiskReader:
     def _product_directory(self, change: ChangeLayout) -> str | None:
         """The product the card's `Product path:` names, as the instance's `main` checkout holds
         it: a relative path is read from the instance root, an absolute one as written. `main`'s
-        card and not the branch's, for `card_has_no_suite`'s reason. `None` when the card cannot
+        card and not the branch's, for `whole_suite_card`'s reason. `None` when the card cannot
         be read, or has no such line or an empty one."""
         found = _CARD_PRODUCT_PATH.search(self._card(change) or "")
         if found is None:
@@ -1516,7 +1990,7 @@ class DiskReader:
 
     def language_resolved(self, change: ChangeLayout) -> bool:
         """Whether the closing marker declares a `Language resolution:` line at all — the
-        `LANGUAGE_RESOLUTION` row of the parsed record `suite_verdict` reads, matched by
+        `LANGUAGE_RESOLUTION` row of the marker's parsed record, matched by
         `_LANGUAGE_HEADING` so a labelled heading counts as the declaration it is."""
         return any(_LANGUAGE_HEADING.match(line.text) for line
                    in self._marker_record(change).read(record_declarations.LANGUAGE_RESOLUTION))
@@ -1591,14 +2065,6 @@ class DiskReader:
                 named.setdefault(int(note.group(1)), set()).add(note.group(2).lower())
         return named
 
-    def failing_cases(self, change: ChangeLayout) -> list[str]:
-        """Each `Failing:` line in the first run of consecutive `Failing:` lines in the closing
-        marker's body, undressed, in body order, and none when there is no marker. The engine runs
-        no tests, so these lines are the only way the marker shows which task a red case belongs
-        to. A line that opens with `Failing:` after that run has ended declares no case."""
-        return [line.text
-                for line in self._marker_record(change).read(record_declarations.FAILING)]
-
     def _marker_record(self, change: ChangeLayout) -> record_declarations.ParsedRecord:
         """The closing marker's body, parsed — an empty record when there is no marker. A field is
         asked of it by its row, never by a bare prefix: a mention inside `Developer Review Notes`
@@ -1623,7 +2089,8 @@ class DiskReader:
         artifact is `ad-hoc-plan`'s stub, which no run of that step wrote."""
         return tuple(skill for skill in step.fans_out_over
                      if (skill not in _GATED_BY_SKILL
-                         or self.run_verdict(change, _GATED_BY_SKILL[skill]) is RunVerdict.RUN)
+                         or self.run_verdict(change, _GATED_BY_SKILL[skill])
+                         in _GATED_BY_SKILL[skill].runs_when.audited_on)
                      and not self.stubbed(change, skill))
 
     def stubbed(self, change: ChangeLayout, skill: str) -> bool:
@@ -1669,11 +2136,27 @@ class DiskReader:
             # A step the records can skip is never the entry of a change that is already past it:
             # a later gating step on disk says the walk went by, and it resumes where it would
             # have before the step existed (CP-442).
+            # What counts is evidence a run left: a gated step the walk only passed is none, so
+            # the content step's pass cannot skip a plan the walk has still to pass (CP-1789).
             if (candidate.runs_when is not None or candidate == _QA_STEP) and any(
-                    later.gates and self.is_done(change, later) for later in steps[position + 1:]):
+                    later.gates and self.evidence_on_disk(change, later)
+                    for later in steps[position + 1:]):
+                continue
+            # The spec's review and fold are likewise never the entry of a change already past
+            # them, but a later step the walk only passed is no evidence of that: only what a
+            # later run left counts, every step after `spec-fold` and the audit among them.
+            if candidate.evidence in _SPEC_MOVES and any(
+                    self.evidence_on_disk(change, later)
+                    for later in self._after_the_spec_steps(steps)):
                 continue
             return candidate
         return None
+
+    @staticmethod
+    def _after_the_spec_steps(steps: tuple[Step, ...]) -> tuple[Step, ...]:
+        """The steps handed after the last of the spec's two."""
+        last = max(index for index, entry in enumerate(steps) if entry.evidence in _SPEC_MOVES)
+        return steps[last + 1:]
 
     def halt_report(self, change: ChangeLayout) -> str | None:
         """Where a halted step left its report, or None. The change branch first — every step
@@ -1785,7 +2268,6 @@ class WalkState:
     pending: dict = field(default_factory=dict)
     audits: dict = field(default_factory=dict)
     history: list = field(default_factory=list)
-    suite: str | None = None
     marker: str | None = None
     ended: str | None = None
     ended_reason: str = ""
@@ -1815,10 +2297,11 @@ class WalkState:
     # The provider `--provider` forced every step of this walk onto, or empty when each step
     # runs on its own. Defaulted, so an older state file still loads.
     forced_provider: str = ""
-    # The owner's ask, made at this walk's start, to run the gates' suites on their own Mac. Only a
+    # The owner's ask, made at this walk's start, to run the suite on their own Mac. Only a
     # fresh start carrying `--gate-owners-mac` sets it — the owner's, or a build-idea queue's that
     # holds the ask — and no card, product record or inherited variable does; every later launch
-    # of the walk reads it from here. Defaulted, so an older state file still loads.
+    # of the walk reads it from here, and the close alone acts on it. Defaulted, so an older state
+    # file still loads.
     gate_owners_mac: bool = False
     # How many times this walk launched `dependency-repair` (CP-861: at most one), and the reports
     # that existed when it did, so its own is the one that is new (CP-862). Both defaulted, so an
@@ -1833,8 +2316,8 @@ class WalkState:
     sweep_step: str = ""
     sweep_items: list = field(default_factory=list)
     # QA's step: how many times it was run once more for a missing red commit (CP-1319: one),
-    # the step whose red the repair answers (empty reads as the closing marker's), and the
-    # scenarios `main` was red on when it did. All defaulted, so an older state file still loads.
+    # the step whose red the repair answers, and the scenarios `main` was red on when it did. All
+    # defaulted, so an older state file still loads.
     qa_retries: int = 0
     repair_step: str = ""
     qa_main_red: str = ""
@@ -1845,10 +2328,11 @@ class WalkState:
     # builds a fresh state, so a walk entered at `audit` or `seal` runs the close first. Defaulted,
     # so an older state file still loads.
     close_passed: bool = False
-    # The exact `close passed — …` history line the close recorded on a `behave` card, handed to the
-    # seal launch (`CLOSE_VERDICT_VARIABLE`) and to no other. Empty on every other card, and for a
+    # The record of a close that made a run — the whole-suite line and its `Environment:` lines
+    # where the suite ran, then the `close passed — …` line — handed to the seal launch
+    # (`CLOSE_VERDICT_VARIABLE`) and to no other. Empty for a close that made no run, and for a
     # state written before it existed.
-    close_line: str = ""
+    close_record: str = ""
     schema_version: int = STATE_SCHEMA
 
     def to_json(self) -> dict:
@@ -2034,7 +2518,7 @@ _RECORDS_OWED = "records-owed"
 _RECORDS_OWED_STEPS = frozenset({"specs", "design", "plan"})
 _FULL_DEFINITION = "full"
 _SWEEP_RUN = "records-sweep"
-# Where a folded, sealed sweep restarts the change: the step that raised the records is run again
+# Where a folded, settled sweep restarts the change: the step that raised the records is run again
 # from its start, on a branch cut fresh from the records the sweep settled (CP-1112).
 _REENTRY_STEP = "specs"
 _SWEEP_SKILL = "product-docs"
@@ -2048,6 +2532,28 @@ _CARRY_BODY_MANY = ("The {step} step raised these items in the change's worktree
                     "records-owed. The walk copies each onto main as the step wrote it, so the "
                     "document sweep finds it open and can fold it.")
 _CARRY_PROGRESS = "carries {key}'s raised {things} onto main for the document sweep"
+# The small lane's relabel: the folder the small run's two reports move under, the one integrity
+# line that leaves a unit small, the commit's progress words and the halt's reason.
+SMALL_LANE_FOLDER = "small_lane"
+_LANE_CHECK_SMALL = "Lane check: small"
+_NO_LANE_CHECK = "no Lane check line"
+_RELABEL_PROGRESS = "relabels {key} full: its integrity report did not hold it small"
+_RELABEL_BODY = ("The integrity run found this change not small. The request's label is now "
+                 "full, the small run's changelog and integrity reports are kept under "
+                 f"{SMALL_LANE_FOLDER}/, and the walk goes on from the spec.")
+_RELABEL_FAILED = "relabel-failed — {what}"
+_RELABEL_NO_REQUEST = "change_request.md is not on the branch"
+_RELABEL_NO_SURFACE = "no surface for provider {provider}"
+_RELABEL_EXITED = "{command} exited {code}"
+_RELABEL_WRITE_FAILED = "writing change_request.md failed: {reason}"
+_RELABEL_MOVE_FAILED = "moving {name} failed: {reason}"
+# What a failed relabel could not put back, each one `<what> failed: <how>`, joined by `; ` inside
+# one pair of parentheses after the reason.
+_RELABEL_RESTORE_FAILED = "restoring {name} failed: {how}"
+_RELABEL_UNSTAGE_FAILED = "unstaging the relabel failed: git reset exited {code}"
+_RELABEL_BUILDER = "commit_builder commit"
+# What the relabel moves: the two reports a small run leaves that the full lane's run writes again.
+_SMALL_RUN_REPORTS = ("changelog-report.md", "code-integrity-report.md")
 _CARRY_REFUSED = "{owed} — cannot carry onto main: {why}"
 _CARRY_NO_SURFACE = "no surface for provider {provider}"
 _CARRY_BRANCH = "{repository} is on {branch}"
@@ -2061,7 +2567,7 @@ _NO_BRANCH = "detached"
 _SWEEP_REMOVED_VARIABLES = (
     "DETACH_WATCHER_ON_COMPLETE", "INSTRUMENT_RUN_CHAIN", "INSTRUMENT_RUN_WALK_ID",
     "INSTRUMENT_RUN_ROLE", "INSTRUMENT_RUN_AUDIT_TARGET", _CONTEXT_CAP_VARIABLE,
-    _GATE_OWNERS_MAC_VARIABLE, CLOSE_VERDICT_VARIABLE)
+    _GATE_OWNERS_MAC_VARIABLE, CLOSE_VERDICT_VARIABLE, LANE_VARIABLE, SERVED_SKILLS_VARIABLE)
 
 
 def engine_report_marker(step: Step) -> str:
@@ -2271,10 +2777,13 @@ def _missing_verdict_report(step: Step, found: str) -> str:
         f"The {step.id} step runs on one declared line in `{gate.artifact}`, and the walk found "
         f"none it can read: {found}.",
         "",
-        f"Add one of these lines to the header of `{gate.artifact}`, after `**Behaviour:**`:",
+        f"Add one of these lines to the header of `{gate.artifact}`, "
+        f"{gate.placed_after or 'after `**Behaviour:**`'}:",
         "",
-        f"    **{gate.prefix}** {gate.runs} — <the places the words live>",
-        f"    **{gate.prefix}** {gate.passes}",
+        f"    **{gate.prefix}** {gate.runs} — "
+        f"{gate.runs_reason or '<the places the words live>'}",
+        f"    **{gate.prefix}** {gate.passes}"
+        + (f" — {gate.passes_reason}" if gate.passes_reason else ""),
         "",
         f"The value's first word must be exactly `{gate.runs}` or `{gate.passes}`. Commit the "
         "line on the change branch and start the walk again. The engine moves this report out of "
@@ -2285,6 +2794,22 @@ def _missing_verdict_report(step: Step, found: str) -> str:
 
 def _missing(change: ChangeLayout, step: Step) -> str:
     """What a finished step failed to leave, named the way the owner looks for it."""
+    if step.evidence is Evidence.ROUTE_CUT:
+        return (f"{seed_route.ROUTE_LABEL} mark for the route as it stands in the seed at "
+                f"{change.nemawashi} — written by seed_route.py mark, after every edit to the "
+                "stations")
+    if step.evidence is Evidence.ROUTE_REVIEWED:
+        return (f"review of the route as it stands under system/projects/{change.project}/docs/"
+                f"{seed_route.REVIEW_FOLDER}/ — its {seed_route.DIGEST_LABEL} line is the route's")
+    if step.evidence is Evidence.ROUTE_FOLDED:
+        return (f"'{seed_route.FOLDED}' mark naming the review on disk in the seed — written by "
+                "seed_route.py mark --folded <review>")
+    if step.evidence is Evidence.SPEC_REVIEWED:
+        return (f"{_SPEC_REVIEW_FILE} committed on {change.key} in the change folder — its "
+                f"{seed_route.SPEC_DIGEST_LABEL} line is {_SPEC_FILE}'s digest")
+    if step.evidence is Evidence.SPEC_FOLDED:
+        return (f"{seed_route.FOLDED_LABEL} line in {_SPEC_FILE} on {change.key} naming the "
+                "review on disk — written by development-specs's fold run")
     if step.evidence is Evidence.STATION_FILE:
         return f"a station at {change.shukuba}"
     if step.evidence is Evidence.CHANGE_OPEN:
@@ -2351,12 +2876,14 @@ def _real_tracked_files(root: str) -> list[str]:
 class GateEnvironmentCheck:
     """The production environment-check port. It reads the plan's sourced evidence from the
     change's branch, prepares the current path contract, tracked-file inventory and the
-    product's committed decision record (read afresh at every ask), and asks
-    `gate_suite.check_gate` — which starts no process. Policy stays in the gate tool: this class
-    prepares context and reports a check it could not make."""
+    product's committed decision record (read afresh at every ask), and asks the `gate_check` it is
+    handed — `gate_suite.check_gate` in production, which starts no process. Policy stays in the
+    gate tool: this class prepares context and reports a check it could not make."""
 
-    def __init__(self, *, files, gate_files, contract, tracked_files, record_reader, guest_job):
+    def __init__(self, *, files, gate_files, contract, tracked_files, record_reader, guest_job,
+                 gate_check):
         self.files = files
+        self.gate_check = gate_check
         # The host's guest, from its login job (`gate_suite.GuestJob`), never from the plan.
         self.guest_job = guest_job
         self.gate_files = gate_files
@@ -2365,7 +2892,7 @@ class GateEnvironmentCheck:
         self.record_reader = record_reader
 
     def check(self, change: "ChangeLayout", core_dir: str) -> "gate_suite.CheckResult":
-        inputs = self._planned_inputs(change)
+        inputs = _recorded_inputs(self.files, change, planned=True)
         try:
             paths = self.contract(change)
         except development_path.ToolError as error:
@@ -2380,7 +2907,7 @@ class GateEnvironmentCheck:
             record = gate_suite.read_decision_record(paths, self.record_reader)
             context = gate_suite.CheckContext(
                 paths=paths, tracked_files=tuple(tracked), decision_record=record)
-            return gate_suite.check_gate(
+            return self.gate_check(
                 worktree=change.worktree, project=change.project, key=change.key, inputs=inputs,
                 context=context, files=self.gate_files, core_root=Path(core_dir),
                 out=io.StringIO(), guest_job=self.guest_job)
@@ -2388,21 +2915,28 @@ class GateEnvironmentCheck:
             raise EnvironmentCheckUnavailable(
                 f"the gate tool could not make the check: {error}") from None
 
-    def _planned_inputs(self, change: "ChangeLayout") -> object:
-        plan = self.files.read_text(os.path.join(change.branch_change_folder, _PLAN_FILE))
-        sections, blocks = _gate_inputs_blocks(plan or "")
-        if not sections:
-            raise EnvironmentCheckUnavailable(_NO_INPUTS_SECTION)
-        if not blocks:
-            raise EnvironmentCheckUnavailable(_NO_INPUTS_BLOCK)
-        if sections > 1 or len(blocks) > 1:
-            raise EnvironmentCheckUnavailable(_MANY_INPUTS_BLOCKS)
-        try:
-            return json.loads(blocks[0])
-        except ValueError as error:
-            raise EnvironmentCheckUnavailable(
-                f'the block under "Gate environment inputs" in the change\'s plan is not JSON: '
-                f"{error}") from None
+
+def _recorded_inputs(files, change: "ChangeLayout", *, planned: bool) -> object:
+    """The one `## Gate environment inputs` JSON block the change recorded on its branch: the
+    plan's when a plan was written (`planned`), else the developer's `gate_inputs.md`. Anything
+    else raises `EnvironmentCheckUnavailable`, naming the file."""
+    name = _PLAN_FILE if planned else _INPUTS_FILE
+    source = "the change's plan" if planned else f"the change's {name}"
+    held = files.read_text(os.path.join(change.branch_change_folder, name))
+    if held is None and not planned:
+        raise EnvironmentCheckUnavailable(_NO_INPUTS_FILE)
+    sections, blocks = _gate_inputs_blocks(held or "")
+    if not sections:
+        raise EnvironmentCheckUnavailable(_NO_INPUTS_SECTION.format(source=source))
+    if not blocks:
+        raise EnvironmentCheckUnavailable(_NO_INPUTS_BLOCK.format(source=source))
+    if sections > 1 or len(blocks) > 1:
+        raise EnvironmentCheckUnavailable(_MANY_INPUTS_BLOCKS.format(source=source))
+    try:
+        return json.loads(blocks[0])
+    except ValueError as error:
+        raise EnvironmentCheckUnavailable(
+            _INPUTS_NOT_JSON.format(source=source, error=error)) from None
 
 
 def _task_numbers(lines: list[str], prefix: str) -> list[int]:
@@ -2417,6 +2951,8 @@ def commit_shape_verdict(reader: DiskReader, change: ChangeLayout,
     commit of the task a saved-red note names — or `None`. A plan that
     cannot be read is `unreadable-plan` rather than a pass: a check that passes when it cannot
     read its input passes everything (CP-195)."""
+    if reader.writes_no_plan(change):
+        return None  # a small unit or a `Needs a plan: no` design has no plan, so no tasks to judge
     lane = reader.tdd_lane_tasks(change)
     if lane is None:
         return "unreadable-plan"
@@ -2609,15 +3145,10 @@ def _touches(folder: str, path: str) -> bool:
     return path == folder or path.startswith(folder + "/")
 
 
-def close_verdict(*, git: Git, behave: behave_run.ThrowawayBehave, places: dict,
-                  environ: dict) -> CloseVerdict:
-    """Whether every scenario the product holds passes on the change's final code. The order of
-    the checks is the contract (CP-1381 to CP-1386): a developer commit that touched the scenario
-    folder, no branch tip, Behave unavailable, no scenario, a scenario not passed, then the pass.
-    Behave's own report is read for nothing but pass or fail, by the reading QA's base run uses
-    (`_not_passed`); a commit's subject, a note, a plan's lane and QA's own commit and record are
-    read for nothing, and the only commit data read is the paths and `Role:` lines of
-    `main..<key>`."""
+def close_refusal(*, git: Git, places: dict) -> CloseVerdict:
+    """The close's first check on a `behave` card (CP-1381): a developer commit that touched the
+    scenario folder, or one whose paths git cannot list. It runs nothing. The only commit data
+    read is the paths and `Role:` lines of `main..<key>`."""
     repo, key = places["repo"], places["branch"]
     folder = os.path.relpath(places["scenario_folder"], places["worktree"])
     short = behave_run.SHORT_HASH_LENGTH
@@ -2636,6 +3167,19 @@ def close_verdict(*, git: Git, behave: behave_run.ThrowawayBehave, places: dict,
         return CloseVerdict(
             f"behave-unavailable — git could not list the paths commit {unreadable[0][:short]} "
             f"changed in {repo}", "", 0)
+    return CloseVerdict(None, "", 0)
+
+
+def close_behave(*, git: Git, behave: behave_run.ThrowawayBehave, places: dict,
+                 environ: dict) -> CloseVerdict:
+    """Whether every scenario the product holds passes on the change's final code. The order of
+    the checks is the contract (CP-1382 to CP-1386): no branch tip, Behave unavailable, no
+    scenario, a scenario not passed, then the pass. Behave's own report is read for nothing but
+    pass or fail, by the reading QA's base run uses (`_not_passed`); a commit's subject, a note, a
+    plan's lane and QA's own commit and record are read for nothing."""
+    repo, key = places["repo"], places["branch"]
+    folder = os.path.relpath(places["scenario_folder"], places["worktree"])
+    short = behave_run.SHORT_HASH_LENGTH
     tip = git.branch_tip(repo, key)
     if tip is None:
         return CloseVerdict(f"behave-unavailable — no branch {key} in {repo}", "", 0)
@@ -2651,6 +3195,204 @@ def close_verdict(*, git: Git, behave: behave_run.ThrowawayBehave, places: dict,
     if failing:
         return CloseVerdict(f"close-red — {failing}", tip, len(report.outcomes))
     return CloseVerdict(None, tip, len(report.outcomes))
+
+
+class SuiteUnavailable(Exception):
+    """The close could make no whole-suite run. `reason` is what its stop puts after the dash."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass(frozen=True)
+class SuiteRun:
+    """What one whole-suite run answered: whether the command was issued, the exit status (a
+    negative one is a process that ended on a signal, with no status of its own), every
+    `Environment:` line declared in the order printed, the first line written to standard error
+    (`""` when none was) and the command issued. Then what the run printed, so a red close can
+    name what failed: the tests its output names as failed or in error, its last non-blank line
+    of standard output, and where the whole output was kept, relative to the instance root
+    (`None` when it could not be written)."""
+
+    issued: bool
+    status: int
+    environment_lines: tuple[str, ...]
+    first_error_line: str
+    command: str
+    failures: tuple[str, ...] = ()
+    last_line: str = ""
+    log: str | None = None
+
+
+class WholeSuite:
+    """The close's whole-suite port: one run, at `commit`, of the whole test command on the card
+    text it is handed, which is `main`'s card as the close read it, in the environment `inputs` or
+    the owner's ask place it in. Raises `SuiteUnavailable` when no run can be made."""
+
+    def run(self, change: ChangeLayout, *, card: str, commit: str, inputs: object | None,
+            owners_ask: bool, environ: dict) -> SuiteRun:
+        raise NotImplementedError
+
+
+class GateWholeSuite(WholeSuite):
+    """The production whole-suite port: one gate-tool run in a throwaway clone of the product's
+    repository at `commit`. The copy sits beside the product worktree, never in the system temp
+    folder, so a container and the macOS guest can both reach it, and it is removed on every
+    outcome. Where and how the suite runs stays the gate tool's: this class hands it the path
+    contract with the copy as the product's checkout. Every card line the run reads, its
+    `Test command:` and its `Dependencies command:` among them, comes from the card text it is
+    handed. None comes from the copy or from the change worktree."""
+
+    def __init__(self, *, gate_host: gate_suite.Host, git: Git, files, contract) -> None:
+        self.gate_host = gate_host
+        self.git = git
+        self.files = files
+        self.contract = contract
+
+    def run(self, change: ChangeLayout, *, card: str, commit: str, inputs: object | None,
+            owners_ask: bool, environ: dict) -> SuiteRun:
+        try:
+            paths = self.contract(change)
+        except development_path.ToolError as error:
+            raise SuiteUnavailable(_PATHS_UNRESOLVED.format(message=error.message)) from None
+        try:
+            scratch = self.files.scratch_dir(os.path.dirname(paths["product_worktree"]),
+                                             f".close-{change.key}-")
+        except OSError as error:
+            raise self._no_copy(commit, str(error)) from None
+        try:
+            copy = os.path.join(scratch, "repo")
+            failure = self.git.clone_at(paths["product_repo"], commit, copy)
+            if failure is not None:
+                raise self._no_copy(commit, failure)
+            return self._issue(change, {**paths, "product_worktree": copy}, card=card,
+                               inputs=inputs, owners_ask=owners_ask, environ=environ)
+        finally:
+            self.files.remove_tree(scratch)
+
+    def _issue(self, change: ChangeLayout, paths: dict, *, card: str, inputs: object | None,
+               owners_ask: bool, environ: dict) -> SuiteRun:
+        host = replace(self.gate_host, contract=lambda worktree, project, key: paths,
+                       environ=environ)
+        out, err = io.StringIO(), io.StringIO()
+        try:
+            result = gate_suite.run_gate_on_card(
+                gate=gate_suite.Gate.CLOSE, step=gate_suite.WholeSuiteStep.CLOSE, card=card,
+                worktree=change.worktree, project=change.project, key=change.key,
+                inputs=inputs, owners_ask=owners_ask, host=host, out=out, err=err)
+        except (gate_suite.GateError, gate_suite.InputError) as error:
+            raise SuiteUnavailable(_NO_GATE_RUN.format(message=error)) from None
+        said = next((line for line in err.getvalue().splitlines() if line.strip()), "")
+        printed = out.getvalue()
+        return SuiteRun(issued=gate_suite.issued_the_command(result), status=result.status,
+                        environment_lines=tuple(result.environment_lines),
+                        first_error_line=said, command=result.command,
+                        failures=suite_failures(printed), last_line=suite_last_line(printed),
+                        log=self._keep(change, printed, err.getvalue()))
+
+    def _keep(self, change: ChangeLayout, printed: str, written: str) -> str | None:
+        """Write the run's whole output under the instance's `system/logs/`, which git ignores,
+        replacing the last close's for this change, and return its path relative to the instance
+        root. The throwaway copy is gone once the run ends, so this file is the one place a red
+        can be read in full. `None` when it cannot be written: the close's verdict never depends
+        on it."""
+        name = _CLOSE_LOG.format(project=change.project, key=change.key)
+        logs = os.path.join(change.instance_root, _LOGS_DIRECTORY)
+        try:
+            self.files.make_dirs(logs)
+            self.files.write_text(os.path.join(logs, name),
+                                  f"{_STDOUT_HEADING}\n{printed}\n{_STDERR_HEADING}\n{written}")
+        except OSError:
+            return None
+        return f"{_LOGS_DIRECTORY}/{name}"
+
+    @staticmethod
+    def _no_copy(commit: str, reason: str) -> SuiteUnavailable:
+        return SuiteUnavailable(_NO_COPY.format(
+            commit=commit[:behave_run.SHORT_HASH_LENGTH], reason=reason))
+
+
+# pytest's short test summary: a header line holding these words, then one `FAILED <id>` or
+# `ERROR <id>` line per test, the id ending at ` - <why>` or at the line's end, so an id with a
+# space in it is read whole. Only the lines right after a header are read: a test's captured
+# output, printed raw above it, may hold the same words. A matrix prints one summary per cell.
+# Other runners print no such section, and their red quotes the run's last line instead.
+_SUMMARY_HEADER = "short test summary info"
+_FAILURE_LINE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$")
+# How many failures the red names before it counts the rest; the log holds them all.
+_FAILURES_NAMED = 10
+# The gate tool's own lines on standard output, which are not the run's: its `Environment:`
+# declarations and, on a matrix, the line saying how each cell ended.
+_GATE_LINE_PREFIXES = (_ENVIRONMENT_PREFIX, "gate_suite: ")
+_LOGS_DIRECTORY = "system/logs"
+_CLOSE_LOG = "close-suite-{project}-{key}.log"
+_STDOUT_HEADING = "=== standard output ==="
+_STDERR_HEADING = "=== standard error ==="
+
+
+def suite_failures(printed: str) -> tuple[str, ...]:
+    """Each test a pytest short test summary in the run's output names as failed or in error,
+    once, in the order printed."""
+    found, in_summary = [], False
+    for line in printed.splitlines():
+        match = _FAILURE_LINE.match(line.rstrip()) if in_summary else None
+        if match:
+            found.append(match.group(1))
+        else:
+            in_summary = _SUMMARY_HEADER in line
+    return tuple(dict.fromkeys(found))
+
+
+def suite_last_line(printed: str) -> str:
+    """The run's last non-blank line of output, stripped, or `""` when it printed none. The gate
+    tool's own lines are not the run's and are passed over."""
+    return next((line.strip() for line in reversed(printed.splitlines())
+                 if line.strip() and not line.startswith(_GATE_LINE_PREFIXES)), "")
+
+
+def _red_evidence(run: SuiteRun) -> str:
+    """What a red close adds after its exit status: the failing tests, or the run's last line
+    where it named none, or its first line on standard error where it printed nothing on standard
+    output, then where the whole output is."""
+    parts = []
+    if run.failures:
+        named = ", ".join(run.failures[:_FAILURES_NAMED])
+        more = len(run.failures) - _FAILURES_NAMED
+        parts.append(f"failing: {named}" + (f" and {more} more" if more > 0 else ""))
+    elif run.last_line:
+        parts.append(f"its last line: {run.last_line}")
+    elif run.first_error_line:
+        parts.append(f"its first line on standard error: {run.first_error_line}")
+    if run.log is not None:
+        parts.append(f"the full output is in {run.log}")
+    return "".join(f" — {part}" for part in parts)
+
+
+def close_suite_refusal(run: SuiteRun, *, command: str, commit: str) -> str | None:
+    """Why the close stops on a whole-suite run, or `None` when it passes. The order is the
+    contract (CP-2208 to CP-2210): an environment declared not ready, whether or not the command
+    ran; then no command issued; then any status but `0`, which names what failed and where the
+    whole output is."""
+    for line in run.environment_lines:
+        if line.removeprefix(_ENVIRONMENT_PREFIX).startswith(_NOT_READY):
+            return f"environment-not-ready — {line}"
+    if not run.issued:
+        return _SUITE_UNAVAILABLE.format(why=run.first_error_line or _SILENT_GATE)
+    if run.status == 0:
+        return None
+    status = "without a status" if run.status < 0 else run.status
+    return (f"close-suite-red — {command} exited {status} at "
+            f"{commit[:behave_run.SHORT_HASH_LENGTH]}{_red_evidence(run)}")
+
+
+@dataclass(frozen=True)
+class _SuitePart:
+    """The whole-suite part of a passing close: its words in the history line, and the lines it
+    adds to the record, none where no run was made."""
+
+    words: str
+    record: tuple[str, ...] = ()
 
 
 def _qa_record_text(reader: DiskReader, change: ChangeLayout, places: dict, *,
@@ -2788,12 +3530,17 @@ class DevelopmentChain:
                  steps: tuple[Step, ...],
                  providers: ProviderFiles, process_table: walk_stop.ProcessTable,
                  checkout: product_checkout.Checkout, environment_check,
-                 behave: behave_run.ThrowawayBehave, qa_places, qa_asks: QaAskStore,
-                 chain_name: str = ""):
+                 behave: behave_run.ThrowawayBehave, whole_suite: WholeSuite, qa_places,
+                 qa_asks: QaAskStore,
+                 worktrees: ChangeWorktrees, chain_name: str = ""):
         self.store = store
+        # The port a small unit's branch and worktree are made through, before its first run.
+        self.worktrees = worktrees
         # The per-change record of QA's runs and the asks answered, shared by every walk.
         self.qa_asks = qa_asks
         self.behave = behave
+        # The port the close makes the change's one whole-suite run through.
+        self.whole_suite = whole_suite
         # `qa_places(change)` is where QA's run writes and commits: the path tool's `qa` target.
         self.qa_places = qa_places
         self.environment_check = environment_check
@@ -2849,18 +3596,25 @@ class DevelopmentChain:
             raise ChainRefused(str(refused)) from None
         return tuple((step.id, resolved[providers.step(step.id)]) for step in self.steps)
 
+    def _lane_steps(self, change: ChangeLayout) -> tuple[Step, ...]:
+        """The table this change walks: the handed one on the full lane — so a full unit's walk is
+        today's — and the handed one less the small lane's six stages on a small one. Computed per
+        change, never per engine: `self.steps` stays the handed table, whose id names the walk."""
+        return small_lane(self.steps) if self.reader.lane(change).small else self.steps
+
     def _key_and_entry(self, instance_root: str, project: str,
                        product_path: str) -> tuple[str, str]:
         self._refuse_to_overwrite_a_live_walk()
         key = self._resolve_key(instance_root, project)
         change = ChangeLayout(instance_root, project, key)
-        entry = self.reader.entry_step(change, self.steps)
+        steps = self._lane_steps(change)
+        entry = self.reader.entry_step(change, steps)
         if entry is None:
             refined = (" and its route refined"
                        if any(c.evidence is Evidence.REFINED for c in self.steps) else "")
             raise ChainRefused(f"{key} is already sealed{refined} — {change.trail_folder} exists.")
         entry = self._earlier_when_an_ask_is_open(project, key, entry)
-        for candidate in self.steps[self.reader.resume_index(change, self.steps):]:
+        for candidate in steps[self.reader.resume_index(change, steps):]:
             if candidate.id == entry.id:
                 break
             reason = self._bad_verdict(change, candidate, product_path)
@@ -2878,6 +3632,12 @@ class DevelopmentChain:
                     # A refused red is QA's to run again, and nothing is wrong with the walk.
                     return key, candidate.id
                 raise ChainRefused(f"stopped at {candidate.id}: {reason}")
+            if self._owes_a_relabel(change, candidate):
+                # The report was never settled into its relabel: the relabel was refused, or the
+                # walk stopped before the run's end was read. Walking past it would seal a unit
+                # found not small on the small lane, so the integrity run goes again, and its
+                # landing relabels.
+                return key, candidate.id
         return key, entry.id
 
     def _earlier_when_an_ask_is_open(self, project: str, key: str, entry: Step) -> Step:
@@ -3180,10 +3940,15 @@ class DevelopmentChain:
             # on, because every later step reads `state.key` for its launcher argument and for
             # the layout `advance` rebuilds on each re-entry.
             state.key = self.reader.discover_key(state.instance_root, state.project)
+            # The layout this step ran under was built with no key, so the lane it reads is full.
+            # Rebuilt from the key just found, so `_after` chooses the next step by the unit's own.
+            change = ChangeLayout(state.instance_root, state.project, state.key)
         if step.evidence is Evidence.MARKER_COMMIT:
             self._record_marker(state, change)
         state.history.append(f"{step.id} landed")
         self._close_the_return(state, step)
+        if self._relabelled_full(state, change, step):
+            return
         self._after(state, change, step)
 
     def _close_the_return(self, state: WalkState, step: Step) -> None:
@@ -3471,8 +4236,9 @@ class DevelopmentChain:
             builders[path] = builder
             companions.setdefault(path, companion)
             blocks.setdefault(path, {}).setdefault(title, (value, block))
-        root = os.path.realpath(repository)
-        return [_CarriedFile(path, companions[path], os.path.relpath(os.path.realpath(path), root),
+        root = self.files.real_path(repository)
+        return [_CarriedFile(path, companions[path],
+                             os.path.relpath(self.files.real_path(path), root),
                              before[path], builders[path]([block for _, block in held.values()]),
                              tuple(value for value, _ in held.values()))
                 for path, held in blocks.items()]
@@ -3506,10 +4272,8 @@ class DevelopmentChain:
         values = [value for carried in files for value in carried.values]
         many = len(values) > 1
         things = "items" if many else "item"
-        station = self.reader.open_station(state.instance_root, state.project)
-        progress = _CARRY_PROGRESS.format(key=change.key, things=things)
-        directional = (f"Shukuba: {station.removesuffix('.md')} — progress: {progress}"
-                       if station else f"Finish-line: {state.project} — progress: {progress}")
+        directional = self._directional(
+            state, _CARRY_PROGRESS.format(key=change.key, things=things))
         body = (_CARRY_BODY_MANY if many else _CARRY_BODY_ONE).format(step=step.id)
         listing = "\n".join(f"- {value}" for value in values)
         return [os.path.join(state.core_dir, "tools", "locked_python.sh"),
@@ -3519,6 +4283,140 @@ class DevelopmentChain:
                 "--body", f"{body}\n\n{listing}", "--actor", step.role,
                 "--directional", directional, "--surface", surface,
                 "--add", *[carried.relative for carried in files]]
+
+    def _directional(self, state: WalkState, progress: str) -> str:
+        """The directional trailer a commit of the walk's own carries: the open station, else the
+        finish line, with `progress` as how the commit advances it."""
+        station = self.reader.open_station(state.instance_root, state.project)
+        return (f"Shukuba: {station.removesuffix('.md')} — progress: {progress}" if station
+                else f"Finish-line: {state.project} — progress: {progress}")
+
+    def _relabelled_full(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
+        """Whether a landed integrity run put a small unit back on the full lane, and the walk
+        has gone on or halted for it: `True` once it has. A unit is left small only by exactly one
+        `Lane check: small` line. Any other reading (none, `full`, two lines) relabels it: the
+        request's `**Lane:** small` becomes `full`, the small run's changelog and integrity
+        reports move under `small_lane/`, and one commit on the change branch records both. The
+        walk then launches `specs`, and every later step reads the full lane. A failure of any
+        part puts back what the relabel changed and halts at the integrity step."""
+        if not self._owes_a_relabel(change, step):
+            return False
+        checks = self.reader.lane_checks(change)
+        provider = self._provider_or_halt(state, step)
+        if provider is None:
+            return True
+        surface = _SURFACES.get(provider)
+        failure = (_RELABEL_NO_SURFACE.format(provider=provider) if surface is None
+                   else self._relabel(state, change, step, provider, surface))
+        if failure is not None:
+            self._halt(state, step, _RELABEL_FAILED.format(what=failure))
+            return True
+        state.history.append(f"{RELABELLED} — {'; '.join(checks) or _NO_LANE_CHECK}")
+        self._launch_step(state, change, next(entry for entry in self.steps
+                                              if entry.id == _REENTRY_STEP))
+        return True
+
+    def _owes_a_relabel(self, change: ChangeLayout, step: Step) -> bool:
+        """Whether `step` is the integrity step of a small unit whose report on the branch does not
+        hold it small: anything but exactly one `Lane check: small` line."""
+        return (step.artifact == _INTEGRITY_REPORT and self.reader.lane(change).small
+                and self.reader.lane_checks(change) != [_LANE_CHECK_SMALL])
+
+    def _relabel(self, state: WalkState, change: ChangeLayout, step: Step, provider: str,
+                 surface: str) -> str | None:
+        """Make the relabel commit: why it failed, or `None`. The reports move first, then the
+        request is rewritten, then both moves are staged and one builder call commits them with the
+        request. A failure of any part puts back what the relabel changed — the request as it
+        was, each moved report in place, the staging undone — and names what it could not put
+        back after the reason, in one pair of parentheses."""
+        request = os.path.join(change.branch_change_folder, "change_request.md")
+        before = self.exact_files.read_text(request)
+        if before is None:
+            return _RELABEL_NO_REQUEST
+        env = with_provider(self.environ, provider)
+        moves = [(os.path.join(change.branch_change_folder, name),
+                  os.path.join(change.branch_change_folder, SMALL_LANE_FOLDER, name))
+                 for name in _SMALL_RUN_REPORTS
+                 if self.files.is_file(os.path.join(change.branch_change_folder, name))]
+        relative = [os.path.relpath(path, change.worktree) for move in moves for path in move]
+        request_relative = os.path.relpath(request, change.worktree)
+        moved: list[tuple[str, str]] = []
+        written = staged = False
+        failure = self._move_reports(moves, moved)
+        if failure is None:
+            try:
+                self.exact_files.write_text(request, _relabelled_request(before))
+                written = True
+            except OSError as error:
+                failure = _RELABEL_WRITE_FAILED.format(reason=error)
+        if failure is None:
+            staged = True
+            for command, argv in (
+                    ("git add", ["git", "-C", change.worktree, "add", "--", *relative]),
+                    (_RELABEL_BUILDER, self._relabel_command(state, change, step, surface,
+                                                             relative, request_relative))):
+                code = self.processes.run(argv, cwd=change.worktree, env=env)
+                if code != 0:
+                    failure = _RELABEL_EXITED.format(command=command, code=code)
+                    break
+        if failure is None:
+            return None
+        lost = self._put_back(change, env, request, before if written else None, moved,
+                              [*relative, request_relative] if staged else [])
+        return f"{failure} ({'; '.join(lost)})" if lost else failure
+
+    def _move_reports(self, moves: list[tuple[str, str]],
+                      moved: list[tuple[str, str]]) -> str | None:
+        """Move each report to its place under `small_lane/`, recording each move made in
+        `moved`: why the first that failed failed, or `None`."""
+        for source, destination in moves:
+            try:
+                self.files.make_dirs(os.path.dirname(destination))
+                self.files.replace(source, destination)
+            except OSError as error:
+                return _RELABEL_MOVE_FAILED.format(name=os.path.basename(source), reason=error)
+            moved.append((source, destination))
+        return None
+
+    def _put_back(self, change: ChangeLayout, env: dict[str, str], request: str,
+                  before: str | None, moved: list[tuple[str, str]],
+                  staged: list[str]) -> list[str]:
+        """Undo a failed relabel: the request written back when it was rewritten (`before`), each
+        moved report moved back, and `staged` unstaged when the relabel reached staging. Every
+        part is tried, one failing included; what names each that failed, in the order tried."""
+        lost = []
+        if before is not None:
+            try:
+                self.exact_files.write_text(request, before)
+            except OSError as error:
+                lost.append(_RELABEL_RESTORE_FAILED.format(name="change_request.md", how=error))
+        for source, destination in reversed(moved):
+            try:
+                self.files.replace(destination, source)
+            except OSError as error:
+                lost.append(_RELABEL_RESTORE_FAILED.format(name=os.path.basename(source),
+                                                           how=error))
+        if staged:
+            code = self.processes.run(["git", "-C", change.worktree, "reset", "--quiet", "--",
+                                       *staged], cwd=change.worktree, env=env)
+            if code != 0:
+                lost.append(_RELABEL_UNSTAGE_FAILED.format(code=code))
+        return lost
+
+    def _relabel_command(self, state: WalkState, change: ChangeLayout, step: Step, surface: str,
+                         staged: list[str], request_relative: str) -> list[str]:
+        """The builder call that commits the relabel in the change's worktree: the integrity
+        seat as the actor, each move's two halves declared `--staged` and the request `--add`ed
+        repository-relative, which the staged-set guard requires. No model wrote the commit, so it
+        carries no skill, co-author or reasoning effort."""
+        return [os.path.join(state.core_dir, "tools", "locked_python.sh"),
+                os.path.join(state.core_dir, "tools", "commit_builder.py"),
+                "--repo", change.worktree, "commit",
+                "--subject", f"{step.role}: {change.key} — {RELABELLED}",
+                "--body", _RELABEL_BODY, "--actor", step.role,
+                "--directional", self._directional(
+                    state, _RELABEL_PROGRESS.format(key=change.key)),
+                "--surface", surface, "--staged", *staged, "--add", request_relative]
 
     def _launch_sweep(self, state: WalkState, change: ChangeLayout, step: Step,
                       named: list[tuple[str, tuple[str, str] | None]]) -> None:
@@ -3579,7 +4477,8 @@ class DevelopmentChain:
         if unfolded:
             self._halt(state, halting, f"{_RECORDS_OWED} — not folded: {'; '.join(unfolded)}")
             return
-        if end != Ended.SEALED.value:
+        # The document chain's own success end, which its `--on-end` hook hands back as the word.
+        if end != CycleEnd.SETTLED.value:
             self._halt(state, halting, f"{_RECORDS_OWED} — {_SWEEP_SKILL} ended {end}")
             return
         why = self._clear_old_change(state, change)
@@ -3646,25 +4545,20 @@ class DevelopmentChain:
     def _launch_repair(self, state: WalkState, change: ChangeLayout, step: Step,
                        reason: str) -> bool:
         """Launch `dependency-repair` in place of halting, and say whether it did (CP-860, CP-861,
-        CP-1317). The engine runs no tests, so it cannot tell a red that is `main`'s from the
-        change's own; the repair's audit on `main` is what does, and it writes no report when the
-        red is not `main`'s (CP-865). Two reds are answered: a marker's `red-suite`, and QA's
-        step finding scenarios failing on `main` (`reason` is then the scenarios). Only a product
-        whose NFDR is on `main`, and only the walk's first."""
-        for_qa = step == _QA_STEP
-        if (not for_qa and (reason != _RED_SUITE or step.evidence is not Evidence.MARKER_COMMIT)
-                or state.repairs != 0 or not self.reader.has_nfdr(change)):
+        CP-1317). The engine runs no tests on `main`, so it cannot tell why `main` is red; the
+        repair's audit on `main` is what does, and it writes no report when the red is not one it
+        answers (CP-865). One red is answered: QA's step finding scenarios failing on `main`
+        (`reason` is then the scenarios). Only a product whose NFDR is on `main`, and only the
+        walk's first."""
+        if step != _QA_STEP or state.repairs != 0 or not self.reader.has_nfdr(change):
             return False
         provider = self._repair_provider_or_halt(state)
         if provider is None:
             return True
         state.repair_reports_before = self.reader.repair_reports(change)
         state.repairs += 1
-        if for_qa:
-            state.repair_step, state.qa_main_red = step.id, reason
-            said = f"{step.id} found main red — launching {_REPAIR_STEP.skill}"
-        else:
-            said = f"{step.id} red — launching {_REPAIR_STEP.skill}"
+        state.repair_step, state.qa_main_red = step.id, reason
+        said = f"{step.id} found main red — launching {_REPAIR_STEP.skill}"
         state.history.append(said)
         self.notifier.send(f"{self._headline(state)} — {said}")
         self._launch_run(state, change, _REPAIR_STEP, audited=None, run=_REPAIR_STEP.id,
@@ -3680,48 +4574,36 @@ class DevelopmentChain:
 
     def _settle_repair(self, state: WalkState, change: ChangeLayout, outcome: str) -> None:
         """The repair has ended (CP-862–CP-866, CP-1317). It answers the red the walk launched it
-        for, so every halt is named at that step: the marker step's `red-suite`, or QA's step's
-        `qa-main-red`."""
-        for_qa = state.repair_step == _QA_STEP.id
-        halted_step = _QA_STEP if for_qa else next(
-            candidate for candidate in self.steps
-            if candidate.evidence is Evidence.MARKER_COMMIT)
-        code = _QA_MAIN_RED if for_qa else _RED_SUITE
-        bare = f"{code} — {state.qa_main_red}" if for_qa else code
+        for, so every halt is named at QA's step, as `qa-main-red`."""
+        bare = f"{_QA_MAIN_RED} — {state.qa_main_red}"
         if outcome not in _FINISHED:
-            self._halt(state, halted_step, bare)
+            self._halt(state, _QA_STEP, bare)
             return
         before = set(state.repair_reports_before)
         new = [path for path in self.reader.repair_reports(change) if path not in before]
         if not new:
-            self._halt(state, halted_step, bare)
+            self._halt(state, _QA_STEP, bare)
             return
         # One run writes one report. Should several be new, none is trusted over another: the
         # repair is merged only if every one says so, and the halt names the first that does not.
         for report in new:
             word = self.reader.repair_verdict(report)
             if word != _MERGED:
-                self._halt(state, halted_step, f"{code} — {_REPAIR_STEP.skill} "
-                                               f"{word or 'declared no verdict'}: {report}")
+                self._halt(state, _QA_STEP, f"{_QA_MAIN_RED} — {_REPAIR_STEP.skill} "
+                                            f"{word or 'declared no verdict'}: {report}")
                 return
         provider = self._repair_provider_or_halt(state)
         if provider is None:
             return
         refusal = self._advance_onto_main(state, change, provider)
         if refusal is not None:
-            self._halt(state, halted_step, f"{code} — main's advance refused after "
-                                           f"{_REPAIR_STEP.skill} {_MERGED} ({refusal})")
+            self._halt(state, _QA_STEP, f"{_QA_MAIN_RED} — main's advance refused after "
+                                        f"{_REPAIR_STEP.skill} {_MERGED} ({refusal})")
             return
-        if for_qa:
-            said = f"{_REPAIR_STEP.id} {_MERGED} — asking {_QA_STEP.id}'s verdict again"
-            state.history.append(said)
-            self.notifier.send(f"{self._headline(state)} — {said}")
-            self._settle_qa(state, change, _QA_STEP)
-            return
-        state.history.append(f"{_REPAIR_STEP.id} {_MERGED} — re-closing")
-        self.notifier.send(f"{self._headline(state)} — {_REPAIR_STEP.skill} {_MERGED} — "
-                           f"{halted_step.id} re-closing")
-        self._launch_run(state, change, halted_step, audited=None)
+        said = f"{_REPAIR_STEP.id} {_MERGED} — asking {_QA_STEP.id}'s verdict again"
+        state.history.append(said)
+        self.notifier.send(f"{self._headline(state)} — {said}")
+        self._settle_qa(state, change, _QA_STEP)
 
     def _advance_onto_main(self, state: WalkState, change: ChangeLayout,
                            provider: str) -> str | None:
@@ -3749,7 +4631,6 @@ class DevelopmentChain:
 
     def _record_marker(self, state: WalkState, change: ChangeLayout) -> None:
         """What the closing marker declared, kept on the state for the sealed message."""
-        state.suite = self.reader.suite_verdict(change)
         state.marker = self.reader.marker_commit(change)
         state.deferrals = self.reader.deferrals(change)
 
@@ -3760,7 +4641,7 @@ class DevelopmentChain:
         """
         if step.evidence is not Evidence.MARKER_COMMIT or state.marker_recoveries >= 1:
             return False
-        if self.reader.entry_step(change, self.steps) is not step:
+        if self.reader.entry_step(change, self._lane_steps(change)) is not step:
             return False
         after = self.reader.resume_after(change, state.product_path)
         state.marker_recoveries += 1
@@ -3804,11 +4685,12 @@ class DevelopmentChain:
         # The relaunch goes through `entry_step`, so it can only restart the step that ended. When
         # an earlier step's evidence has gone missing, `entry_step` answers that step instead, and
         # handing it a task number would send it somewhere it was never asked to go.
-        resumed = self.reader.entry_step(change, self.steps)
+        steps = self._lane_steps(change)
+        resumed = self.reader.entry_step(change, steps)
         if (state.developer_marker_before is not None
                 and self.reader.marker_commit(change) == state.developer_marker_before
                 and resumed is not None
-                and self.steps.index(resumed) > self.steps.index(step)):
+                and steps.index(resumed) > steps.index(step)):
             resumed = step
         if resumed is not step:
             return False
@@ -3818,11 +4700,15 @@ class DevelopmentChain:
             return True
         # Nothing bounds how often a run may pause, so a run that stops without getting past the
         # last pause would be relaunched for ever. A resume must be after a later task than the
-        # one before it.
+        # one before it. A run with only the close left is launched with no cap and a resumed run
+        # checks only what no earlier one did, so a run that gets here could not land one task in
+        # one run's room: the task is too large for the cap, and the plan or the cap is the fix.
         if state.paused_after is not None and after <= state.paused_after:
+            cause = ("because the resumed run failed first" if failure
+                     else "so the next task did not fit in one run")
             self._halt(state, step, f"paused after task {after}, no later than the last pause "
                                     f"(after task {state.paused_after}) — no later task "
-                                    "landed")
+                                    f"landed, {cause}")
             return True
         if failure:
             state.failure_resumes += 1
@@ -3839,15 +4725,10 @@ class DevelopmentChain:
         landed; `describe` raises on it for every step before the entry it would otherwise walk
         past silently — one method, so the reasons and their order have one owner.
 
-        `environment-not-ready` is checked first, at the head of the marker branch and of the
-        integrity branch: a not-ready environment never ran the suite, so the verdict beside it
-        (`red-suite`, `integrity-stopped`) would name the wrong cause.
-
-        The closing marker's other reasons come next — `red-suite`, `missing-suite`,
-        `missing-language` — and only a marker passing all three has its tasks' commit shape
-        read (`_commit_shape_verdict`), on the repo `product_path` puts the per-task commits in.
-        `missing-environment` is last, for the marker and for the report alike: only a record that
-        passed everything above it is read for the environment it names."""
+        On the closing marker `missing-language` is checked first, and only a marker passing it has
+        its tasks' commit shape read (`_commit_shape_verdict`), on the repo `product_path` puts the
+        per-task commits in. No suite result is read from the marker or from a report: the close
+        runs the suite and judges it."""
         if step == _QA_STEP:
             return self._qa_landed_refusal(change)
         if step.declared_prefix == _SECURITY_PREFIX:
@@ -3856,33 +4737,14 @@ class DevelopmentChain:
                 return "security-stopped"
             return None if verdict in _SECURITY_PASSING else "missing-security"
         if step.declared_prefix == _INTEGRITY_PREFIX:
-            if _NOT_READY in self.reader.report_environment_kinds(change, step):
-                return _NOT_READY_REASON
             verdict = self.reader.declared_verdict(change, step)
             if verdict == "stopped":
                 return "integrity-stopped"
-            if verdict != "pass":
-                return "missing-integrity"
-            return self._environment_verdict(change,
-                                             self.reader.report_environment_kinds(change, step))
+            return None if verdict == "pass" else "missing-integrity"
         if step.evidence is Evidence.MARKER_COMMIT:
-            if _NOT_READY in self.reader.marker_environment_kinds(change):
-                return _NOT_READY_REASON
-            suite = self.reader.suite_verdict(change)
-            if suite == "red":
-                if not self._red_is_deferred(change):
-                    return "red-suite"
-            elif suite == _NO_SUITE:
-                # Only the card may say there is no suite, so this cannot hide a red one.
-                if not self.reader.card_has_no_suite(change):
-                    return "missing-suite"
-            elif suite != "green":
-                return "missing-suite"
             if not self.reader.language_resolved(change):
                 return "missing-language"
-            return (self._commit_shape_verdict(change, product_path)
-                    or self._environment_verdict(change,
-                                                 self.reader.marker_environment_kinds(change)))
+            return self._commit_shape_verdict(change, product_path)
         return None
 
     def _qa_landed_refusal(self, change: ChangeLayout) -> str | None:
@@ -3895,31 +4757,8 @@ class DevelopmentChain:
         return qa_red_verdict(self.reader, self.behave, change, self.qa_places(change),
                               environ=self.environ, draft=False).refusal
 
-    def _environment_verdict(self, change: ChangeLayout, kinds: list[str]) -> str | None:
-        """`missing-environment` unless a record that passed every other check declares at least
-        one environment and every declared kind is one of the environment kinds. The kinds are not
-        checked against a fresh resolution, and `none` — a run that issued no suite — passes
-        only where the card on `main` has no command."""
-        if not kinds or any(kind not in _ENVIRONMENT_KINDS for kind in kinds):
-            return "missing-environment"
-        if _NO_SUITE in kinds and not self.reader.card_has_no_suite(change):
-            return "missing-environment"
-        return None
-
     def _commit_shape_verdict(self, change: ChangeLayout, product_path: str) -> str | None:
         return commit_shape_verdict(self.reader, change, product_path)
-
-    def _red_is_deferred(self, change: ChangeLayout) -> bool:
-        """Whether a `Suite: red` marker's red is owned by deferred tasks: at least one `Failing:`
-        line, and every one of them names a task some `Deferred:` line names. The engine runs no
-        tests, so it can only compare those declarations. A `Failing:` line naming no readable task
-        (`— no task`, `— task x`) is owned by no deferral and keeps the red. A `Deferred:` line
-        naming no readable task defers nothing, and is never itself a halt."""
-        failing = self.reader.failing_cases(change)
-        deferred = self._task_numbers(self.reader.deferrals(change), _DEFERRED_PREFIX)
-        failing_tasks = self._task_numbers(failing, _FAILING_PREFIX)
-        return (bool(failing) and len(failing_tasks) == len(failing)
-                and all(number in deferred for number in failing_tasks))
 
     @staticmethod
     def _task_numbers(lines: list[str], prefix: str) -> list[int]:
@@ -3952,6 +4791,12 @@ class DevelopmentChain:
         if ((step.runs_when is not None or step == _QA_STEP)
                 and not self._gate_lets_through(state, change, step)):
             return
+        if step.evidence in _ROUTE_MOVES and not self._route_lets_through(state, change, step):
+            return
+        if step.evidence in _SPEC_MOVES and not self._spec_lets_through(state, change, step):
+            return
+        if self.reader.lane(change).small and not self._worktree_is_ready(state, change, step):
+            return
         if not step.fans_out_over:
             self._launch_run(state, change, step, audited=None, after=after)
             return
@@ -3964,33 +4809,101 @@ class DevelopmentChain:
         if not self._pending_for(state, step):
             self._after(state, change, step)
 
+    def _worktree_is_ready(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
+        """Whether a small unit's branch and worktree are there for `step`'s run, made now when
+        neither is. The full lane's first step makes them itself, so only a small unit, which
+        skips that step, is asked. A pair that cannot be made halts the walk at `step`, and
+        nothing is launched."""
+        outcome = self.worktrees.ensure(change)
+        if outcome.ready:
+            return True
+        self._halt(state, step, f"worktree-not-created — {outcome.report}")
+        return False
+
     def _run_the_close(self, state: WalkState, change: ChangeLayout) -> bool:
         """Run the close in front of the audit or the seal: whether the walk may go on. It is no
         run: it launches no seat or provider, writes no `halt_report.md`, makes no pending entry,
-        shim or commit, and tells the owner nothing on a pass. A card that does not say `behave`
-        passes it with the card's own reading and asks the path tool nothing. On a `behave` card
-        the verdict decides, and any refusal ends the walk halted at `close`."""
+        shim or commit, and tells the owner nothing on a pass. In order (CP-2206): on a `behave`
+        card the developer-commit check; the change's whole suite; on a `behave` card Behave. On
+        a `behave` card the developer-commit check also stops `behave-unavailable`, before the
+        whole suite, when the path tool cannot resolve the product or git cannot list a branch
+        commit's paths. The first refusal ends the walk halted at `close`."""
         card = self.reader.behave_card(change)
-        if not card.says_behave:
-            state.history.append(f"close passed — {card.read}")
-            state.close_passed = True
-            return True
-        try:
-            places = self.qa_places(change)
-        except development_path.ToolError as error:
-            self._halt_at(state, CLOSE, f"behave-unavailable — {error.message}")
+        places = None
+        if card.says_behave:
+            try:
+                places = self.qa_places(change)
+            except development_path.ToolError as error:
+                self._halt_at(state, CLOSE, f"behave-unavailable — {error.message}")
+                return False
+            refused = close_refusal(git=self.reader.git, places=places).refusal
+            if refused is not None:
+                self._halt_at(state, CLOSE, refused)
+                return False
+        suite = self._close_suite(state, change)
+        if suite is None:
             return False
-        verdict = close_verdict(git=self.reader.git, behave=self.behave, places=places,
-                                environ=self.environ)
-        if verdict.refusal is not None:
-            self._halt_at(state, CLOSE, verdict.refusal)
-            return False
-        count = "1 scenario" if verdict.scenarios == 1 else f"{verdict.scenarios} scenarios"
-        line = f"close passed — {count} passed at {verdict.commit[:behave_run.SHORT_HASH_LENGTH]}"
+        behaved = card.read
+        if places is not None:
+            verdict = close_behave(git=self.reader.git, behave=self.behave, places=places,
+                                   environ=self.environ)
+            if verdict.refusal is not None:
+                self._halt_at(state, CLOSE, verdict.refusal)
+                return False
+            count = ("1 scenario" if verdict.scenarios == 1
+                     else f"{verdict.scenarios} scenarios")
+            behaved = f"{count} passed at {verdict.commit[:behave_run.SHORT_HASH_LENGTH]}"
+        line = f"close passed — {suite.words}; {behaved}"
         state.history.append(line)
-        state.close_line = line
+        ran = bool(suite.record) or places is not None
+        state.close_record = "\n".join((*suite.record, line)) if ran else ""
         state.close_passed = True
         return True
+
+    def _close_suite(self, state: WalkState, change: ChangeLayout) -> _SuitePart | None:
+        """The close's whole-suite part: the one run of the command `main`'s card names, at the
+        branch tip, and none on a `Test command: none` card. The port is handed the card text
+        this part decided on, so the run issues that command and acts on that card's dependencies
+        line, whatever the branch's copy of the card says. A branch with no commit in the
+        product's repository stops this part `suite-unavailable`, before any run and before
+        Behave, on a `behave` card too. `None` once the walk has halted."""
+        card = self.reader.whole_suite_card(change)
+        if card.state is SuiteCardState.NONE:
+            return _SuitePart(_NO_SUITE_PART)
+        if card.state is SuiteCardState.UNREADABLE:
+            return self._no_suite_run(state, _CARD_UNREADABLE)
+        if card.state is SuiteCardState.NO_LINE:
+            return self._no_suite_run(state, _CARD_NO_COMMAND_LINE)
+        try:
+            inputs = None if state.gate_owners_mac else _recorded_inputs(
+                self.files, change, planned=not self.reader.writes_no_plan(change))
+        except EnvironmentCheckUnavailable as unavailable:
+            return self._no_suite_run(state, str(unavailable))
+        repo = self.reader.code_repo(change, state.product_path)
+        tip = self.reader.git.branch_tip(repo, state.key)
+        if tip is None:
+            return self._no_suite_run(state, _NO_BRANCH_TIP.format(key=state.key, repo=repo))
+        # The walk's stored ask is the only one the run may act on, so an inherited variable is
+        # taken out of what the gate tool reads.
+        environ = {name: value for name, value in self.environ.items()
+                   if name != _GATE_OWNERS_MAC_VARIABLE}
+        try:
+            run = self.whole_suite.run(change, card=card.text, commit=tip, inputs=inputs,
+                                       owners_ask=state.gate_owners_mac, environ=environ)
+        except SuiteUnavailable as unavailable:
+            return self._no_suite_run(state, unavailable.reason)
+        refusal = close_suite_refusal(run, command=run.command, commit=tip)
+        if refusal is not None:
+            self._halt_at(state, CLOSE, refusal)
+            return None
+        return _SuitePart(
+            f"whole suite green at {tip[:behave_run.SHORT_HASH_LENGTH]}",
+            (gate_suite.whole_suite_line(gate_suite.WholeSuiteStep.CLOSE, run.command),
+             *run.environment_lines))
+
+    def _no_suite_run(self, state: WalkState, why: str) -> None:
+        """Halt the walk at the close, which could make no whole-suite run, saying why."""
+        self._halt_at(state, CLOSE, _SUITE_UNAVAILABLE.format(why=why))
 
     def _gate_lets_through(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
         """The one gate every way into a step with a `RunsWhen` line shares, because `_start` and
@@ -4013,6 +4926,26 @@ class DevelopmentChain:
                 self._halt(state, step, f"no-way-in — {held} — {_NO_WAY_IN_ADVICE}")
                 return False
         return True
+
+    def _route_lets_through(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
+        """`True` launches a route move that is owed. One whose mark is already on disk is passed
+        with no launch, the way a gated step is: its history line says what was read, and `_after`
+        walks on from it."""
+        if not self.reader.is_done(change, step):
+            return True
+        state.history.append(self.reader.route_pass_line(change, step))
+        self._after(state, change, step)
+        return False
+
+    def _spec_lets_through(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
+        """`True` launches a spec step whose move the spec still owes. A step the spec does not
+        owe is passed with no launch, the way a route move is: its history line says what was
+        read, and `_after` walks on from it."""
+        if not self.reader.is_done(change, step):
+            return True
+        state.history.append(self.reader.spec_pass_line(change, step))
+        self._after(state, change, step)
+        return False
 
     def _clear_own_report(self, change: ChangeLayout, step: Step) -> None:
         """Once the verdict is settled, move this engine's own report out of the change folder,
@@ -4039,7 +4972,7 @@ class DevelopmentChain:
         if not self.files.is_file(report):
             self.files.make_dirs(change.branch_change_folder)
             self.files.write_text(report, _missing_verdict_report(step, found))
-        self._halt(state, step, f"missing-text-verdict — {found} in {gate.artifact}; "
+        self._halt(state, step, f"{gate.halt_word} — {found} in {gate.artifact}; "
                                 f"halt_report.md at {report}")
 
     def _provider_or_halt(self, state: WalkState, step: Step) -> str | None:
@@ -4057,7 +4990,7 @@ class DevelopmentChain:
         implementation launch passes — a first entry, an advance, a pause or failure relaunch, a
         missing-marker recovery, an explicit restart — before its shim, its pending entry or its
         launcher exists. Only an owed decision stops it; the walk's stored ask bypasses it."""
-        if state.gate_owners_mac:
+        if state.gate_owners_mac or self.reader.writes_no_plan(change):
             return True
         try:
             result = self.environment_check.check(change, state.core_dir)
@@ -4078,6 +5011,10 @@ class DevelopmentChain:
                                  >= QA_RUN_CEILING):
             self._halt(state, step, _QA_RUNS_SPENT.format(ceiling=QA_RUN_CEILING, key=state.key))
             return
+        review = self.reader.route_review_path(change) if step.hands_review else None
+        if step.hands_review and review is None:
+            self._halt(state, step, _NO_REVIEW_TO_HAND)
+            return
         if step.evidence is Evidence.MARKER_COMMIT and not self._environment_allows(
                 state, change, step):
             return
@@ -4091,12 +5028,22 @@ class DevelopmentChain:
 
         argv = [os.path.join(state.core_dir, "launchers", "skill", "launcher.sh"), step.skill,
                 state.project]
+        if review is not None:
+            argv.append(review)
         if step.takes_key:
             argv.append(state.key)
         if audited is not None:
             argv.append(audited)
         if after is not None:
             argv.append(str(after))
+            # Only a developer launch takes the second number: the landed tasks a resumed run has
+            # already checked, so this run checks the rest and not all of them again.
+            # Given only below `after`: a resume at or below the checked tasks has no range to name,
+            # and the run left without the number checks every landed task, which is the safe side.
+            checked = (self.reader.checked_through(change, state.product_path)
+                       if step.evidence is Evidence.MARKER_COMMIT else 0)
+            if 0 < checked < after:
+                argv.append(str(checked))
         if state.keep_awake:
             argv.append("--keep-awake")
         env = with_provider(self.environ, provider)
@@ -4108,22 +5055,34 @@ class DevelopmentChain:
         # reason the audit target is below: an `--advance` is fired by the previous run's shim,
         # which inherits that run's launch environment, so the step after implementation would
         # otherwise start under the cap its predecessor was given.
-        if step.evidence is Evidence.MARKER_COMMIT:
+        # A developer run with no plan task left is launched with no cap: a pause there could
+        # name no later task, so it could never be progress, and the walk halts a pause that names
+        # no later task. That holds for a re-entry too — a re-close after integrity, a return from
+        # QA — whose repair is not counted in tasks; under the cap it got one pause, then that halt.
+        if (step.evidence is Evidence.MARKER_COMMIT
+                and not self.reader.has_no_task_left(change, state.product_path)):
             env[_CONTEXT_CAP_VARIABLE] = str(state.context_cap)
         else:
             env.pop(_CONTEXT_CAP_VARIABLE, None)
-        # The owner's ask is the same shape as the cap: set for the steps that run a suite and only
-        # when this walk's stored ask says so, removed from every other launch.
-        if step.id in _GATE_CONSUMER_STEPS and state.gate_owners_mac:
-            env[_GATE_OWNERS_MAC_VARIABLE] = "1"
+        # The plan step's mark, set and removed the way the cap is (the comment at `_PLAN_STEP`).
+        if step == _PLAN_STEP:
+            env[SERVED_SKILLS_VARIABLE] = "1"
         else:
-            env.pop(_GATE_OWNERS_MAC_VARIABLE, None)
-        # The close's line is the seal's alone and is removed from every other launch, for the same
-        # reason: a seal reached by `--advance` inherits the last audit's environment.
-        if step.evidence is Evidence.SEALED and state.close_line:
-            env[CLOSE_VERDICT_VARIABLE] = state.close_line
+            env.pop(SERVED_SKILLS_VARIABLE, None)
+        # No launched run carries the owner's ask: the close alone acts on it. Removed rather than
+        # not set, for the cap's reason.
+        env.pop(_GATE_OWNERS_MAC_VARIABLE, None)
+        # The close's record is the seal's alone and is removed from every other launch, for the
+        # same reason: a seal reached by `--advance` inherits the last audit's environment.
+        if step.evidence is Evidence.SEALED and state.close_record:
+            env[CLOSE_VERDICT_VARIABLE] = state.close_record
         else:
             env.pop(CLOSE_VERDICT_VARIABLE, None)
+        # The lane is the same shape: the seal's alone, and only for a small unit.
+        if step.evidence is Evidence.SEALED and self.reader.lane(change).small:
+            env[LANE_VARIABLE] = LANE_SMALL
+        else:
+            env.pop(LANE_VARIABLE, None)
         # The engine's own environment is the previous run's: an `--advance` is fired by that
         # run's shim, which inherits its launch environment. So a non-audit launch removes the
         # target rather than merely not setting it, or the seal inherits the last audit's.
@@ -4172,8 +5131,9 @@ class DevelopmentChain:
         """The step has landed: launch the next one, or end the walk after the last. A walk
         also ends `sealed` at a landed seal when the change serves no station, because its `refine`
         would have no station to find."""
-        index = self.steps.index(step)
-        following = self.steps[index + 1] if index + 1 < len(self.steps) else None
+        steps = self._lane_steps(change)
+        index = steps.index(step)
+        following = steps[index + 1] if index + 1 < len(steps) else None
         if following is None or self._owes_no_refine(step, following, change):
             self._end(state, Ended.SEALED, self._sealed_summary(state))
             return
@@ -4221,10 +5181,11 @@ class DevelopmentChain:
             return
         hook, end, cwd, headline, forced_provider = due
         # The engine inherits the last step's launch environment, so the owner's ask is removed
-        # here as at every launch that is not a suite step: the ask never outlives its walk.
+        # here as at every launch: the ask never outlives its walk.
         env = with_provider(self.environ, forced_provider)
         env.pop(_GATE_OWNERS_MAC_VARIABLE, None)
         env.pop(CLOSE_VERDICT_VARIABLE, None)
+        env.pop(LANE_VARIABLE, None)
         run_end_hook(hook, end, cwd=cwd, processes=self.processes, notifier=self.notifier,
                      headline=headline, env=env)
 
@@ -4232,8 +5193,7 @@ class DevelopmentChain:
         audits = "; ".join(f"{skill}: {result}" for skill, result in sorted(state.audits.items()))
         deferred = (f" with deferrals ({', '.join(self._deferral_labels(state.deferrals))})"
                     if state.deferrals else "")
-        return (f"sealed {state.key} — suite {state.suite or 'unrecorded'} "
-                f"(marker {state.marker or 'unrecorded'}){deferred}; "
+        return (f"sealed {state.key} (marker {state.marker or 'unrecorded'}){deferred}; "
                 f"audits: {audits or 'none recorded'}")
 
     @staticmethod
@@ -4283,6 +5243,59 @@ class ExactFiles:
             raise
 
 
+@dataclass(frozen=True)
+class WorktreeOutcome:
+    """What `ChangeWorktrees.ensure` answers: whether the change's branch and worktree are there,
+    and when they are not, the command's own report (empty when ready)."""
+
+    ready: bool
+    report: str
+
+
+class ChangeWorktrees:
+    """The port the walk makes a change's branch and worktree through, and its adapter: one class
+    is both, by its methods and its bodies. It drives `create_change_worktree.py` in process, so the
+    command's identity and its refusal report are the walk's, and it repairs nothing — a half-made
+    pair goes to the command, which refuses it."""
+
+    def __init__(self, *, git: create_change_worktree.WorktreeGit, home: str):
+        self.git = git
+        self.home = home
+
+    def ensure(self, change: ChangeLayout) -> WorktreeOutcome:
+        """Ready when every repository of the change's topology already holds the branch and lists
+        the worktree; otherwise the command runs and its refusal, when it refuses, is the report."""
+        if self._both_there(change):
+            return WorktreeOutcome(True, "")
+        out = io.StringIO()
+        code = create_change_worktree.main(
+            ["--instance", change.instance_root, "--project", change.project, "--key", change.key],
+            git=self.git, stdout=out, home=self.home)
+        return WorktreeOutcome(True, "") if code == 0 else WorktreeOutcome(
+            False, self._report(out.getvalue()))
+
+    def _both_there(self, change: ChangeLayout) -> bool:
+        try:
+            topology = create_change_worktree.resolve_topology(
+                change.instance_root, change.project, change.key, self.git, self.home)
+            return all(self.git.branch_exists(target.repo, change.key)
+                       and self.git.listed_worktree(target.repo, target.worktree) is not None
+                       for target in topology.targets)
+        except (development_path.ToolError, OSError):
+            return False
+
+    @staticmethod
+    def _report(printed: str) -> str:
+        """The command's one JSON object as a line: its error, message, what changed and the state
+        of each repository."""
+        try:
+            report = json.loads(printed)
+            return (f"{report['error']} — {report['message']}; changed: {report['changed']}; "
+                    f"repos: {json.dumps(report['repos'])}")
+        except (ValueError, KeyError, TypeError):
+            return printed.strip()
+
+
 class Git:
     """The questions the reader asks git, each answered read-only against the one repo it is
     handed — the instance's, or an external product's."""
@@ -4296,6 +5309,17 @@ class Git:
         if result.returncode != 0:
             return []
         return [tuple(line.split("\t", 1)) for line in result.stdout.splitlines() if "\t" in line]
+
+    def clone_at(self, repo: str, commit: str, into: str) -> str | None:
+        """Clone `repo` into `into` and check `commit` out there. `None` on success, else the
+        first line git printed."""
+        for command in (["git", "clone", "--quiet", repo, into],
+                        ["git", "-C", into, "checkout", "--quiet", commit]):
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode != 0:
+                lines = (result.stderr or result.stdout).strip().splitlines()
+                return lines[0] if lines else f"git exited {result.returncode}"
+        return None
 
     def branch_has_path(self, repo: str, branch: str, path: str) -> bool:
         return subprocess.run(["git", "-C", repo, "cat-file", "-e", f"{branch}:{path}"],
@@ -4509,10 +5533,15 @@ def build_chain(state_path: str, *, notifier_command: str, engine_path: str,
         environment_check=GateEnvironmentCheck(
             files=files, gate_files=gate_suite.ReadOnlyFiles(), contract=_real_contract,
             tracked_files=_real_tracked_files, record_reader=gate_suite.GitRecordReader(),
-            guest_job=gate_suite.GuestJob(Path.home() / gate_suite.GUEST_JOB, str(Path.home()))),
+            guest_job=gate_suite.GuestJob(Path.home() / gate_suite.GUEST_JOB, str(Path.home())),
+            gate_check=gate_suite.check_gate),
         behave=behave_run.ThrowawayBehave(),
+        whole_suite=GateWholeSuite(gate_host=gate_suite.build_host(), git=Git(), files=files,
+                                   contract=_real_contract),
         qa_places=_real_qa_places,
         qa_asks=QaAskStore(files, os.path.dirname(os.path.abspath(state_path))),
+        worktrees=ChangeWorktrees(git=create_change_worktree.WorktreeGit(),
+                                  home=str(Path.home())),
         chain_name=name,
     )
 
@@ -4553,7 +5582,8 @@ def card_product_path(files, instance_root: str, project: str, home: str) -> str
 def check_commit_shape(args, *, files, git, home: str, out, err) -> int:
     """`--check-commit-shape`: the chain's commit-shape verdict on the closing marker the developer
     is about to commit. Prints `commit shape: ok` and exits 0, or prints the verdict the chain
-    would halt on — `missing-red-commit — task <N>…` or `unreadable-plan` — and exits 1.
+    would halt on — `missing-red-commit — task <N>…` or `unreadable-plan` — and exits 1. On a
+    change whose design reads `Needs a plan: no` it prints nothing and exits 0.
 
     It reads the change where the chain reads it, and refuses (exit 2) inputs that cannot name it,
     rather than answering of nothing: an answer of `ok` over no commits is the very miss this check
@@ -4591,6 +5621,10 @@ def check_commit_shape(args, *, files, git, home: str, out, err) -> int:
         return 2
     verdict = commit_shape_verdict(reader, change, product_path)
     if verdict is None:
+        # A change whose design needs no plan has no shape to state, so it prints nothing
+        # (CP-1792); a small unit keeps the `ok` it has always printed.
+        if reader.writes_no_plan(change) and not reader.lane(change).small:
+            return 0
         print("commit shape: ok", file=out)
         return 0
     print(verdict, file=out)
@@ -4676,6 +5710,26 @@ def check_qa_red(args, *, files, git, behave, places, environ: dict, out, err) -
     for location, status in verdict.outcomes:
         print(f"Scenario: {location} — {status}", file=out)
     return 0 if verdict.refusal is None else 1
+
+
+def advance_walk(chain: DevelopmentChain, *, notifier: Notifier, walk: str, run: str,
+                 outcome: str, out, err) -> int:
+    """`--advance`'s answer, from the `chain` and `notifier` it is handed: 0 when the chain
+    advanced, 3 when it refused and 5 when it crashed. A refusal or a crash is also sent through
+    `notifier`, since the advance runs detached and its output is read by nobody."""
+    try:
+        result = chain.advance(run, outcome)
+    except ChainRefused as exc:
+        print(f"chain_development: {exc}", file=err)
+        notifier.send(f"{walk} chain refused to advance {run} — {exc}")
+        return 3
+    except Exception as exc:
+        traceback.print_exc(file=err)
+        notifier.send(f"{walk} chain crashed advancing {run} on {outcome!r} "
+                      f"— {str(exc) or type(exc).__name__}")
+        return 5
+    print(f"chain_development: acted={result.acted} ended={result.ended}", file=out)
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -4859,19 +5913,8 @@ def main(argv: list[str] | None = None) -> int:
         steps = STEP_TABLES[walk]
         chain = build_chain(state_path, notifier_command=notifier_command,
                             engine_path=engine_path, steps=steps)
-        try:
-            result = chain.advance(run, outcome)
-        except ChainRefused as exc:
-            print(f"chain_development: {exc}", file=sys.stderr)
-            chain.notifier.send(f"{walk} chain refused to advance {run} — {exc}")
-            return 3
-        except Exception as exc:
-            traceback.print_exc(file=sys.stderr)
-            chain.notifier.send(f"{walk} chain crashed advancing {run} on {outcome!r} "
-                                f"— {str(exc) or type(exc).__name__}")
-            return 5
-        print(f"chain_development: acted={result.acted} ended={result.ended}")
-        return 0
+        return advance_walk(chain, notifier=chain.notifier, walk=walk, run=run,
+                            outcome=outcome, out=sys.stdout, err=sys.stderr)
 
     missing = [flag for flag, attribute in _START_REQUIRED_FLAGS if not getattr(args, attribute)]
     if missing:

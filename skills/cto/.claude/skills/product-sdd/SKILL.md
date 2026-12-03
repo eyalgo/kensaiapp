@@ -4,7 +4,7 @@ description: CTO-posture skill that authors a project's SDD — the architecture
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.2.0"
+  version: "1.4.0"
   created: "2026-10-03"
   category: product-definition
   tags: sdd, cto, product-definition, architecture-cut, upstream-chain
@@ -37,6 +37,12 @@ re-runs the skill, and **the run folds the answered companion on its next round*
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" cto`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **CTO role required.** If invoked outside CTO posture (neither a `cto:` session nor the `cto`
 subagent), **write nothing** and stop, saying: *"product-sdd requires CTO posture. Switch? (Open a
@@ -146,7 +152,10 @@ the `Version:` line on any run that changes the SDD's content.
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and
 supply its variables (`<repo>` from Step 1, the `--add`/`--rm` paths, the actor, subject and body, the
-directional). The builder stages, derives `Role:` and lays the trailer block; this step never
+directional, `--reasoning-effort`). Pass `--reasoning-effort` exactly as the run's bootstrap names the
+level, and omit it when the bootstrap names none
+(`<CORE>/doctrine/governance/commit_via_builder.md` item 7). The builder stages, derives `Role:` and lays the trailer
+block; this step never
 hand-writes a `git commit`, spells a trailer, or `cd`s into the repo.
 
 **A run that changes nothing builds no commit and touches no disk.** If it folded no answer, changed no
@@ -164,7 +173,8 @@ companion as the one `--rm` path when removed. `<D>` is `<Product path>/docs` re
   commit as the fold it precedes.
 
 **Actor.** Every commit this run makes — from the `cto` agent or an interactive `cto:` session alike —
-names `--actor cto --skill product-sdd`. **And `--prompt product-sdd/rich`**, naming the body this skill
+names `--actor cto --skill product-sdd`, with `--reasoning-effort` as above.
+**And `--prompt product-sdd/rich`**, naming the body this skill
 is the carrier for; it takes the bare name, never a path. Subject, body and trailers are the recipe's
 variables.
 

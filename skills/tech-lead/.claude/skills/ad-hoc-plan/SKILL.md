@@ -21,7 +21,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.2.0"
+  version: "2.4.2"
   created: "2026-09-11"
   category: planning
   tags: tobiishi, tl_instruction, change_design, change_spec, tech-lead, development
@@ -44,13 +44,13 @@ the request — or, unattended, the request alone. What leaves, committed on the
 | File | Shape | Who reads it next |
 |---|---|---|
 | `change_spec.md` | **stub** — § *The stub spec* | `development-code-integrity`, as the behavioural intent behind the plan |
-| `change_design.md` | **stub** — § *The stub design* | `development-implementation` Step 1b, which cross-checks the instruction against it |
+| `change_design.md` | **stub** — § *The stub design* | `development-implementation` `prompts/review.md` Step 1b, which cross-checks the instruction against it |
 | `tl_instruction.md` | **full** — planned by the body `development-plan` follows (Step 6) | `development-implementation`, as its primary contract |
 | `ad_hoc_plan_report.md` | `templates/report.md` — § *The run's report*; on a stop, committed on `main` instead | the owner, or whoever comes to the change next |
 
 **This file owns the run, not the plan.** How a `tl_instruction.md` is planned and written — the
 review, its header, its layout, its task shapes and their exact `#### Implement` markers, its review
-notes, its corrections — is `<CORE>/prompts/tech_lead_create_tl_instruction.md`, the planning body `development-plan` follows too.
+notes, its corrections — is `../development-plan/prompts/plan.md`, the planning body `development-plan` follows too.
 This run follows it once its stub spec and design are written, so the two skills differ in their
 input and nothing else they plan by. The design's shape is
 `<CORE>/../skills/architect/.claude/skills/development-design/references/change_design_template.md` (or `.preserving.md`); the
@@ -59,6 +59,12 @@ None of them is restated here. What is this skill's own is the brief, which part
 design a stub keeps, and when the run stops.
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" tech-lead`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Tech Lead only.** Run in a `tech-lead:` session or as the `tech-lead` subagent. Invoked from
 anywhere else, halt at once, say the posture is wrong, and name the way in.
@@ -88,7 +94,7 @@ stub spec and design exist so the instruction has what the next stages cross-che
   `Languages:`, and `Setup command:`, which Step 4's command runs in the new worktree.
 - **The product's decision files, where they exist** — `adr/`, `nfdr.md`, `fdr.md` and the parts
   table of `SDD.md` § 3, under the product's `docs/`. Read, and bound by, exactly as
-  `<CORE>/prompts/tech_lead_create_tl_instruction.md` § *Pre-flight — Read decision files* says: optional context, and their absence
+  `../development-plan/prompts/plan.md` § *Pre-flight — Read decision files* says: optional context, and their absence
   is never an error. The product is in this repository (a relative `Product path:`) or in its own
   (an absolute one); both are planned.
 
@@ -113,10 +119,13 @@ The closing message still says what it says.
 - **On a plan**, it is written in `$WORKTREE` and committed in Step 8 with the three files, so the
   branch carries it and the seal lands it on `main`.
 - **On a stop**, it is written in the main working tree and committed there on its own, through the
-  builder, with `--add` naming it alone, `--actor tech-lead`, `--skill ad-hoc-plan`, and a subject of
+  builder, with `--add` naming it alone, `--actor tech-lead`, `--skill ad-hoc-plan`,
+  `--reasoning-effort`, and a subject of
   `tech-lead: <key> — ad-hoc plan stopped (<the case>)`: a stop before Step 4 has no branch to hold it, and Step 4's
   stop may leave one that is not the run's to keep. A later run of the same change overwrites it, and
-  on a plan its branch carries the new one.
+  on a plan its branch carries the new one. Pass
+  `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it when the bootstrap
+  names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 - **Three stops write none**, and report in the closing message only — the owner's call, 2026-10-24.
   The wrong posture, and no single active Tobiishi, because there is nothing to write into. And the
   change's branch or worktree already existing (Step 1, item 4), because that branch holds, or will
@@ -175,7 +184,7 @@ Resolve the product for reading on the main working tree, which holds what the b
 from (for a product in its own repository, its checkout at `Product path:`): `PROJECT_DOCS` = `<Product path>/docs` and `PROJECT_ROOT` = its parent, a relative
 `Product path:` resolving from the instance root and an absolute one read as written
 (`development-specs` Step 1). Read the decision files that exist, as
-`<CORE>/prompts/tech_lead_create_tl_instruction.md` § *Pre-flight — Read decision files* says.
+`../development-plan/prompts/plan.md` § *Pre-flight — Read decision files* says.
 
 Then open everything the Request and the brief name, and resolve each claim the way
 `<CORE>/prompts/principal_pm_cut_seeds.md` § *Ground every claim before you cut — holds, holds
@@ -209,7 +218,7 @@ tasks from them. Settle, in this order:
    recorded in `## Locked Answers`; where no safe default exists → stop.
 3. **Where it lands** — blast radius, sub-jobs, build order, a hint only where the approach is
    non-obvious, and the tests each sub-job adds. Each new piece of logic goes in the part that owns
-   it, by the placement row of `<CORE>/prompts/tech_lead_create_tl_instruction.md` Step 2. Where `nfdr.md § 1.2` fixes the module set, it binds:
+   it, by the placement row of `../development-plan/prompts/plan.md` Step 2. Where `nfdr.md § 1.2` fixes the module set, it binds:
    a change that needs a module the set does not have → stop, since that decision belongs to the
    records' owner. Where no records exist, the design's module boundaries are this run's to decide.
 
@@ -232,7 +241,7 @@ worktree there on the same key. `$WORKTREE` is the `worktree` of the `repos` ent
 `changed` and `repos` as printed, and do not retry or create anything by hand.
 
 From here on `$WORKTREE` is the working root. Resolve `PROJECT_DOCS` and `PROJECT_ROOT` exactly as
-`<CORE>/prompts/tech_lead_create_tl_instruction.md` § *Resolve the product* does: the path tool's contract, never a path composed by hand, so an external product's
+`../development-plan/prompts/plan.md` § *Resolve the product* does: the path tool's contract, never a path composed by hand, so an external product's
 docs and code are read in its product worktree. Every file below is written under
 `$WORKTREE/system/projects/<project>/journey/tobiishi/<key>/`.
 
@@ -263,7 +272,7 @@ by their `**Planned by:** ad-hoc-plan` line (`<CORE>/tools/chain_development.py`
 
 `change_design.md`, from the design template for the change's `Behaviour`. **Short, not
 missing:** keep every section the template has, and write each as briefly as the change allows.
-`development-implementation` Step 1b cross-checks the instruction against §3, §4 and §5, so a section it looks for must be there to find.
+`development-implementation` `prompts/review.md` Step 1b cross-checks the instruction against §3, §4 and §5, so a section it looks for must be there to find.
 
 - the header, `Category` and `Behaviour` copied verbatim from the spec, and the `Publishes text:` line on
   the line after `Behaviour:`, **decided by this run** from the spec: `yes — <the places the words live>`
@@ -278,7 +287,7 @@ missing:** keep every section the template has, and write each as briefly as the
 
 ### Step 6 — Plan
 
-Follow `<CORE>/prompts/tech_lead_create_tl_instruction.md` from § *Pre-flight — Read decision files* through its Step 3, with
+Follow `../development-plan/prompts/plan.md` from § *Pre-flight — Read decision files* through its Step 3, with
 the spec and design Step 5 wrote as its input: the same pass `development-plan` makes over the
 pipeline's. After the plan header's `**Scope:**` line, one line more:
 `**Planned by:** ad-hoc-plan — development-plan did not run on this change; written to its rules.`
@@ -301,8 +310,9 @@ Step 8's commit carries it.
 
 ### Step 8 — Commit
 
-One commit on the change branch, by `<CORE>/prompts/tech_lead_create_tl_instruction.md` Step 4, with `--add` naming the three
-files and `ad_hoc_plan_report.md` by **repo-relative** path; `--skill ad-hoc-plan`; a
+One commit on the change branch, by `../development-plan/prompts/plan.md` Step 4, with `--add` naming the three
+files and `ad_hoc_plan_report.md` by **repo-relative** path; `--skill ad-hoc-plan`;
+`--reasoning-effort`; a
 subject of `tech-lead: <key> — ad-hoc plan (spec, design, instruction, report)`; and the directional
 `<CORE>/doctrine/governance/commit_via_builder.md` item 6 resolves for a project artifact. Never hand-write `git commit` or a trailer.
 

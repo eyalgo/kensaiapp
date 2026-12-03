@@ -2,15 +2,19 @@
 
 WHY THIS FILE LOOKS LIKE THIS
     The contract is about processes — a hook that returns while its engine is still working, an
-    engine that outlives the hook and writes after the watcher is gone — so each test here writes a
-    real shim and runs it. The engine is a stand-in script that records what it was given, waits on
-    a release file the test writes, and then writes to both of its output streams. Only the disk
+    engine that outlives the hook and writes after the watcher is gone — so each test here writes
+    a real shim and runs it. The engine is a stand-in script that records what it was given, waits
+    on a release file the test writes, and then writes to both of its output streams. Only the disk
     port is a fake, and only where the test is about what `write_shim` asks of it.
+
+    No verdict here depends on elapsed time. Each test waits on the event itself, so a hook that
+    waits on its held engine never returns, and the suite's hang limit (`core/pytest.ini`) fails it.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -21,12 +25,9 @@ import pytest
 import chain
 import completion_shim
 
-# How long the stand-in engine holds on its release file, at most. The same cap
-# `test_chain_development.py` holds its stub launcher for.
+# How long `test_chain.py`, which imports it, holds its own stub at most. The stand-in engine here
+# has no cap: it holds until it is released, or until the test process that made it is gone.
 HOLD_CAP = 30
-# The bound the hook is run under here, standing in for the watcher's own, which is a literal
-# inside `watch_agent.py`. It is under the hold cap, so a hook that waited on its engine times out.
-HOOK_BOUND = 15
 
 _ENGINE = """\
 import json, os, sys, time
@@ -36,20 +37,22 @@ with open(os.path.join(here, "argv.json"), "w") as handle:
 with open(os.path.join(here, "stdin.txt"), "w") as handle:
     handle.write(sys.stdin.read())
 release = os.path.join(here, "release")
-for _ in range(HOLD_CAP * 20):
-    if os.path.exists(release):
-        break
+while not os.path.exists(release):
+    os.kill(TEST_PID, 0)  # raises once the test process is gone, so no engine is left holding
     time.sleep(0.05)
-print("engine out line")
-print("engine err line", file=sys.stderr)
+# Both streams are flushed before the marker is written, so the marker means the log is complete.
+print("engine out line", flush=True)
+print("engine err line", file=sys.stderr, flush=True)
 with open(os.path.join(here, "marker"), "a") as handle:
     handle.write("done\\n")
-""".replace("HOLD_CAP", str(HOLD_CAP))
+"""
 
 
-def wait_for(predicate, seconds: float = 20.0) -> bool:
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+def wait_for(predicate, seconds: float | None = None) -> bool:
+    """Poll until `predicate` holds. With no `seconds` the wait has no deadline of its own, and the
+    suite's hang limit fails a test whose event never comes."""
+    deadline = None if seconds is None else time.monotonic() + seconds
+    while deadline is None or time.monotonic() < deadline:
         if predicate():
             return True
         time.sleep(0.1)
@@ -81,7 +84,8 @@ class Engine:
         self.directory = root / directory
         self.directory.mkdir(parents=True)
         self.script = self.directory / "engine.py"
-        self.script.write_text(_ENGINE)
+        self.script.write_text(_ENGINE.replace("TEST_PID", str(os.getpid())))
+        self.fired = 0
         # The shim starts the engine through the runner beside it. A stand-in runs the interpreter
         # this suite runs on, since the real runner needs the lock files of the instance holding it.
         self.runner = self.directory / "locked_python.sh"
@@ -105,27 +109,32 @@ class Engine:
 
     def fire(self, outcome="completed", **kwargs) -> subprocess.CompletedProcess:
         """The hook, run the way the watcher runs it."""
-        return subprocess.run([str(self.shim), outcome], capture_output=True, text=True,
-                              timeout=HOOK_BOUND, **kwargs)
+        result = subprocess.run([str(self.shim), outcome], capture_output=True, text=True,
+                                **kwargs)
+        self.fired += 1
+        return result
 
     def finished(self, runs: int = 1) -> bool:
         return self.marker.exists() and len(self.marker.read_text().splitlines()) >= runs
+
+    def stop(self) -> None:
+        """Release the engine and wait for every run the hook started to reach its last write."""
+        self.release.write_text("")
+        if self.fired:
+            wait_for(lambda: self.finished(self.fired))
 
 
 @pytest.fixture
 def engine(tmp_path):
     held = Engine(tmp_path)
     yield held
-    held.release.write_text("")  # never leave an engine holding past its test
+    held.stop()  # never leave an engine running past its test
 
 
-def test_the_hook_returns_inside_the_watchers_bound_while_its_engine_is_held(engine):
-    began = time.monotonic()
-
+def test_the_hook_returns_while_its_engine_is_held(engine):
     result = engine.fire()
 
     assert result.returncode == 0
-    assert time.monotonic() - began < HOLD_CAP - 10
     assert not engine.marker.exists()
 
 
@@ -143,9 +152,7 @@ def test_the_engines_output_goes_to_its_log_never_the_hooks_pipe(engine):
     assert wait_for(engine.finished)
 
     assert (result.stdout, result.stderr) == ("", "")
-    assert wait_for(lambda: engine.log.exists()
-                    and set(engine.log.read_text().splitlines())
-                    == {"engine out line", "engine err line"})
+    assert set(engine.log.read_text().splitlines()) == {"engine out line", "engine err line"}
 
 
 def test_the_log_is_appended_never_truncated(engine):
@@ -156,15 +163,7 @@ def test_the_log_is_appended_never_truncated(engine):
     engine.release.write_text("")
 
     assert wait_for(lambda: engine.finished(runs=2))
-    # The marker `finished` waits for is written before the engine's buffered stdout is flushed
-    # at exit, so the log is read until its whole content has arrived, under one deadline.
-    complete = sorted(["engine out line", "engine err line"] * 2)
-    deadline = time.monotonic() + 30.0
-    while True:
-        lines = engine.log.read_text().splitlines()
-        if sorted(lines[1:]) == complete or time.monotonic() >= deadline:
-            break
-        time.sleep(0.05)
+    lines = engine.log.read_text().splitlines()
     assert lines[0] == "an earlier line"
     assert sorted(lines[1:]) == sorted(["engine out line", "engine err line"] * 2)
 
@@ -193,9 +192,9 @@ def test_every_word_survives_spaces_and_shell_metacharacters(tmp_path):
         assert wait_for(held.finished)
         assert json.loads((held.directory / "argv.json").read_text()) == [
             "--advance", awkward, "--launch", "$(echo hi)", "completed"]
-        assert wait_for(lambda: held.log.exists() and "engine out line" in held.log.read_text())
+        assert "engine out line" in held.log.read_text()
     finally:
-        held.release.write_text("")
+        held.stop()
 
 
 def test_the_engine_reads_nothing_from_the_hooks_stdin(engine):
@@ -342,7 +341,8 @@ def test_a_port_that_answers_none_for_an_unreadable_file_reads_as_no_message():
 
 
 def test_the_shim_starts_the_engine_through_the_runner_beside_it(tmp_path):
-    text = completion_shim.shim_text("/pinned core/tools/engine.py", ("--advance", "s.json"), "/l.log")
+    text = completion_shim.shim_text("/pinned core/tools/engine.py", ("--advance", "s.json"),
+                                     "/l.log")
 
     assert "nohup '/pinned core/tools/locked_python.sh' '/pinned core/tools/engine.py' " in text
     assert "python3" not in text

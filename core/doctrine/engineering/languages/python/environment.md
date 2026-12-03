@@ -1,5 +1,5 @@
 ---
-version: "1.5.0"
+version: "1.5.1"
 ---
 
 # Python — gate environment
@@ -9,7 +9,7 @@ version the product's CI uses. The defaults every language shares are `languages
 environment defaults: the CI runner deciding the environment, the container runtime and its
 architecture, a product's override, and the product with no CI. This file restates none of them. The
 interpreter policy is `toolchain.md`'s, the gates are `quality_gates.md`'s, and the test layers are
-`testing_python.md`'s.
+`testing.md`'s.
 
 ## Default and CI alignment
 
@@ -25,7 +25,7 @@ tag.
 Start a container from the official Python image, `docker.io/library/python`, tagged with CI's
 Python version, by the command `languages/README.md` § Gate environment defaults gives. The compile
 gate needs nothing the image lacks, because it ships with the interpreter (`quality_gates.md` § The
-two gates). The suite runs pytest (`testing_python.md`, the layer table), and pytest is not part of Python, so the container install below installs it before the suite runs. The official image runs as root, and pip warns on every install made as root unless its `--root-user-action` option is `ignore` ("Action if pip is run as a root user [warn, ignore] (default: warn)", `pip install --help`). `PIP_ROOT_USER_ACTION=ignore` sets that option. Whatever the product's own code imports is the product's to install. The product names that install on its project card as its `**Dependencies command:**` (`languages/README.md` § Gate environment defaults).
+two gates). The suite runs pytest (`testing.md`, the layer table), and pytest is not part of Python, so the container install below installs it before the suite runs. The official image runs as root, and pip warns on every install made as root unless its `--root-user-action` option is `ignore` ("Action if pip is run as a root user [warn, ignore] (default: warn)", `pip install --help`). `PIP_ROOT_USER_ACTION=ignore` sets that option. Whatever the product's own code imports is the product's to install. The product names that install on its project card as its `**Dependencies command:**` (`languages/README.md` § Gate environment defaults).
 
 **Container install:** `PIP_ROOT_USER_ACTION=ignore python3 -m pip install --quiet pytest`
 

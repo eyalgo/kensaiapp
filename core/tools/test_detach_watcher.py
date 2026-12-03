@@ -173,8 +173,10 @@ sleep 0.2
 WATCHER_STUB_SLEEPY = """import os, sys, time
 with open(os.environ["WATCHER_PID_LOG"], "w") as fh:
     fh.write(str(os.getppid()))  # the runner's uv, which is the pid the library records
-with open(os.environ["WATCHER_ARGV_LOG"], "w") as fh:
+# Renamed into place, as the main stub's records are, so a reader never sees it half-written.
+with open(os.environ["WATCHER_ARGV_LOG"] + ".part", "w") as fh:
     fh.write("\\n".join(sys.argv[1:]))
+os.replace(os.environ["WATCHER_ARGV_LOG"] + ".part", os.environ["WATCHER_ARGV_LOG"])
 time.sleep(0.5)
 """
 
@@ -223,15 +225,13 @@ printf '%s\\n' "$*" >> "$SLEEP_ARGV_LOG"
 HOLD_STAND_IN = "import signal; signal.pause()"
 
 
-def _wait_until(predicate, timeout=5.0, interval=0.05):
-    """Poll `predicate` up to `timeout` seconds — the polling-with-timeout shape this suite
-    already uses for detached background processes whose timing it does not control."""
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
+def _wait_until(predicate, interval=0.05):
+    """Poll `predicate` until it holds, with no deadline of this file's own: the suite's
+    per-test timeout bounds the wait. A detached process's timing is not this test's to
+    control, so a window of its own would only go red when a loaded run is slow."""
+    while not predicate():
         time.sleep(interval)
-    return predicate()
+    return True
 
 
 @pytest.fixture
@@ -293,6 +293,9 @@ def call(tmp_path):
     holds = []
 
     env = dict(os.environ)
+    # A walk sets this for every run it launches, so a suite run inside one would hand the library
+    # an `--on-complete` no case here asked for. Each case that wants it sets it.
+    env.pop("DETACH_WATCHER_ON_COMPLETE", None)
     env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
     env["WATCHER_PID_LOG"] = str(pid_log)
     env["WATCHER_ARGV_LOG"] = str(argv_log)
@@ -310,13 +313,16 @@ def call(tmp_path):
         )
 
     # The library backgrounds the watcher (`&`), so it may still be starting when the wrapper
-    # returns — past 2.5s inside a loaded `-n 32` run (2026-09-19). A presence read waits 10s.
-    # The stub renames each record into place, so a file that exists is whole.
-    def _watcher_argv(wait=10.0):
-        for _ in range(int(wait / 0.05)):
+    # returns — past 2.5s inside a loaded `-n 32` run (2026-09-19). A presence read waits for the
+    # record with no deadline of this file's own, the suite's per-test timeout bounding it; an
+    # absence read passes `wait`, a short settle. The stub renames each record into place, so a
+    # file that exists is whole.
+    def _watcher_argv(wait=None):
+        while wait is None or wait > 0:
             if argv_log.exists():
                 return argv_log.read_text().splitlines()
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return []
 
     def _logs():
@@ -344,13 +350,17 @@ def call(tmp_path):
     def _slow_start(seconds):
         env["WATCHER_STUB_START_DELAY"] = str(seconds)
 
-    def _watcher_pid(wait=10.0):
-        for _ in range(int(wait / 0.05)):
+    # The pid read waits the same way as `_watcher_argv`: no deadline of this file's own. A
+    # 10s window here went red on 2026-11-23 inside a loaded full-suite run, the stub's 3s
+    # slow start plus its `uv run` start outlasting it while the library had reported the pid.
+    def _watcher_pid(wait=None):
+        while wait is None or wait > 0:
             if pid_log.exists():
                 text = pid_log.read_text().strip()
                 if text:
                     return text
             time.sleep(0.05)
+            wait = None if wait is None else wait - 0.05
         return None
 
     def _install_caffeinate():
@@ -1161,7 +1171,7 @@ def test_log_file_is_created_named_from_log_stem_and_carries_both_streams(call):
 
     # Wait for the content, not for the size to settle: a log whose size holds still can still
     # lack the line the watcher has not written yet. Each poll re-discovers the log and reads it
-    # once, directly, so the one deadline covers the whole wait (call.logs() waits on its own).
+    # once, directly, so the one wait covers it all (call.logs() waits on its own).
     logs_dir = call.root / "system" / "logs"
     observed = {}
 
@@ -1179,7 +1189,7 @@ def test_log_file_is_created_named_from_log_stem_and_carries_both_streams(call):
         observed["logs"], observed["body"] = logs, body
         return True
 
-    assert _wait_until(_log_has_both_streams, timeout=10.0)
+    assert _wait_until(_log_has_both_streams)
     logs, body = observed["logs"], observed["body"]
     assert len(logs) == 1
     assert "watcher-stub: stdout line" in body

@@ -19,7 +19,7 @@ import model_assignment
 import pin
 import task_context
 
-__version__ = "2.3.1"
+__version__ = "2.4.0"
 
 # Claude Code's prefix on the tool result of a call a PreToolUse hook refused.
 _HOOK_REFUSAL = re.compile(r"(?:Error: )?PreToolUse:\w+ hook error:")
@@ -217,25 +217,43 @@ def inspect(provider: str, path: Path, session_id: str | None = None):
     raise agent_run.UnknownProvider(f"unknown provider {provider!r}")
 
 
+class Wait:
+    """What `launch` waits on for a codex or gemini session identity: the clock, and the log the
+    detached process writes. Each method is the real thing; only `main` builds one, and a test
+    hands a checked mock in its place."""
+
+    def now(self) -> float:
+        return time.monotonic()
+
+    def sleep(self, seconds: float) -> None:
+        time.sleep(seconds)
+
+    def read_log(self, path: Path) -> str:
+        return agent_session.SessionRunner._read_log(path)
+
+
 def launch(provider: str, argv: tuple[str, ...], log_path: Path,
-           session_id: str | None, timeout: float) -> TurnLaunch:
-    """Start `argv` detached through `agent_run.Subprocesses.start_detached`, logging its combined
+           session_id: str | None, timeout: float, *,
+           processes: agent_run.Processes, wait: Wait) -> TurnLaunch:
+    """Start `argv` detached through the `processes` it is handed, logging its combined
     stdout/stderr to `log_path` with a `kensai.exit` record appended once it exits — so the
     returned `TurnLaunch.pid` is the exit-record wrapper's, which lives exactly as long as the
     provider process does and shares its process group.
     """
-    pid = agent_run.Subprocesses().start_detached(argv, log_path)
+    # The seat rides the turn's own settings (`agent_run.stamp_seat`); an inherited one never does.
+    pid = processes.start_detached(
+        argv, log_path, withhold=frozenset({agent_run.SEAT_VARIABLE})
+    )
     if provider in {"codex", "gemini"} and session_id is None:
-        deadline = time.monotonic() + timeout
+        deadline = wait.now() + timeout
         while not session_id:
-            session_id = agent_session.identity_from_log(
-                provider, agent_session.SessionRunner._read_log(log_path))
+            session_id = agent_session.identity_from_log(provider, wait.read_log(log_path))
             if session_id:
                 break
-            if time.monotonic() >= deadline:
+            if wait.now() >= deadline:
                 raise agent_session.IdentityTimeout(
                     f"{provider} wrote no session identity to {log_path} within {timeout:g}s")
-            time.sleep(0.05)
+            wait.sleep(0.05)
     assert session_id is not None
     return TurnLaunch(provider, session_id, log_path, pid)
 
@@ -318,7 +336,8 @@ def main(argv=None) -> int:
                                 core_root=args.core_dir,
                                 uv_cache_dir=agent_run.sandbox_uv_cache())
     try:
-        turn = launch(args.provider, command, args.log, session_id, args.identity_timeout)
+        turn = launch(args.provider, command, args.log, session_id, args.identity_timeout,
+                      processes=agent_run.Subprocesses(), wait=Wait())
     except (OSError, ValueError, model_assignment.UnknownTier,
             agent_session.IdentityTimeout) as error:
         print(f"agent-turn: {error}", file=sys.stderr)

@@ -1,10 +1,10 @@
-// Scoped test for eval-fix.js — the driver's entries/surfaced handling.
+// Scoped test for eval-fix.js — the driver's entries/surfaced handling and the fix-author's evidence.
 //
 // A workflow script is not an importable module (top-level `await`, injected globals) and the runtime
 // is sandboxed with no filesystem access, so this reads the workflow's OWN source and pins the
-// branches that actually run — the same technique as run-skill-evals.test.js and
-// run-skill-evals.test.js, and for the same reason: a standalone copy of the predicates would be a
-// copy the workflow never executes.
+// branches that actually run — the same technique as run-skill-evals.test.js's source guards, and for
+// the same reason: a standalone copy of the predicates would be a copy the workflow never executes.
+// The prompt checks compile the real workflow bytes and run them against a recording runtime.
 //
 // The failure mode these guard: the pass used to return before the fixer ran the moment
 // `decision.surfaced` was non-empty, discarding every unrelated decided entry in the same pass and
@@ -14,8 +14,12 @@
 // set stops before the fixer; a non-empty entries set applies and returns the surfaced calls alongside
 // it, so the owner's decision is never lost because other, unrelated work succeeded.
 //
+// A second failure mode: the fix-author sent only to run_delta.json, product/ and reference/, none of
+// which an answer-only run has, so it judged such a run's failed assertions without reading the answer.
+//
 // Run: node --test .claude/workflows/tests/eval-fix.test.js
 
+import { createWorkflowRuntime } from './fakes/workflow-runtime.js'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
@@ -121,4 +125,28 @@ test("the author's prompt is unchanged — a surfaced finding is still never aut
     /goes in `surfaced` with[\s\S]{0,60}never authored as an edit/,
     'the rule that keeps entries and surfaced disjoint by instruction must still be stated to the author',
   )
+})
+
+// ------------------------------------------------------------------------ the author's evidence
+
+const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor
+const executeWorkflow = new AsyncFunction('args', 'agent', 'pipeline', 'parallel', 'phase', 'log',
+  src.replace(/^export /m, ''))
+
+test("the fix-author is sent to an answer-only run's answer file for every assertion it failed", async () => {
+  const workspace = '/fixture/skills/subject/evals/workspace/iteration-3'
+  const runtime = createWorkflowRuntime({})
+  await executeWorkflow(JSON.stringify({ skill: 'subject', workspace }),
+    runtime.agent, runtime.pipeline, runtime.parallel, runtime.phase, runtime.log)
+
+  const decisions = runtime.calls.filter(call => call.options.phase === 'decide')
+  assert.equal(decisions.length, 1)
+  // The prompt is wrapped into lines, so a clause is matched wherever its line breaks fall.
+  const prompt = decisions[0].prompt.replace(/\s+/g, ' ')
+  assert.match(prompt, /For every assertion that failed in either arm/)
+  assert.match(prompt, /answer-only run[\s\S]*requests no file/)
+  assert.match(prompt, /requests a file is file-producing, even when it wrote none/)
+  assert.ok(prompt.includes(`evidence is \`${workspace}/<case>/<arm>/outputs/answer.md\``))
+  assert.match(prompt, /read it for every assertion of that run that failed in either arm/)
+  assert.match(prompt, /file-producing run[\s\S]*`run_delta\.json`[\s\S]*`product\/`[\s\S]*`reference\/`/)
 })

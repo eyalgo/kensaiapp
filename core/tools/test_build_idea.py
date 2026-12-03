@@ -15,6 +15,7 @@ WHY THIS FILE LOOKS LIKE THIS
 from __future__ import annotations
 
 import dataclasses
+import datetime
 import json
 import os
 import re
@@ -34,6 +35,7 @@ import completion_shim
 import gate_suite as gs
 import product_checkout
 import providers
+import seed_route
 import walk_stop
 from test_chain_development import FakeCheckout, FakeProcessTable
 from test_providers import (COPY_COMMAND, DELIVERED_TEXT, ProviderText, edited_text,
@@ -117,6 +119,7 @@ RETIRE = "retire a seed"
 DROP = "drop a seed"
 CUT_SEED = "cut a seed"
 ACROSS = "route across projects"
+RERUN_CARD = "re-run the card"
 PICK = "pick a seed"
 CUT_ROUTE = "cut the route"
 CHANGE = "walk the next change"
@@ -138,6 +141,7 @@ DISPOSITIONS = {
     DROP: bi.Disposition.SKIP,
     CUT_SEED: bi.Disposition.SKIP,
     ACROSS: bi.Disposition.SKIP,
+    RERUN_CARD: bi.Disposition.SKIP,
 }
 
 
@@ -352,7 +356,7 @@ def test_an_unknown_kind_is_refused_naming_the_row():
     assert "row 2" in str(refused.value) and "reticulate the splines" in str(refused.value)
 
 
-def test_an_unknown_kind_refusal_lists_exactly_the_thirteen_kinds():
+def test_an_unknown_kind_refusal_lists_exactly_the_fourteen_kinds():
     text = next_moves(row(1, SWEEP), "2 | reticulate the splines | owner | none | — | x")
 
     with pytest.raises(bi.QueueRefused) as refused:
@@ -363,7 +367,7 @@ def test_an_unknown_kind_refusal_lists_exactly_the_thirteen_kinds():
         "sweep the product's companions, close the reached station, pick a seed, "
         "cut the route, walk the next change, the owner's act, retire a seed, "
         "refine a seed, cut from the product's documents, re-run a halted cut, "
-        "drop a seed, cut a seed, route across projects")
+        "drop a seed, cut a seed, route across projects, re-run the card")
 
 
 @pytest.mark.parametrize("after", ["after 1", "1 lands", "one", "1,,2", "-", "1 2", ""])
@@ -545,9 +549,11 @@ class FakeProcesses:
     """Records every launch. `codes` scripts the exit status each successive call returns;
     `on_run` lets a test look at the world at the moment a launch happens."""
 
-    def __init__(self, codes: list[int] | None = None, on_run=None):
+    def __init__(self, codes: list[int] | None = None, on_run=None,
+                 errors: list[str] | None = None):
         self.calls: list[dict] = []
         self.codes = list(codes or [])
+        self.errors = list(errors or [])
         self.on_run = on_run
 
     def run(self, argv, *, cwd=None, env=None, capture=False, timeout=None) -> int:
@@ -555,6 +561,10 @@ class FakeProcesses:
         if self.on_run:
             self.on_run(list(argv))
         return self.codes.pop(0) if self.codes else 0
+
+    def run_keeping_errors(self, argv, *, cwd=None, env=None) -> tuple[int, str]:
+        """`run`, and the stderr `errors` scripts for each successive call (none past its end)."""
+        return self.run(argv, cwd=cwd, env=env), self.errors.pop(0) if self.errors else ""
 
     @property
     def launched(self) -> list[list[str]]:
@@ -593,6 +603,41 @@ class FakeNotifier:
         return True
 
 
+class FakeClock:
+    """The time now, moving one minute on each reading, so a write that stamps the end again is
+    told from one that keeps it. Records every time it handed out."""
+
+    def __init__(self) -> None:
+        self.handed: list[str] = []
+
+    def now(self) -> str:
+        moment = (datetime.datetime(2026, 3, 1, 12, 0, tzinfo=datetime.timezone.utc)
+                  + datetime.timedelta(minutes=len(self.handed)))
+        self.handed.append(moment.isoformat())
+        return self.handed[-1]
+
+
+class ClockContract:
+    """What the engine and `chain_board` rely on: an ISO 8601 time with its UTC offset."""
+
+    def make(self):
+        raise NotImplementedError
+
+    def test_now_is_an_aware_utc_iso_time(self):
+        moment = datetime.datetime.fromisoformat(self.make().now())
+        assert moment.utcoffset() == datetime.timedelta(0)
+
+
+class TestFakeClock(ClockContract):
+    def make(self):
+        return FakeClock()
+
+
+class TestRealClock(ClockContract):
+    def make(self):
+        return bi.Clock()
+
+
 class FakeIdSource:
     def new_id(self) -> str:
         return "queue-1"
@@ -629,11 +674,11 @@ class FakeLog:
 
 
 class FakeJourney:
-    """The seedbed, as data: `seeds` is what sits at its root, `checklists` a seed's item count."""
+    """The seedbed, as data: `seeds` is what sits at its root, `cut` the seeds whose route is cut."""
 
     def __init__(self):
         self.seeds: list[str] = []
-        self.checklists: dict[str, int] = {}
+        self.cut: set[str] = set()
         # Paths moved on disk whose move no commit carries; everything else on the fake disk is
         # taken as committed.
         self.uncommitted: set[str] = set()
@@ -655,8 +700,8 @@ class FakeJourney:
     def root_seeds(self, nemawashi_dir: str) -> list[str]:
         return list(self.seeds)
 
-    def checklist_items(self, seed_path: str) -> int:
-        return self.checklists.get(seed_path, 0)
+    def route_cut(self, seed_path: str) -> bool:
+        return seed_path in self.cut
 
 
 KEY = "2026-09-18_a-unit"
@@ -703,7 +748,7 @@ class Queue:
     def __init__(self, *rows: str, files: dict | None = None, codes=None, on_run=None,
                  environ: dict | None = None, notifier=None,
                  provider_port: ProviderText | None = None, checkout: FakeCheckout | None = None,
-                 watcher: FakeWatcher | None = None, git=None):
+                 watcher: FakeWatcher | None = None, git=None, errors: list[str] | None = None):
         self.git = git
         self.files = FakeFiles(files if files is not None else sealed_world(*rows))
         # The provider file, apart from the engine's disk: the delivered text unless a test hands
@@ -714,7 +759,7 @@ class Queue:
         if any(f"| {RETIRE} |" in text for text in self.files.files.values()):
             self.journey.seeds = [ROOT_SEED]
             self.files.files[ROOT_SEED] = "# seed\n- [x] walked\n"
-        self.processes = FakeProcesses(codes=codes, on_run=on_run)
+        self.processes = FakeProcesses(codes=codes, on_run=on_run, errors=errors)
         self.table = FakeProcessTable()
         self.notifier = notifier or FakeNotifier()
         self.lock = FakeLock()
@@ -722,6 +767,7 @@ class Queue:
         self.environ = {"PATH": "/usr/bin"} if environ is None else environ
         self.checkout = checkout or FakeCheckout()
         self.watcher = watcher or FakeWatcher()
+        self.clock = FakeClock()
 
     def engine(self) -> bi.BuildIdea:
         return bi.BuildIdea(
@@ -731,7 +777,7 @@ class Queue:
             notifier=self.notifier, lock=self.lock, log=self.log, id_source=FakeIdSource(),
             environ=self.environ, engine_path=ENGINE,
             providers=provider_files(port=self.provider_port), process_table=self.table,
-            checkout=self.checkout, watcher=self.watcher)
+            checkout=self.checkout, watcher=self.watcher, clock=self.clock)
 
     def start(self, **kwargs):
         return self.engine().start(instance_root=INSTANCE, project=PROJECT, core_dir=CORE,
@@ -774,8 +820,8 @@ class Queue:
     def pick_seed(self) -> None:
         self.journey.seeds.append(ROOT_SEED)
 
-    def cut_route(self, items: int = 3) -> None:
-        self.journey.checklists[ROOT_SEED] = items
+    def cut_route(self) -> None:
+        self.journey.cut.add(ROOT_SEED)
 
 
 # --- describe ---------------------------------------------------------------------------------
@@ -1030,6 +1076,22 @@ def test_a_skip_row_is_named_and_blocks_nothing_independent():
 
     assert queue.state["ended"] == "done"
     assert "skipped: 1. drop a seed" in queue.notifier.messages[-1]
+
+
+def test_a_card_rerun_row_is_named_for_the_owner_and_holds_up_nothing():
+    """A unit that lands the first test in a folder the card's gate leaves out owes the card a
+    re-run. The card is the Principal PM's to write, so the queue launches nothing for the row,
+    names it in the closing message, and the next change starts beside it."""
+    card = row(1, RERUN_CARD, command="none — `<CORE>/launchers/product-card/launcher.sh <project>`")
+    queue = Queue(card, row(2, CLOSE))
+    queue.start()
+    assert queue.statuses() == {1: "skipped", 2: "launched"}
+
+    queue.close_station()
+    queue.advance(2)
+
+    assert queue.state["ended"] == "done"
+    assert "skipped: 1. re-run the card" in queue.notifier.messages[-1]
 
 
 def test_a_retire_row_waits_for_the_close_then_waits_for_retirement():
@@ -1295,6 +1357,57 @@ def test_a_walk_row_after_the_owners_act_is_blocked_not_launched():
     assert not chain_change_launched(queue)
 
 
+def test_a_walk_row_the_owners_act_waits_on_is_launched_first():
+    """The rows `product-development`'s refine wrote on 2026-11-27: the open station's repair is
+    walked first, and the owner's part of it comes after (`after: 1`). The report ordered the two,
+    so the walk is not the unordered one the guard is for."""
+    queue = Queue(row(1, CHANGE), row(2, OWNER, command=WALK_YOURSELF, after="1"))
+
+    queue.start()
+
+    assert queue.statuses() == {1: "handed-off", 2: "end"}
+    assert chain_change_launched(queue)
+    assert queue.state["ended"] == "handed-off"
+    assert queue.notifier.messages[-1].splitlines()[0] == (
+        f"instance · {PROJECT} · build-idea — handed off — the next change is walking; "
+        f"2. {WALK_YOURSELF} waits on it, for the refine after that change to name again")
+
+
+def test_a_walk_row_is_still_blocked_by_an_owners_act_it_is_not_ordered_with():
+    queue = Queue(row(1, CHANGE), row(2, OWNER, command="none — first act", after="1"),
+                  row(3, OWNER, command="none — second act"))
+
+    queue.start()
+
+    assert queue.statuses() == {1: "blocked", 2: "end", 3: "end"}
+    assert queue.state["rows"][0]["reason"] == "the owner's act comes first (row 3)"
+    assert not chain_change_launched(queue)
+    assert queue.state["ended"] == "owner-owed"
+
+
+def test_a_retire_the_owners_act_is_ordered_after_is_still_blocked():
+    queue = Queue(row(1, CLOSE), row(2, RETIRE, after="1"),
+                  row(3, OWNER, command=WALK_YOURSELF, after="2"))
+
+    queue.start()
+    queue.close_station()
+    queue.advance(1)
+
+    assert queue.statuses() == {1: "landed", 2: "blocked", 3: "end"}
+    assert queue.state["rows"][1]["reason"] == "the owner's act comes first (row 3)"
+    assert not any(argv[1:2] == ["nemawashi-retire"] for argv in queue.processes.launched)
+    assert queue.state["ended"] == "owner-owed"
+
+
+def test_a_failed_walk_the_owners_act_waits_on_ends_the_queue_halted():
+    queue = Queue(row(1, CHANGE), row(2, OWNER, command=WALK_YOURSELF, after="1"), codes=[1])
+
+    queue.start()
+
+    assert queue.statuses() == {1: "failed", 2: "end"}
+    assert queue.state["ended"] == "halted"
+
+
 def test_halted_outranks_owner_owed_and_owner_owed_outranks_a_retire():
     failed = Queue(row(1, CLOSE), row(2, OWNER, command=WALK_YOURSELF), codes=[1])
     failed.start()
@@ -1427,6 +1540,38 @@ def test_the_owners_resume_launches_a_retire_that_waits_on_the_owners_act():
     assert queue.state["ended"] is None
     assert queue.processes.launched[-1][1:] == ["nemawashi-retire", PROJECT]
     assert not chain_change_launched(queue)
+
+
+def test_the_queue_records_when_it_ended_and_a_resume_clears_it():
+    queue = owner_owed_after_a_close(row(3, RETIRE, after="2"))
+    assert queue.state["ended"] == "owner-owed"
+    assert queue.state["ended_at"] == queue.clock.handed[-1]
+
+    queue.start()
+
+    assert queue.state["ended"] is None and queue.state["ended_at"] == ""
+
+
+def test_a_running_queue_records_no_end_time():
+    queue = Queue(row(1, CLOSE), row(2, SWEEP))
+    queue.start()
+
+    assert queue.state["ended"] is None and queue.state["ended_at"] == ""
+
+
+def test_a_write_after_the_end_keeps_when_the_queue_ended():
+    """The file is saved again after the end — a late delivery, the owner's stop — and the end
+    time it records stays the end's."""
+    queue = Queue(row(1, DROP))
+    queue.start()
+    ended = queue.state["ended_at"]
+    assert queue.state["ended"] == "done" and ended == queue.clock.handed[-1]
+
+    queue.advance(1)
+    queue.stop()
+
+    assert queue.state["reentries"] == 1 and queue.state["stop_requested"] is True
+    assert queue.state["ended_at"] == ended
 
 
 def test_a_close_landing_continues_the_queue_to_the_change_row():
@@ -1901,17 +2046,23 @@ def test_the_journey_adapter_reads_a_file_seed_and_a_folder_seed(tmp_path):
     that are not seeds — the README, and a folder with no `seed.md`."""
     seedbed = tmp_path / "nemawashi"
     (seedbed / "unpicked").mkdir(parents=True)
-    (seedbed / "a-file-seed.md").write_text("# a\n\n- [x] one\n- [ ] two\n", encoding="utf-8")
+    (seedbed / "a-file-seed.md").write_text(
+        "# a\n\n## Stations\n\n- [x] one\n- [ ] two\n", encoding="utf-8")
     (seedbed / "a-folder-seed").mkdir()
-    (seedbed / "a-folder-seed" / "seed.md").write_text("# b\n\n- [ ] one\n", encoding="utf-8")
+    (seedbed / "a-folder-seed" / "seed.md").write_text(seed_route.mark(
+        "# b\n\n## Stations\n\n- [ ] one\n", datetime.date(2026, 11, 19)),
+        encoding="utf-8")
+    (seedbed / "a-proposed-seed.md").write_text("# c\n\n- [ ] one\n", encoding="utf-8")
     (seedbed / "README.md").write_text("# readme\n", encoding="utf-8")
     (seedbed / "not-a-seed").mkdir()
     journey = bi.Journey()
 
     seeds = journey.root_seeds(str(seedbed))
 
-    assert [os.path.basename(seed) for seed in seeds] == ["a-file-seed.md", "a-folder-seed"]
-    assert [journey.checklist_items(seed) for seed in seeds] == [2, 1]
+    assert [os.path.basename(seed) for seed in seeds] == [
+        "a-file-seed.md", "a-folder-seed", "a-proposed-seed.md"]
+    # Walked before the marks, cut, and the cutter's proposal (`seed_route.owed`).
+    assert [journey.route_cut(seed) for seed in seeds] == [True, True, False]
 
 
 def test_the_journey_adapter_answers_empty_for_a_missing_seedbed_and_a_seed_with_no_items(
@@ -1922,7 +2073,8 @@ def test_the_journey_adapter_answers_empty_for_a_missing_seedbed_and_a_seed_with
     journey = bi.Journey()
 
     assert journey.root_seeds(str(tmp_path / "absent")) == []
-    assert journey.checklist_items(str(seedbed / "bare.md")) == 0
+    assert journey.route_cut(str(seedbed / "bare.md")) is False
+    assert journey.route_cut(str(seedbed / "absent.md")) is False
 
 
 # --- the owner's stop, and starting again from what is on disk ---------------------------------
@@ -4518,6 +4670,83 @@ def test_a_hand_off_exiting_another_code_still_fails():
     assert queue.state["ended"] == "halted"
 
 
+# The walk's start refused for a provider entry the clone's file lacked, 2026-11-20.
+REFUSAL = ("chain_development: the provider file .providers.toml cannot give a provider: "
+           "steps.spec-review is missing")
+
+
+@pytest.mark.parametrize("move", [CHANGE, SWEEP, CLOSE], ids=["hand-off", "sweep", "skill"])
+def test_a_failed_row_keeps_what_its_launcher_wrote_to_stderr(move):
+    """The launcher says why it refused on stderr; the row, the end and the message keep it."""
+    queue = Queue(row(1, move), codes=[3], errors=[f"{REFUSAL}\n\n"])
+
+    queue.start(product_path=PRODUCT)
+
+    reason = f"its launcher exited 3: {REFUSAL}"
+    assert rows_by_number(queue)[1]["reason"] == reason
+    assert queue.state["ended"] == "halted"
+    assert reason in queue.state["ended_reason"]
+    assert reason in queue.notifier.messages[-1]
+
+
+@pytest.mark.parametrize("wrapper", [
+    "walk: the definition walk did not start, so the walk will not start either",
+    "skill: the claude launch did not start — nothing launched",
+], ids=["definition-walk", "skill-start"])
+def test_a_launcher_that_wraps_the_refusal_keeps_the_cause_before_its_own_line(wrapper):
+    """A wrapping launcher writes its own line after the cause, so every line is kept, in order."""
+    queue = Queue(row(1, CHANGE), codes=[3], errors=[f"{REFUSAL}\n{wrapper}\n"])
+
+    queue.start(product_path=PRODUCT)
+
+    assert rows_by_number(queue)[1]["reason"] == f"its launcher exited 3: {REFUSAL}; {wrapper}"
+
+
+CRASH = """walk: project=x
+Traceback (most recent call last):
+  File "chain_development.py", line 5510, in main
+    result = chain.start(instance_root=args.instance_root)
+  File "chain_development.py", line 3311, in start
+    raise
+Traceback (most recent call last):
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "chain_development.py", line 3320, in _start
+    plan = self.describe()
+KeyError: 'spec-review'
+walk: the definition walk did not start, so the walk will not start either
+"""
+
+
+def test_a_crash_keeps_its_exception_and_the_lines_around_it_not_its_frames():
+    queue = Queue(row(1, CHANGE), codes=[5], errors=[CRASH])
+
+    queue.start(product_path=PRODUCT)
+
+    assert rows_by_number(queue)[1]["reason"] == (
+        "its launcher exited 5: walk: project=x; During handling of the above exception, another "
+        "exception occurred:; KeyError: 'spec-review'; walk: the definition walk did not start, "
+        "so the walk will not start either")
+
+
+def test_a_launcher_that_wrote_only_blank_lines_reads_its_status_alone():
+    queue = Queue(row(1, CHANGE), codes=[3], errors=["\n  \n"])
+
+    queue.start(product_path=PRODUCT)
+
+    assert rows_by_number(queue)[1]["reason"] == "its launcher exited 3"
+
+
+def test_a_launcher_refused_as_already_walking_keeps_its_own_reason_not_its_stderr():
+    queue = Queue(row(1, CHANGE), codes=[chain.EXIT_ALREADY_WALKING], errors=["walk: busy\n"])
+
+    queue.start(product_path=PRODUCT)
+
+    assert rows_by_number(queue)[1]["reason"] == REFUSED_AS_WALKING
+
+
 def test_a_hand_off_waits_while_a_sweep_row_runs():
     """tracker17's shape: the sweep row is walking, so the hand-off behind it is not launched."""
     queue = Queue(row(1, SWEEP), row(2, CHANGE))
@@ -4754,6 +4983,7 @@ def test_a_watcher_that_cannot_start_leaves_the_resume_message():
 def test_wake_after_the_walk_ends_relaunches_the_held_sweep_row():
     queue = held_sweep_waiting()
     a_walk_is_in_flight(queue, ended="settled")
+    assert queue.state["ended"] is not None and queue.state["ended_at"]
 
     result = queue.wake()
 
@@ -4761,6 +4991,7 @@ def test_wake_after_the_walk_ends_relaunches_the_held_sweep_row():
     assert len(chain_launches(queue)) == 2
     assert queue.statuses() == {1: "launched"}
     assert queue.state["waiting_on_walk"] == "" and queue.state["walk_watched"] is False
+    assert queue.state["ended"] is None and queue.state["ended_at"] == ""
 
 
 def test_wake_after_the_walk_ends_relaunches_the_held_hand_off():

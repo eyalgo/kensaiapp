@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+# pre-merge-commit — git-native hook shim. Git invokes this before the commit
+# of every `git merge` that commits by itself: the one-step merge, which
+# core/tools/commit_builder.py merge makes with no --bump. Git does not invoke
+# it for `git merge --no-commit`. The commit that concludes that merge invokes
+# pre-commit instead.
+#
+# Version: 1.1.0 — a commit check refuses a file of the journey server that returns below core/tools/kensai/, run by both commit hooks and the tools suite
+# Version: 1.0.1 — a listed module may be edited in place — the queue only shrinks
+# Version: 1.0.0
+#
+# WHY THIS EXISTS
+# A change committed on a branch with --no-verify meets no hook there, and a
+# one-step merge invokes no pre-commit. Without this shim, that merge could
+# land on main a module the queue does not hold, or a file of the kensaiapp
+# server below core/tools/kensai/. This shim runs two checkers at that merge,
+# the unmoved-modules checker
+# (core/tools/kensai/entrypoints/check_unmoved_modules.py) and the server-mark
+# check (core/tools/kensai/entrypoints/check_server_marks.py), so the queue of
+# unmoved modules (core/tools/unmoved_modules.md) holds at every merge commit
+# and no merge commit lands a file of the server there. It runs none of
+# pre-commit's other three checkers.
+#
+# Self-locates core from its own path, as pre-commit does, and resolves the
+# committing repo separately with `git rev-parse --show-toplevel`: a
+# satellite's core.hooksPath routes to this core while git merges in the
+# satellite.
+#
+# Performs no checking itself: runs each of the two through
+# core/tools/locked_python.sh with --staged against the committing repo, so
+# each runs on the Python that `.python-version` names at the root of the
+# instance holding this core. Both run whatever the other answers, so one merge
+# hears both refusals; it exits 1 if either refused and 0 when neither did. A
+# refusal stops the merge's commit and leaves the merge in progress. The
+# unmoved-modules checker judges a merge only when its commit or the last
+# commit holds the queue, so it does not judge a repository with none.
+set -euo pipefail
+
+core="$(cd "$(dirname "$0")/.." && pwd)"
+repo="$(git rev-parse --show-toplevel)"
+status=0
+"$core/tools/locked_python.sh" "$core/tools/kensai/entrypoints/check_unmoved_modules.py" --staged --repo "$repo" || status=1
+"$core/tools/locked_python.sh" "$core/tools/kensai/entrypoints/check_server_marks.py" --staged --repo "$repo" || status=1
+exit "$status"

@@ -27,7 +27,7 @@ import agent_run
 import model_assignment
 import pin
 import run_intelligence
-from agent_run import (ADAPTERS, ClaudeAdapter, HfAdapter, OllamaAdapter, RunRequest, Shape,
+from agent_run import (ADAPTERS, AgentRunner, ClaudeAdapter, HfAdapter, OllamaAdapter, RunRequest, Shape,
                        UnsupportedRequest)
 from test_agent_run import _build_pin_host, _flag_count, _flag_value
 
@@ -318,6 +318,10 @@ def test_reach_is_asked_last(reach):
 _CARRIED = {
     "prompt", "agent", "name", "resume_session_id", "model", "model_tier", "add_dirs",
     "settings", "shape", "session_id", "instance_root", "pin", "effort", "granted_skills",
+    # The seat rides the settings `env` (`agent_run.stamp_seat`), which this adapter carries.
+    "seat",
+    # Carried by the pin delivery, so refused only with no pin.
+    "served_skills",
 }
 _REFUSED = {"core_root", "skill_name", "skill_path"}
 
@@ -338,6 +342,7 @@ def test_every_request_field_is_carried_or_refused():
          "session_id on resume"),
         ({"instance_root": Path("/i")}, "instance_root without pin"),
         ({"granted_skills": ("g",)}, "granted_skills without pin"),
+        ({"served_skills": Path("/run/copy")}, "served_skills without pin"),
         ({"core_root": Path("/c"), "shape": Shape.BACKGROUND, "session_id": "s"},
          "core_root, session_id on background"),
     ],
@@ -613,3 +618,11 @@ def test_hf_commands_are_unchanged_by_the_shared_builder(tmp_path, shape, tier):
     request = _request(shape, model_tier=tier)
 
     assert normalized(adapter.command(request)) == _recorded_hf_argv(shape, tier)
+
+
+@pytest.mark.parametrize("shape", list(Shape), ids=lambda shape: shape.value)
+def test_the_runner_delivers_the_seat_in_every_shape(adapter, shape):
+    command = AgentRunner({"routed": adapter}, None).command(
+        "routed", _request(shape, agent="scrum-master", seat="scrum-master")
+    )
+    assert _settings_of(command)["env"][agent_run.SEAT_VARIABLE] == "scrum-master"

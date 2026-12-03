@@ -1,5 +1,5 @@
 ---
-version: "1.2.2"
+version: "1.4.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -26,9 +26,12 @@ version: "1.2.2"
      § THE COMPANION). A consumed companion is detected by a FILLED slot, so renaming a label makes a
      filled answer read as unfilled and the owner's words are dropped.
 
-     TWO BUCKETS FROM THE RUN, AND § 3. An architecture run produces questions the owner answers and
-     drafts the owner confirms, and nothing else; § 3 holds an item a seat that did not write
-     these records raises later. In particular a decision the run judges WRONG is not a bucket of
+     TWO BUCKETS FROM THE RUN, AND § 3. An architecture run produces § 1 questions the owner answers
+     and § 2 choices it drafted for the owner to confirm or override, and nothing else. Without an
+     SDD, the run puts in § 2 only the choices the prompt's § *With no SDD, you ask the owner only
+     their own choices* makes the owner's, and it decides and records every other choice with no
+     item. § 3 holds an item a seat that did not write these records raises later.
+     In particular a decision the run judges WRONG is not a bucket of
      its own: it is a § 1 question routed to the seat that owns the lane, because the run records
      faithfully and never writes a divergent record.
 
@@ -40,8 +43,14 @@ version: "1.2.2"
 # Architecture open issues — <product name>
 
 > Companion to `adr/` and `nfdr.md`. The Principal Architect authored both records
-> non-interactively; this file holds what the run could not settle from its inputs — the SRS, the SDD
-> and the FDR.
+> non-interactively; this file holds what the run could not settle from its inputs — the FDR, the
+> PRD, the project's finish line and the documents the project card's `Source material:` line names,
+> and the SRS and the SDD where the product has them. Where the product has no SDD, the Principal
+> Architect decided how the product is built inside and recorded those choices without asking you. A
+> choice reaches you here only when it sets the product's shape or carries a cost, a risk or a limit
+> you would feel. A decision none of those inputs states is written into the decisions document,
+> `architecture_decisions.md`. Where the product has an SDD, every such decision is a choice to
+> confirm here.
 > **Answer inline** — fill each **Answer** / **Confirm-or-override** slot — **commit this file**, then
 > re-run `product-architecture`. It folds your answers into the records and drops the resolved items.
 > When nothing is left open, `product-architecture` **deletes this file**: no file = the records are
@@ -72,7 +81,9 @@ version: "1.2.2"
 - **Lands in:** <`adr/NNNN-slug.md` | `nfdr.md` QC-n | both>
 - **Drafted into the records:** <the call the Principal Architect made, and the record or entry it was
   written into>
-- **Rationale:** <why this was the best-effort call, and the SRS / SDD / FDR source it derives from>
+- **Rationale:** <why this was the best-effort call, and the source it derives from: the FDR, the PRD,
+  a `Source material:` document, or the SRS or the SDD where the product has one. Where none of them
+  states it, name instead the entry of the decisions document it was written into>
 - **If overridden:** <the blast radius of not taking the draft — which records supersede, which
   obligations move, and how>
 - **Confirm or override:** <"confirm", or "override: <what to do instead>">
@@ -82,7 +93,8 @@ version: "1.2.2"
      and that declaration reaches the owner here as a choice rather than as a silent hole. -->
 - **Lands in:** `nfdr.md` § <n>
 - **Reason it does not apply:** <why this product carries no obligation under that heading, with the
-  SRS and FDR citations that support it>
+  citations from the run's inputs that support it: the FDR, the PRD, a `Source material:` document,
+  or the SRS or the SDD where the product has one>
 - **Confirm or override:** <"confirm", or "override: fill it, because <…>">
 
 <!-- add 2.3, 2.4, … as needed; number every item in § 2 in one sequence whichever shape it takes -->

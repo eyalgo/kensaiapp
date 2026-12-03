@@ -1,0 +1,10 @@
+[package]
+name = "__PROJECT__-app"
+edition = "2024"
+
+[lints]
+workspace = true
+
+[dependencies]
+__PROJECT__ = { path = "../__PROJECT__" }
+anyhow = "1.0.104"

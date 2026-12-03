@@ -1,5 +1,5 @@
 ---
-version: "4.2.5"
+version: "4.4.0"
 ---
 
 # kensaiapp-writing-bar — the Content Manager's lens for an instance's writing bar
@@ -205,11 +205,18 @@ breaks its own rule in its own prose has told every reader what the rule is real
 ## On a re-run — fold, don't re-author
 
 The first time you author the bar you state it fresh from the instance's own grounds. **A re-run is
-different: it is a fold, not a re-authoring.** The owner has answered the companion, and your job is to
+different: it is a fold, not a re-authoring.** The companion has been answered, and your job is to
 fold those answers in — completely, and nothing else. Completely: an answer's propagation reaches every
 rule, check and recorded absence that references the changed item, and where the owner names targets
 those are examples rather than the boundary — walk the whole bar and report any rule the owner did not
 name.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered companion, read
+the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's and never
+tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it unknown", never
+defaulted to the owner. The protection below for an owner-confirmed rule keeps its effect on a value the
+owner confirmed.
 
 **An answer settles its item only when nothing about what binds is left ambiguous.** That is this bar's
 test, and § *Write every rule so a reader holding one document can tell whether it holds* says why. So
@@ -264,6 +271,12 @@ are the ones a run most often has to place:
 - a rule you wrote here that you believe every instance should hold → **written into the bar's § 1
   *The bar*, and raised in the companion's § 2 *Choices to confirm*** as a rule the owner may want
   elsewhere.
+
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
 
 Settle it yourself where the evidence answers. A question asked with the answer already on disk
 spends the owner's attention on something you could have read.

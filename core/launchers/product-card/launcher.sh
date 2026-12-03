@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # product-card — the owner's one move after the foundation step settles: the card, then the skeleton.
 #
+# Version: 1.13.4 — the skeleton launcher builds a product with no SDD from its card alone, moves under core/tools/kensai/, and gives a product in its own repository the changelog union rule
+# Version: 1.13.3 — the card names the skeleton launcher from the core folder, as every launcher names a file
+# Version: 1.13.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.13.1 — launchers run on the locked Python
 # Version: 1.13.0 — the other six launchers run on the package's turn-on
 # Version: 1.12.3 — Python floor is 3.13 everywhere, product-card --keep-awake runs where caffeinate is absent, and .env.example says its launcher settings come from the environment
@@ -76,8 +79,8 @@ cd "$INSTANCE_ROOT"
 INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
 
 # The deterministic half. An override so the suite can put a recording stub in its place; the default
-# is the real launcher at its real relative depth, one folder over.
-SKELETON="${LAUNCH_PRODUCT_CARD_SKELETON:-$SCRIPT_DIR/../product-skeleton/launcher.sh}"
+# is the real launcher, named from the core folder as every launcher names a file.
+SKELETON="${LAUNCH_PRODUCT_CARD_SKELETON:-$CORE_DIR/tools/kensai/entrypoints/product-skeleton/launcher.sh}"
 
 # The shared telemetry-instrument home — at the same real depth every sibling launcher resolves
 # it at, though this is the one file with no DETACH_LIB beside it to anchor the comment on: there
@@ -259,6 +262,8 @@ echo "Card half — running the product-card skill as principal-pm. This waits."
 # The exit code of this half GATES the next one, and the message says which half failed. Under
 # `set -e` a bare failure would exit with the right code and say nothing, leaving a caller to guess
 # between two halves that ran in one command.
+# A seat rides the run's own settings (agent_run.stamp_seat); this launcher's own is never handed on.
+unset KENSAIAPP_SEAT
 "$@" || die "the card half failed (exit $?). The skeleton half was NOT reached — it reads the card this half writes, so running it now would place frames against the card as it stood before."
 echo "Card half — done."
 

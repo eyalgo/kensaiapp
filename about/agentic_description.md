@@ -24,10 +24,11 @@ PM writes a change request. The product owner turns it into a spec. On a product
 person uses, QA then writes the behaviour scenarios the spec asks for, failing first. The architect
 turns the spec into a design and the tech lead into a plan. When the design says the change publishes text, the content editor
 writes its words. The developer writes the code, each test before the code it checks. The
-senior engineer proves the code does what the change intends, and runs the security review. On the
-products QA writes for, every scenario then runs on the final code. An auditor reviews the spec, the
-design, the plan, the words and the code, each in a run of its own. The PM seals the change by
-merging it into `main`. Each step is a separate run.
+senior engineer proves the code does what the change intends, and runs the security review. The
+product's whole test suite then runs once on the final code and, on the products QA writes for,
+every scenario too. An auditor reviews the spec, the design, the plan, the words and the code, each
+in a run of its own. The PM seals the change by merging it into `main`. Each step is a separate run.
+A change the PM marks small skips the spec, QA's scenarios, the design, the plan and the audit.
 [The change](under-the-hood.md#the-change) has the diagram and each step's role, and the
 README's [Examples](../README.md#examples) hold the files sealed changes left.
 
@@ -46,22 +47,23 @@ skill.
 
 The program's gates read what the runs left:
 
-- The developer's closing commit must not report a red suite, unless every failing test belongs to a
-  task the run deferred. Each task built test-first must have a failing-test commit older than its
-  code. Otherwise the walk halts.
-- The senior engineer's report must declare `Integrity: pass` and name the environment the tests
-  ran in. Otherwise the walk halts.
+- Each task built test-first must have a failing-test commit older than its code, and the
+  developer's closing commit must say which language rules it followed. Otherwise the walk halts.
+- The senior engineer's report must declare `Integrity: pass`. Otherwise the walk halts.
 - The security report must declare `clean`, `fixed` or `reported`. `stopped`, or no such line, halts
   the walk.
 - On a product with code that a person uses, QA's new scenarios must fail on the code before the
-  change, and the close must pass every scenario on the final code. Otherwise the walk halts.
-- A red closing commit on a product with an NFDR first starts `dependency-repair` once, for a main
-  branch an advisory turned red with no commit behind it. The walk halts only when the repair does
-  not merge.
+  change. Otherwise the walk halts.
+- The close must pass the product's whole test suite, run once on the final code, and, on a product
+  with code that a person uses, every scenario. Otherwise the walk halts.
+- When `main`'s own scenarios fail at QA's step, the walk first starts `dependency-repair` once, for a
+  main branch an advisory turned red with no commit behind it. The walk halts when the repair does
+  not merge, or when `main` is still red after it.
 - A run that leaves new uncommitted changes in the product's checkout halts the walk at its step,
   and nothing is relaunched over them.
 
-The program runs no tests itself. It reads what the runs recorded, in their commits and reports.
+Outside QA's verdict and the close, which run the scenarios and the suite themselves, the program
+runs no tests. It reads what the runs recorded, in their commits and reports.
 
 The product's documents are walked by a second program, `core/tools/chain.py`, in a fixed order,
 upstream first. Each document goes through the same cycle: its writer runs, an answering run takes

@@ -91,12 +91,14 @@ def _walk_files(directory: Path) -> list[Path]:
 def discover_instruction_files(root: Path) -> list[Path]:
     """Each `SKILL.md` below `root`, and each file below `prompts/` in the folder holding one."""
     files = _walk_files(root)
-    skill_folders = [path.parent for path in files if path.name == SKILL_FILE]
+    # One set lookup per ancestor, not one `is_relative_to` per skill folder: the walk also meets
+    # untracked eval workspaces, and pairing ~11,000 files with every skill folder took over 300
+    # seconds on 2026-12-02.
+    prompt_folders = {path.parent / PROMPTS_FOLDER for path in files if path.name == SKILL_FILE}
     scoped = [
         path
         for path in files
-        if path.name == SKILL_FILE
-        or any(path.is_relative_to(folder / PROMPTS_FOLDER) for folder in skill_folders)
+        if path.name == SKILL_FILE or not prompt_folders.isdisjoint(path.parents)
     ]
     return sorted(scoped)
 

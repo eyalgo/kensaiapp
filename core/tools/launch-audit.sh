@@ -3,6 +3,7 @@
 # launch-audit.sh — deterministic, pollution-proof launcher for a kaizen-audit run over one
 # snapshotted evidence round of any skill, chaining fail-closed into launch-fix-author.sh.
 #
+# Version: 1.9.1 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.9.0 — launchers run on the locked Python
 # Version: 1.8.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
 # Version: 1.8.0 — public-repo 0.x gates 1, 3, 4, 6 — Apache-2.0 licence lines, no satellite/product/host name or machine path shipped, no default notifier, loopback-only telemetry
@@ -287,6 +288,8 @@ echo "Launching kaizen-audit (background)…"
 # through a pipe: `$( … )` waits for end-of-file rather than for the command to exit, and
 # `claude --bg` leaves a detached run holding the inherited descriptor.
 launch_log="$(mktemp "${TMPDIR:-/tmp}/kensaiapp-launch-out.XXXXXX")"
+# A seat rides the run's own settings (agent_run.stamp_seat); this launcher's own is never handed on.
+unset KENSAIAPP_SEAT
 "$@" >"$launch_log" 2>&1
 launch_out="$(cat "$launch_log")"
 rm -f "$launch_log"

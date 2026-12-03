@@ -56,7 +56,7 @@ from pathlib import Path
 import telemetry_recording_test_support
 import test_support_instance_root
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 COMMAND_VARIABLE = "KENSAIAPP_TELEMETRY_COMMAND"
 SETTINGS_NAME = "INSTRUMENT_RUN_SETTINGS"
@@ -195,6 +195,18 @@ def _settings_document(token: str) -> dict | None:
         return None
 
 
+def _without_seat(document: dict | None) -> dict | None:
+    """`document` less the seat the agent runner stamps on every seated run
+    (`agent_run.stamp_seat`, proved in `test_agent_run.py`) — these helpers compare telemetry,
+    and runs of one fan-out hold different seats. A document that held only the seat is none."""
+    if not isinstance(document, dict) or not isinstance(document.get("env"), dict):
+        return document
+    env = {key: value for key, value in document["env"].items() if key != "KENSAIAPP_SEAT"}
+    if not env and set(document) == {"env"}:
+        return None
+    return {**document, "env": env}
+
+
 def _handed_settings(stdout: str) -> dict | None:
     """The settings document a dry run hands its provider on `--settings`, or `None`. A fan-out
     that hands the same document to several runs is one answer; differing documents fail."""
@@ -202,7 +214,7 @@ def _handed_settings(stdout: str) -> dict | None:
     for match in re.finditer(r"--settings[ =]", stdout):
         lexer = shlex.shlex(stdout[match.end() :], posix=True)
         lexer.whitespace_split = True
-        document = _settings_document(lexer.get_token() or "")
+        document = _without_seat(_settings_document(lexer.get_token() or ""))
         if document is not None:
             documents.append(document)
     assert all(document == documents[0] for document in documents), (

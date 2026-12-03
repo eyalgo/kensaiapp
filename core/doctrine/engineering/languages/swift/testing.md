@@ -1,5 +1,5 @@
 ---
-version: "1.2.1"
+version: "1.4.0"
 ---
 
 # Swift — testing
@@ -53,6 +53,10 @@ end-to-end one.
 plain `swift test` would also run layers 5 and 7, whose targets sit in the same package. That is
 how a Swift product meets `testing_doctrine.md`'s "Layer 5 runs separately": end-to-end tests are
 "not part of the layers 1–4 suite".
+
+`testing_doctrine.md` § *A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit* gives a test at layer 2 or 5 no deadline but the suite's one hang limit, set once for the whole suite. Swift Testing under `swift test`, which runs layers 2 and 5, cannot set one limit for the whole run, because `swift test` takes no flag for it (`swift test --help`, read 2026-11-24 with Swift 6.4.2). What stands in for it is Swift Testing's time-limit trait, `.timeLimit(.minutes(<n>))`, which takes whole minutes only, since the `Testing` interface marks a limit in seconds unavailable with "Time limit must be specified in minutes" (the same reading). Applied to a suite type, Swift Testing's own grouping of tests, the trait reaches every test in it "recursively", so the same value is written on each top-level suite type of the layer-2 and layer-5 targets (https://github.com/swiftlang/swift-testing/blob/main/Sources/Testing/Testing.docc/LimitingExecutionTime.md). A test that runs past the limit has its task cancelled and fails (same page).
+
+Tier folders: none of the three tiers follows the folders. Each layer is its own test target under `Tests/`, with layer 1 in `Tests/<Target>UnitTests/`, layer 2 in `Tests/<Target>IntegrationTests/` and layer 5 in `Tests/<Executable>EndToEndTests/`, by the packet author's call of 2026-09-23 that opens this section, "Each layer is its own test target, and the layer word in its name selects it."
 
 ## The rules that make that table work
 
@@ -116,16 +120,28 @@ how a Swift product meets `testing_doctrine.md`'s "Layer 5 runs separately": end
   it: "Layer 4 is optional, and inapplicable without a UI".
 - **What is mocked is `testing_doctrine.md`'s table, and the seam is a protocol.** The subject stays
   real. The collaborator arrives through the protocol `conventions.md` requires, and the test passes
-  in a type conforming to it that records what it received. The doctrine's own words for what this
+  in a type conforming to it that records what it received. That type is Mockable's checked mock
+  (`testing_doctrine.md` § Below end-to-end, a test's double is the language's checked library
+  mock). `@Mockable` on the port protocol generates `Mock<Protocol>`, a type conforming to the
+  protocol, and the compile refuses a call to a method the protocol lacks and a call with an
+  argument the method does not take (measured 2026-11-18 with Mockable 0.6.5, under `swift test`).
+  A test imports it with `import Mockable`. The macro sits on the production protocol, so the
+  target that declares the protocol depends on the Mockable package, and the package is not a
+  test-only dependency. The mock is generated only where the `MOCKING` compilation condition is
+  set, and that target's `swiftSettings` set it for the debug configuration only,
+  `.define("MOCKING", .when(configuration: .debug))`, so a release build generates no mock. A test
+  sets what a method returns with the mock's `given(_:)` and checks what it received with
+  `verify(_:)`. The doctrine's own words for what this
   protects are "A test hands the unit a fake through the same door production wires the real one
   through" (`testing_doctrine.md` § Layers 1–5 — Code-Time (TDD)).
-- **A fake is verified by a contract suite, by `testing_doctrine.md` § A fake is verified against its port's contract.** In Swift the fakes
+- **A fake is verified by a contract suite, by `testing_doctrine.md` § A fake is verified against its port's contract.** In Swift the hand-written fakes the doctrine allows
   are `public` types in the layer-1 target, `<Target>UnitTests`, and the layer-2 target,
   `<Target>IntegrationTests`, lists that target among its dependencies to reach them. The suite is
   one parameterized test, `@Test(arguments:)`, in the layer-2 target, whose arguments are the two
   ways to make the port — the real adapter, writing only inside a temporary directory, and the fake
   — so each case runs on both. **Swift has no unit-tier sandbox:** nothing refuses a real resource
   in a unit test while it runs, so the seam and review hold the rule.
+  Can Swift's own tooling make a unit-tier guard, one that refuses a real resource in a unit test while it runs? The answer is no. Neither `swift test` nor Swift Testing has a hook that refuses a resource while a test runs, and Swift Testing's traits bound a test's time but refuse no process, connection or file (`swift test --help` and the `Testing` interface, read 2026-11-24 with Swift 6.4.2). Swift Testing runs tests in parallel, in one process (Swift Testing README, above), so only an operating-system sandbox around the run could refuse a real resource, and such a sandbox is the operating system's tooling, not Swift's.
 - **A test unwraps with `#require`, and a thrown error is matched by pattern.** An `Optional` value
   the test needs is unwrapped with `try #require(…)`, the form the framework's own examples use
   (Swift Testing README, above), and a call that throws is called with plain `try` in a `throws`

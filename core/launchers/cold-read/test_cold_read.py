@@ -290,14 +290,16 @@ def run(tmp_path, warm_executables):
     env["HOME"] = str(tmp_path / "home")
     (tmp_path / "home").mkdir()
 
-    def _run(*cli_args, timeout=30):
+    # No deadline of its own: the launch is waited on until it exits, and the suite's one hang
+    # limit (core/pytest.ini) is the only bound. A 30s limit here failed four cases under a loaded
+    # full-suite run while the launcher was still working.
+    def _run(*cli_args):
         return subprocess.run(
             [str(_SCRIPT), *cli_args],
             cwd=str(tmp_path),
             capture_output=True,
             text=True,
             env=env,
-            timeout=timeout,
         )
 
     def _skill(name, substance=None, manifest=True, version_lines=None, root=None):

@@ -15,6 +15,17 @@ resume`` rather than silently weakening a run. The Gemini adapter builds
 ``agy -p --mode accept-edits --output-format stream-json``, passes the tier's
 model and reasoning effort, and turns directory grants into ``--add-dir``.
 
+A run handed ``--served-skills`` is the change chain's plan step. Before any command is built, the
+runner starts the journey server through its start file, ``core/mcp/kensaiapp_server.py``, with
+``--role tech-lead`` and with the seat stamp withheld. It fetches ``development-plan`` and
+``ad-hoc-plan`` over the skills extension and checks every file against the listing's SHA-256 and
+size. Only then does it write the two skills into a fresh folder under the system's temporary
+directory, and it closes the connection before the run starts. On Claude, hf and ollama the run is
+given a plugin of its own, which links every skill the grant's plugin links, except that its two
+Tech Lead entries point into the copy. On Codex the native skill run selects the copy's
+``development-plan/SKILL.md``. A fetch that fails starts nothing: the runner writes one line to
+standard error and exits 4. Gemini refuses the flag.
+
 Foreground execution inherits the caller's working directory and stdio, and its
 environment too, except that an hf run's child, foreground or background, receives no
 ``HF_TOKEN`` (an ollama run's child withholds nothing). Background execution always writes
@@ -48,15 +59,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Literal, Protocol, Sequence
+from typing import Literal, Sequence
 
 import env_file
 import hook_wiring
 import model_assignment
 import pin
+import seat
 import task_context
 
-__version__ = "2.15.1"
+__version__ = "2.18.0"
 
 BackgroundOwner = Literal["provider", "process"]
 
@@ -110,9 +122,38 @@ class RunRequest:
     skill_name: str | None = None
     skill_path: Path | None = None
     granted_skills: tuple[str, ...] = ()
+    seat: str | None = None
+    # The root of the copy of the plan step's skills the runner fetched from the journey server,
+    # holding `<name>/SKILL.md` for each; the folder above it is that run's own.
+    served_skills: Path | None = None
 
 
-class ProviderAdapter(Protocol):
+# The seat a launched run holds, stamped by this runner and read by `seat.py`, which owns the name.
+# A skill limited to one seat checks the stamp instead of judging its own posture, because the
+# launcher already chose the seat when it chose the agent. Never inherited: a run started with no
+# seat carries none.
+SEAT_VARIABLE = seat.SEAT_VARIABLE
+
+
+def stamp_seat(request: RunRequest) -> RunRequest:
+    """`request` with its seat written into the `env` of its settings, the one channel every
+    adapter already delivers to the commands its run starts; unchanged when it names no seat."""
+    if not request.seat:
+        return request
+    try:
+        document = json.loads(request.settings) if request.settings else {}
+    except ValueError as error:
+        raise UnsupportedRequest(
+            "settings must be a JSON document to carry the run's seat"
+        ) from error
+    if not isinstance(document, dict):
+        raise UnsupportedRequest("settings must be a JSON object to carry the run's seat")
+    env = dict(document.get("env") or {})
+    env[SEAT_VARIABLE] = request.seat
+    return dataclasses.replace(request, settings=json.dumps({**document, "env": env}))
+
+
+class ProviderAdapter:
     """Translate a neutral run request into one provider command.
 
     An adapter may also carry `withheld_environment: frozenset[str]`, the variable names its
@@ -120,14 +161,17 @@ class ProviderAdapter(Protocol):
     runner reads it with a default (`AgentRunner._withhold_keyword`).
     """
 
-    def background_owner(self, request: RunRequest) -> BackgroundOwner: ...
+    def background_owner(self, request: RunRequest) -> BackgroundOwner:
+        raise NotImplementedError
 
-    def command(self, request: RunRequest) -> tuple[str, ...]: ...
+    def command(self, request: RunRequest) -> tuple[str, ...]:
+        raise NotImplementedError
 
-    def background_command(self, request: RunRequest) -> tuple[str, ...]: ...
+    def background_command(self, request: RunRequest) -> tuple[str, ...]:
+        raise NotImplementedError
 
 
-class Processes(Protocol):
+class Processes:
     """The process port used by ``AgentRunner``.
 
     Each method takes a keyword-only ``withhold``, the variable names the child must not
@@ -135,15 +179,18 @@ class Processes(Protocol):
     names; an empty ``withhold`` is today's start, the whole environment inherited.
     """
 
-    def run(self, argv: Sequence[str], *, withhold: frozenset[str] = frozenset()) -> int: ...
+    def run(self, argv: Sequence[str], *, withhold: frozenset[str] = frozenset()) -> int:
+        raise NotImplementedError
 
     def run_to_log(
         self, argv: Sequence[str], log_path: Path, *, withhold: frozenset[str] = frozenset()
-    ) -> int: ...
+    ) -> int:
+        raise NotImplementedError
 
     def start_detached(
         self, argv: Sequence[str], log_path: Path, *, withhold: frozenset[str] = frozenset()
-    ) -> int: ...
+    ) -> int:
+        raise NotImplementedError
 
 
 # A detached `--print` run ends with its turn: nothing wakes it afterwards, the way a `claude --bg`
@@ -179,7 +226,7 @@ def _env_prefix(env: dict[str, str]) -> tuple[str, ...]:
     return ("env", *(f"{key}={value}" for key, value in env.items()))
 
 
-class ClaudeAdapter:
+class ClaudeAdapter(ProviderAdapter):
     """Claude Code's unattended run command, in three shapes (`Shape.BACKGROUND`, `Shape.PRINT`,
     `Shape.TURN`)."""
 
@@ -196,6 +243,10 @@ class ClaudeAdapter:
             argv = self._background_or_print_command(request, verb=verb)
         if request.pin is not None:
             argv = argv + _pin_delivery(request)
+        elif request.served_skills is not None:
+            raise UnsupportedRequest(
+                "provider 'claude' does not support request fields: served_skills without pin"
+            )
         return argv
 
     def background_command(self, request: RunRequest) -> tuple[str, ...]:
@@ -328,17 +379,42 @@ def _grant_key(groups: frozenset[str]) -> str:
 def _build_plugin(
     request_pin: pin.Pin, instance_root: Path, groups: frozenset[str] = frozenset()
 ) -> Path:
-    """A `.claude-plugin/plugin.json` plus `skills/<name>` and `workflows/<name>` links to the
-    granted owned set (the pin's flat skills, the granted `groups`' skills, the instance's own,
-    and every workflow), built inside the pin and keyed by instance and by grant so two
-    instances sharing a pin never share an owned set and two grants never overwrite each
-    other."""
+    """A plugin linking the granted owned set (the pin's flat skills, the granted `groups`'
+    skills, the instance's own, and every workflow), built inside the pin and keyed by instance
+    and by grant so two instances sharing a pin never share an owned set and two grants never
+    overwrite each other. The change chain's plan step is not handed it: its two Tech Lead skills
+    come from the journey server (`_build_served_plugin`)."""
     instance_dir = request_pin.root / "instances" / _instance_key(instance_root)
     plugin_dir = instance_dir / "plugins" / _grant_key(groups)
-    _link_owned(
-        plugin_dir / "skills",
-        pin.owned_entries(request_pin, instance_root, pin.Kind.SKILLS, groups=groups),
+    skills = pin.owned_entries(request_pin, instance_root, pin.Kind.SKILLS, groups=groups)
+    _write_plugin(plugin_dir, request_pin, instance_root, skills)
+    return plugin_dir
+
+
+def _build_served_plugin(
+    request_pin: pin.Pin, instance_root: Path, groups: frozenset[str], copy_root: Path
+) -> Path:
+    """The plugin of one served-skills run, `plugin/` beside the fetched copy at `copy_root`:
+    every link the grant's plugin holds, except that each plan-step skill links into the copy,
+    whoever else holds its name. Rebuilt on each call, inside the run's own folder, so the
+    plugin other runs of the grant share is neither built nor changed."""
+    from kensai.domain.served_skill_fetch import PLAN_STEP_SKILLS
+
+    owned = pin.owned_entries(request_pin, instance_root, pin.Kind.SKILLS, groups=groups)
+    served = {name: copy_root / name for name in PLAN_STEP_SKILLS}
+    plugin_dir = copy_root.parent / "plugin"
+    _write_plugin(
+        plugin_dir, request_pin, instance_root, pin.Ownership(paths={**owned.paths, **served})
     )
+    return plugin_dir
+
+
+def _write_plugin(
+    plugin_dir: Path, request_pin: pin.Pin, instance_root: Path, skills: pin.Ownership
+) -> None:
+    """`plugin_dir` as a plugin of the pin: a `.claude-plugin/plugin.json`, `skills/<name>` links
+    to `skills`, and `workflows/<name>` links to every owned workflow."""
+    _link_owned(plugin_dir / "skills", skills)
     _link_owned(
         plugin_dir / "workflows", pin.owned_entries(request_pin, instance_root, pin.Kind.WORKFLOWS)
     )
@@ -350,7 +426,6 @@ def _build_plugin(
         "description": "The host's pinned skills and workflows, plus the instance's own.",
     }
     (plugin_json_dir / "plugin.json").write_text(json.dumps(manifest, indent=2) + "\n")
-    return plugin_dir
 
 
 def _merge_settings_layer(base, layer):
@@ -389,7 +464,7 @@ def _write_merged_settings(
     """The pinned `.claude/settings.json` (hooks rewritten into the pin), then the fixed
     `worktree` layer, then the instance's own `settings.local.json`, then the caller's
     `--settings`, then `{"env": run_env}` — merged one layer at a time and written once, inside
-    the pin, keyed by instance."""
+    the pin, keyed by instance and named by its content."""
     merged: dict = {}
 
     pinned_settings_path = request_pin.root / ".claude" / "settings.json"
@@ -410,8 +485,19 @@ def _write_merged_settings(
 
     instance_dir = request_pin.root / "instances" / _instance_key(instance_root)
     instance_dir.mkdir(parents=True, exist_ok=True)
-    settings_path = instance_dir / "settings.json"
-    settings_path.write_text(json.dumps(merged, indent=2) + "\n")
+    # Named by its content: runs sharing a pin and an instance carry different settings (each its
+    # own seat and telemetry run ID), and one shared file let a later launch overwrite the document
+    # an earlier run had not yet read.
+    rendered = json.dumps(merged, indent=2) + "\n"
+    digest = hashlib.sha256(rendered.encode("utf-8")).hexdigest()[:16]
+    settings_path = instance_dir / f"settings-{digest}.json"
+    if not settings_path.is_file():
+        # Written aside and moved in whole, so a run reading the same document never meets a
+        # half-written one.
+        handle, staging = tempfile.mkstemp(dir=instance_dir, prefix=".settings-", suffix=".json")
+        with os.fdopen(handle, "w", encoding="utf-8") as staged:
+            staged.write(rendered)
+        os.replace(staging, settings_path)
     return settings_path
 
 
@@ -484,11 +570,21 @@ def _pin_delivery(request: RunRequest) -> tuple[str, ...]:
     shape or resume state: `--setting-sources user`, `--plugin-dir`, one merged `--settings`,
     `--agents`, `--append-system-prompt-file` (only when the instance holds an `AGENTS.md`), and
     `--add-dir=<pin root>` (one token: the CLI reads a separated `--add-dir <dir>` as swallowing
-    the prompt that follows it)."""
+    the prompt that follows it).
+
+    A run handed served skills, the change chain's plan step, gets its two Tech Lead skills from
+    the copy fetched from the journey server: `--plugin-dir` names a plugin of the run's own,
+    and one more `--add-dir`, the run's folder, lets it read the copy through that plugin's
+    links."""
     request_pin = request.pin
     instance_root = Path(request.instance_root)
     groups = pin.granted_groups(request_pin, request.granted_skills)
-    plugin_dir = _build_plugin(request_pin, instance_root, groups)
+    # Resolved, so the plugin's links and the granted folder spell one real path.
+    copy_root = None if request.served_skills is None else request.served_skills.resolve()
+    if copy_root is None:
+        plugin_dir = _build_plugin(request_pin, instance_root, groups)
+    else:
+        plugin_dir = _build_served_plugin(request_pin, instance_root, groups, copy_root)
     settings_path = _write_merged_settings(request_pin, instance_root, request.settings)
     agents_json = _build_agents_json(request_pin, instance_root)
 
@@ -506,6 +602,8 @@ def _pin_delivery(request: RunRequest) -> tuple[str, ...]:
     if instructions is not None:
         argv.extend(("--append-system-prompt-file", str(instructions)))
     argv.append(f"--add-dir={request_pin.root}")
+    if copy_root is not None:
+        argv.append(f"--add-dir={copy_root.parent}")
     return tuple(argv)
 
 
@@ -656,7 +754,32 @@ def codex_uv_cache_config(uv_cache_dir: str) -> str:
     return f"shell_environment_policy.set.UV_CACHE_DIR={json.dumps(uv_cache_dir)}"
 
 
-class CodexAdapter:
+def _selecting_the_served_skill(request: RunRequest) -> RunRequest:
+    """A Codex request carrying served skills, as the native skill request it stands for: its
+    `skill_path` is the fetched copy's `SKILL.md` for the plan-step skill it names. Refused when
+    it names a path of its own, no skill, or a skill the copy does not hold."""
+    from kensai.domain.served_skill_fetch import PLAN_STEP_SKILLS
+
+    if request.skill_path is not None:
+        raise UnsupportedRequest(
+            "provider 'codex' takes no skill_path with served_skills, because the skill is "
+            "selected from the fetched copy"
+        )
+    if not request.skill_name:
+        raise UnsupportedRequest(
+            "provider 'codex' needs skill_name to select a skill from the fetched copy"
+        )
+    if request.skill_name not in PLAN_STEP_SKILLS:
+        raise UnsupportedRequest(
+            f"provider 'codex' selects only {' or '.join(PLAN_STEP_SKILLS)} from the fetched "
+            f"copy, not {request.skill_name!r}"
+        )
+    return dataclasses.replace(
+        request, skill_path=request.served_skills / request.skill_name / "SKILL.md"
+    )
+
+
+class CodexAdapter(ProviderAdapter):
     """Codex CLI's non-interactive workspace-writing command.
 
     `agent` and `settings` carry semantics in Kensaiapp, and Codex has no CLI flag for either, so
@@ -685,6 +808,8 @@ class CodexAdapter:
     def _command(
         self, request: RunRequest, *, json_events: bool
     ) -> tuple[str, ...]:
+        if request.served_skills is not None:
+            request = _selecting_the_served_skill(request)
         if bool(request.skill_name) != bool(request.skill_path):
             raise UnsupportedRequest("native skill requires both skill_name and skill_path")
         if request.skill_path is not None and request.resume_session_id:
@@ -716,6 +841,8 @@ class CodexAdapter:
                 "--skill-name", request.skill_name,
                 "--skill-path", str(request.skill_path.resolve()),
             ]
+            if request.served_skills is not None:
+                argv.extend(("--served-root", str(request.served_skills.resolve())))
         elif request.resume_session_id:
             argv = ["codex", "exec", "--approve-for-me", "resume"]
         else:
@@ -760,7 +887,7 @@ class CodexAdapter:
         return (*env_prefix, *argv)
 
 
-class GeminiAdapter:
+class GeminiAdapter(ProviderAdapter):
     """Google Antigravity's unattended headless command.
 
     One shape, ``agy -p``. A background run asks for ``--output-format stream-json``
@@ -770,6 +897,7 @@ class GeminiAdapter:
     leading environment variables and refuses every other key. Model and reasoning
     effort come from the tier; a caller's ``effort`` wins over the tier's. When
     ``core_root`` is given, prepends context through ``task_context.gemini_bootstrap``.
+    ``served_skills`` is refused: the plan step takes the fetched skills on Claude and Codex only.
     """
 
     def background_owner(self, request: RunRequest) -> BackgroundOwner:
@@ -782,9 +910,14 @@ class GeminiAdapter:
         return self._command(request, stream=True)
 
     def _command(self, request: RunRequest, *, stream: bool) -> tuple[str, ...]:
+        refused = []
         if request.name:
+            refused.append("name")
+        if request.served_skills is not None:
+            refused.append("served_skills")
+        if refused:
             raise UnsupportedRequest(
-                "provider 'gemini' does not support request fields: name"
+                f"provider 'gemini' does not support request fields: {', '.join(refused)}"
             )
 
         _refuse_a_claude_only_effort("gemini", request)
@@ -840,7 +973,7 @@ def _environment_without(withhold: frozenset[str]) -> dict[str, str] | None:
     return {name: value for name, value in os.environ.items() if name not in withhold}
 
 
-class Subprocesses:
+class Subprocesses(Processes):
     def run(self, argv: Sequence[str], *, withhold: frozenset[str] = frozenset()) -> int:
         return subprocess.run(argv, check=False, env=_environment_without(withhold)).returncode
 
@@ -939,7 +1072,7 @@ _HF_OWNED_ENV = frozenset(
 _HF_OWNED_KEYS = frozenset({"model", "apiKeyHelper"})
 
 
-class _RoutedClaudeCode:
+class _RoutedClaudeCode(ProviderAdapter):
     """Claude Code aimed at an endpoint of the provider's own, in the three `Shape`s.
 
     It builds its own command: a routed endpoint needs its own models in every slot and its own
@@ -1038,6 +1171,8 @@ class _RoutedClaudeCode:
             refused.append("skill_path")
         if request.granted_skills and request.pin is None:
             refused.append("granted_skills without pin")
+        if request.served_skills is not None and request.pin is None:
+            refused.append("served_skills without pin")
         if refused:
             raise UnsupportedRequest(
                 f"provider {self.provider!r} does not support request fields: "
@@ -1218,12 +1353,12 @@ class AgentRunner:
         self._processes = processes
 
     def command(self, provider: str, request: RunRequest) -> tuple[str, ...]:
-        return self._adapter(provider).command(request)
+        return self._adapter(provider).command(stamp_seat(request))
 
     def background_command(
         self, provider: str, request: RunRequest
     ) -> tuple[str, ...]:
-        return self._adapter(provider).background_command(request)
+        return self._adapter(provider).background_command(stamp_seat(request))
 
     def _adapter(self, provider: str) -> ProviderAdapter:
         try:
@@ -1236,15 +1371,16 @@ class AgentRunner:
 
     @staticmethod
     def _withhold_keyword(adapter: ProviderAdapter) -> dict[str, frozenset[str]]:
-        """`withhold=` for the port when the adapter names variables its child must not inherit,
-        and nothing otherwise — so an adapter that names none reaches the port by today's call."""
+        """`withhold=` for the port: the variables the adapter names, and always the seat, so a
+        run started from inside a seated run never inherits that seat — it carries its own stamp
+        or none (`stamp_seat`)."""
         withheld = getattr(adapter, "withheld_environment", frozenset())
-        return {"withhold": withheld} if withheld else {}
+        return {"withhold": withheld | {SEAT_VARIABLE}}
 
     def run(self, provider: str, request: RunRequest) -> int:
         adapter = self._adapter(provider)
         return self._processes.run(
-            adapter.command(request), **self._withhold_keyword(adapter)
+            adapter.command(stamp_seat(request)), **self._withhold_keyword(adapter)
         )
 
     def background(
@@ -1254,7 +1390,7 @@ class AgentRunner:
         log_path: Path,
     ) -> BackgroundRun:
         adapter = self._adapter(provider)
-        command = adapter.background_command(request)
+        command = adapter.background_command(stamp_seat(request))
         withhold = self._withhold_keyword(adapter)
         if adapter.background_owner(request) == "provider":
             returncode = self._processes.run_to_log(command, log_path, **withhold)
@@ -1275,6 +1411,10 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--provider", required=True)
     result.add_argument("--prompt", required=True)
     result.add_argument("--agent")
+    result.add_argument(
+        "--seat",
+        help="the seat the run holds, stamped for its commands to read; defaults to --agent",
+    )
     result.add_argument("--name", help="logical provider session name")
     result.add_argument(
         "--resume-session",
@@ -1295,6 +1435,7 @@ def parser() -> argparse.ArgumentParser:
     result.add_argument("--settings")
     result.add_argument("--skill-name")
     result.add_argument("--skill-path", type=Path)
+    result.add_argument("--served-skills", action="store_true")
     result.add_argument(
         "--grant-skill",
         action="append",
@@ -1356,17 +1497,103 @@ def parser() -> argparse.ArgumentParser:
     return result
 
 
-_SESSION_MINTING_PROVIDERS = ("claude", "hf", "ollama")
+# `claude`, and the providers that are the Claude run aimed at another endpoint: a turn of theirs
+# is named up front, and their skills reach them through the pin's plugin.
+_CLAUDE_FAMILY_PROVIDERS = ("claude", "hf", "ollama")
+
+# The exit status of a run whose served skills were not fetched. Nothing was started.
+_FETCH_FAILED_EXIT = 4
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def _load_environment_files() -> None:
+    """The `.env` found walking up from this file, then the owner's `~/.env`, read into the
+    process environment where `dotenv` is installed. A variable already set is left as it is."""
     try:
         from dotenv import load_dotenv
-        from pathlib import Path
-        load_dotenv()
-        load_dotenv(Path.home() / ".env")
     except ImportError:
-        pass
+        return
+    load_dotenv()
+    load_dotenv(Path.home() / ".env")
+
+
+def _fetch_from_the_skill_server(instance_root: Path, environ: Mapping[str, str]) -> Path:
+    """The plan step's skills, fetched from the journey server of the core this runner sits in,
+    started in `instance_root`, into a fresh folder under the system's temporary directory. Answers
+    the copy's root. Raises `FetchFailed`, or `SkillServerError` when the server does not start."""
+    from kensai.adapters.served_copy import TemporaryCopyWriter
+    from kensai.adapters.skill_server import start_skill_server
+    from kensai.domain.served_skill_fetch import fetch_served_skills
+
+    # Never resolved: the core is the one the launch resolved its skill from.
+    core = Path(__file__).absolute().parent.parent
+    server = start_skill_server(
+        [
+            str(core / "tools" / "locked_python.sh"),
+            str(core / "mcp" / "kensaiapp_server.py"),
+            "--role",
+            "tech-lead",
+        ],
+        cwd=instance_root,
+        environ=environ,
+    )
+    try:
+        return fetch_served_skills(server, TemporaryCopyWriter(Path(tempfile.gettempdir())))
+    finally:
+        server.close()
+
+
+def _served_skills_refusal(args: argparse.Namespace, pinned: bool) -> str | None:
+    """Why `--served-skills` is refused for these arguments, before anything is fetched, or None.
+    The run's skill is `--skill-name`, else each skill `--grant-skill` names."""
+    from kensai.domain.served_skill_fetch import PLAN_STEP_SKILLS
+
+    if args.provider == "gemini":
+        return "provider 'gemini' does not take --served-skills"
+    if args.skill_path is not None:
+        return (
+            "--served-skills and --skill-path cannot be given together, because a served run "
+            "takes its skill from the fetched copy"
+        )
+    skills = [args.skill_name] if args.skill_name else args.granted_skills
+    if not skills:
+        return (
+            f"--served-skills needs the run's skill, {' or '.join(PLAN_STEP_SKILLS)}, named by "
+            "--skill-name or --grant-skill"
+        )
+    for skill in skills:
+        if skill not in PLAN_STEP_SKILLS:
+            return (
+                f"--served-skills fetches only {' and '.join(PLAN_STEP_SKILLS)}, and this run's "
+                f"skill is '{skill}'"
+            )
+    if args.provider in _CLAUDE_FAMILY_PROVIDERS and not pinned:
+        return (
+            f"provider '{args.provider}' takes --served-skills only with --pin, because the "
+            "fetched skills replace two entries of the pin's plugin"
+        )
+    return None
+
+
+def _report_unfetched(line: str) -> int:
+    print(f"agent-run: {line}", file=sys.stderr)
+    return _FETCH_FAILED_EXIT
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    processes: Processes | None = None,
+    fetch_served_skills: Callable[[Path, Mapping[str, str]], Path] | None = None,
+    load_environment: Callable[[], None] | None = None,
+) -> int:
+    """The command line. Each collaborator is the real one when none is given, and a fake in a
+    test that must not reach it: `processes` starts the provider's process,
+    `fetch_served_skills(instance_root, environ)` answers the root of the plan step's fetched
+    copy, and `load_environment` reads the `.env` files."""
+    if load_environment is None:
+        load_environment = _load_environment_files
+    if fetch_served_skills is None:
+        fetch_served_skills = _fetch_from_the_skill_server
+    load_environment()
 
     argument_parser = parser()
     args = argument_parser.parse_args(argv)
@@ -1392,12 +1619,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     # `hf` and `ollama` are the Claude run aimed at another endpoint, so it is minted the same
     # way; codex and gemini name their own conversation and are left alone.
     if (
-        args.provider in _SESSION_MINTING_PROVIDERS
+        args.provider in _CLAUDE_FAMILY_PROVIDERS
         and Shape(args.shape) is Shape.TURN
         and not args.resume_session_id
         and not session_id
     ):
         session_id = str(uuid.uuid4())
+
+    served_copy = None
+    if args.served_skills:
+        refusal = _served_skills_refusal(args, pinned=resolved_pin is not None)
+        if refusal is not None:
+            print(f"agent-run: {refusal}", file=sys.stderr)
+            return 2
+    # Once, here, before any command is built: a background run builds its command twice. A
+    # provider no adapter serves fetches nothing, and the build below refuses it by name.
+    if args.served_skills and args.provider in ADAPTERS:
+        from kensai.domain.served_skill_fetch import FetchFailed, not_fetched
+        from kensai.ports.skill_server import SkillServerError
+
+        try:
+            served_copy = fetch_served_skills(args.instance_root or Path.cwd(), os.environ)
+        except FetchFailed as error:
+            return _report_unfetched(str(error))
+        except SkillServerError as error:
+            return _report_unfetched(not_fetched(str(error)))
 
     request = RunRequest(
         prompt=args.prompt,
@@ -1417,8 +1663,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         pin=resolved_pin,
         effort=Effort(args.effort) if args.effort else None,
         granted_skills=tuple(args.granted_skills),
+        seat=args.seat or args.agent,
+        served_skills=served_copy,
     )
-    runner = AgentRunner(ADAPTERS, Subprocesses())
+    runner = AgentRunner(ADAPTERS, processes if processes is not None else Subprocesses())
     try:
         command = (
             runner.background_command(args.provider, request)

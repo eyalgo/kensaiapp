@@ -1,0 +1,6 @@
+# Flow Findings — development-specs
+
+Findings for this step's output only, produced by the `development-audit` skill.
+Change-local findings live here; skill-general findings are also raised as kaizen items.
+
+Clean — no flow-issues found.

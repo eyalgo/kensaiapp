@@ -4,7 +4,7 @@ description: Content-Manager-posture skill that authors an instance's writing ba
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "6.5.0"
+  version: "6.7.0"
   created: "2026-08-16"
   category: instance-setup
   tags: writing-bar, instance-setup, content-manager, doctrine, house-style
@@ -46,6 +46,12 @@ session.
 ---
 
 ## Posture
+
+**The seat is read first, not judged.** Before anything else, run
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/seat.py" content-manager`. Exit 0 passes this gate and exit 1
+halts it with this skill's own posture refusal below, whatever this run believes about itself. Only exit 2, no launcher stamp on the run, leaves
+the posture to be judged by the words below (`<CORE>/doctrine/setup/authoring_layers.md` § *A skill
+that acts unattended gates to its seat*).
 
 **Content Manager role required.** If invoked outside Content Manager posture (neither a
 `content-manager:` session nor the `content-manager` subagent), stop and say: *"kensaiapp-writing-bar
@@ -233,7 +239,9 @@ run — a halt between Step 2 and Step 3 included — ever leaves an empty compa
 ### Step 3 — Commit through the builder
 
 Commit through the shared builder — read `<CORE>/doctrine/governance/commit_via_builder.md` and supply its
-variables. The builder stages, derives `Role:`, and lays the whole trailer block; this step never
+variables. Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and omit it
+when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
+The builder stages, derives `Role:`, and lays the whole trailer block; this step never
 hand-writes a `git commit`, spells a trailer, `cd`s into the repo, or resolves the directional *shape*.
 What follows is only the values this skill feeds it.
 
@@ -260,7 +268,8 @@ and stop. **A first round always has something to stage** — it writes the bar.
 
 **Actor:** `--actor content-manager --skill kensaiapp-writing-bar` when running as the `content-manager`
 agent; from an interactive `content-manager:` session with no agent named, `--role "Content Manager"
---skill kensaiapp-writing-bar` instead. Both derive `Role: Content Manager`.
+--skill kensaiapp-writing-bar` instead. Both derive `Role: Content Manager`, and either one goes with
+`--reasoning-effort`, as above.
 
 **And `--prompt kensaiapp-writing-bar/rich`**, naming the body this skill is the carrier for. A thin skill over a fat prompt is recorded by both lines and neither implies the other (`<CORE>/doctrine/governance/commit_format.md` § *`Prompt-Version:` trailer*); it takes the bare name, never a path.
 

@@ -30,7 +30,7 @@
   resolve forever. Drop the 12-month auto-purge entirely; treat the § 5 line as a PRD error to
   correct. So no expiry, no purge-pending badge, and no inactive state anywhere in the experience:
   an old link with no clicks looks exactly like a new one with no clicks. Permanence is a promise
-  the interface should be willing to state, not just honour silently.
+  the interface should be willing to state, not just honour silently. (owner's answer)
 
 ## 2. Choices to confirm — the CDO drafted a best-effort answer; confirm or override
 
@@ -44,7 +44,7 @@
   value makes an updating figure change quietly in place, a higher one lets it animate.
 - **Confirm or override:** override: 2. Marketing people read these numbers between other work and
   the tab sits open all day — a figure that moves on its own is a distraction, not a delight. Update
-  in place, quietly, and mark what changed without animating it.
+  in place, quietly, and mark what changed without animating it. (owner's answer)
 
 ### 2.2 The design-system direction
 
@@ -58,4 +58,4 @@
 - **Confirm or override:** override: use **Radix Themes** as the official package. A thin in-house
   layer is a design system we'd end up maintaining without meaning to, and a small team shipping
   five screens should not be paying that. Name the package, use its components as they come, and let
-  `DESIGN.md` carry only what we set on top of it.
+  `DESIGN.md` carry only what we set on top of it. (owner's answer)

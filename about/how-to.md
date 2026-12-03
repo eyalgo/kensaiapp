@@ -10,22 +10,46 @@ group itself.
 
 ## How to install what KensaiApp uses
 
-Install uv. KensaiApp runs its Python, and its own tests, through it.
+Run the setup script from the clone's root. On a Mac it checks the machine and the clone, and asks
+before each change. For CI, or on Linux, add `--unattended`: it asks nothing and installs nothing.
 
 ```bash
-brew install uv          # or: curl -LsSf https://astral.sh/uv/install.sh | sh
-uv run --locked pytest core/tools/ core/launchers/
+/bin/bash onboarding/setup.sh
+/bin/bash onboarding/setup.sh --unattended
+/bin/bash onboarding/doctor.sh             # only reports which tools the machine has
 ```
 
+### What the setup script installs, and where
+
+Each change is asked about first, and a no leaves it out. Most of them are outside the clone:
+
+| What | Where |
+|---|---|
+| `.providers.toml` | The clone's root |
+| KensaiApp's commit hooks | The clone's own git settings, `.git/config`: `core.hooksPath` points at `core/githooks` |
+| Homebrew, when it is missing | `/opt/homebrew` on Apple silicon, `/usr/local` on Intel. Its startup line goes in `~/.zprofile`, or `~/.bash_profile` for bash |
+| uv, git, Claude Code, Podman, Tart and the three scanners | Homebrew's folder, for every user of the Mac |
+| Chromium, for a project whose scenarios open a browser | `~/Library/Caches/ms-playwright`, in your home folder |
+| The journey server, for this clone | Claude Code keeps it in `~/.claude.json`, under this clone's path. Codex has no per-clone setting: it goes in `~/.codex/config.toml`, for every session |
+| The journey server, for every session | `~/.claude.json` for Claude Code (user scope), `~/.codex/config.toml` for Codex |
+| ka-telemetry 0.3.0 | `~/.kensaiapp/venv`, in your home folder |
+
+It never writes over a file that is already there. The unattended form installs nothing: it writes
+only `.providers.toml`, when the clone has none, and the hooks setting.
+
+### What it needs first
+
+It needs uv, git, and Claude Code or Codex. KensaiApp runs its Python, and its own tests, through uv.
 The first run downloads the Python `.python-version` names, 3.14, when your machine lacks it, so it
 needs the network. Without uv, a launcher stops and says how to install it.
 
-Some parts need more:
+Some parts need more. The setup script offers the scanners, and Podman, Tart or Chromium where a
+project in the clone needs it:
 
 | To use | You need |
 |---|---|
-| The security step's scanners | `brew install osv-scanner semgrep gitleaks`. Without one, its report says that scanner did not run |
-| The panel, or the telemetry install | A `python3` of 3.13 or later first on your `PATH` |
+| The security step's scanners | `osv-scanner`, Semgrep and `gitleaks`. Without one, its report says that scanner did not run |
+| The panel, or installing telemetry by hand | A `python3` of 3.13 or later first on your `PATH` |
 | Tests in a container, for a product whose CI runs on Linux | Podman, with its machine running on a Mac: `podman machine start` |
 | Tests in a macOS guest, for a product whose CI runs on macOS or that holds Swift | Tart, and the guest `core/doctrine/engineering/languages/swift/environment.md` sets up |
 | The `codex` provider | The `codex` command |
@@ -39,7 +63,7 @@ A product's own tests run its card's `Test command:`, not KensaiApp's.
 
 Run the core's suite from the instance root. It needs uv, git, `ps` (on Debian, the `procps`
 package) and Chromium, which the Behave starter's browser scenario opens. `/bin/bash
-core/tools/doctor.sh` says whether Chromium is there. Install it once on each machine, from inside a
+onboarding/doctor.sh` says whether Chromium is there. Install it once on each machine, from inside a
 `.behave` folder, such as tracker17's:
 
 ```bash
@@ -57,11 +81,14 @@ Run KensaiApp's own tests.
 
 ```bash
 uv run --locked pytest core/tools/ core/launchers/
+uv run --locked pytest core/mcp/
+uv run --locked pytest -c core/pytest.ini onboarding/
 ```
 
-Only the first run needs the network, to fetch the Python, the locked test tools and the Behave
-starter's packages. The tests themselves run with none. Expect about twelve thousand tests, all
-passing, in five to ten minutes.
+The first runs the tools and the launchers, the second the journey server, the third the setup
+script and the doctor. Only the first run needs the network, to fetch the Python, the locked test
+tools and the Behave starter's packages. The tests themselves run with none. Expect about seventeen
+thousand tests, most of them in the first suite.
 
 In a container, start it with an init process: `podman run --init` or `docker run --init`. Without
 one, a process that has ended is never cleared, and the tests that wait for one to end fail.
@@ -104,17 +131,21 @@ moves when you ask. Two groups are not a role's:
 
 ## How to set up a project
 
-One conversation writes the project's card, then starts the run that writes its PRD and finish line.
+One conversation writes the project's card, then starts the run that writes as much as you chose:
+the whole definition under *everything*, the PRD and the finish line under *just what it is and when
+it's done*, and no run under *nothing*.
 
 ```text
 /add-dir skills/interactive-product
 /project-setup
 ```
 
-If that run stops, or leaves something for you, answer it and start it again:
+If that run stops, or leaves something for you, answer it and start the same launcher again. It
+carries on from where it stopped:
 
 ```bash
-core/launchers/prd-and-finish-line/launcher.sh <project>
+core/launchers/product-docs/launcher.sh <project>          # everything
+core/launchers/prd-and-finish-line/launcher.sh <project>   # just what it is and when it's done
 ```
 
 Once the finish line is settled, start the product's list of what is left to build, once:
@@ -210,10 +241,44 @@ The second writes a page of every journey to `system/logs/journey_status.html`, 
 has drifted from the model. It only reads. The panel itself is in the README's
 [See the walk](../README.md#see-the-walk).
 
+## How to add the journey server
+
+The setup script offers to add it, for this clone or for every session. To add it yourself, run one
+line from the instance root, in Claude Code or in Codex:
+
+```bash
+claude mcp add kensaiapp -- core/tools/locked_python.sh core/mcp/kensaiapp_server.py
+codex mcp add kensaiapp -- core/tools/locked_python.sh core/mcp/kensaiapp_server.py
+```
+
+To have it in every session, wherever it starts, add it with absolute paths, and in Claude Code with
+`--scope user`:
+
+```bash
+claude mcp add --scope user kensaiapp -- <instance-root>/core/tools/locked_python.sh <instance-root>/core/mcp/kensaiapp_server.py
+```
+
+Put the instance root's absolute path in place of `<instance-root>`. To give one seat only its own
+moves, end the line with `--role pm`, `--role principal-pm` or `--role scrum-master`. Then ask the
+session where a project stands, or for the move you want.
+
+Added with no role, it also serves the Tech Lead's skills, which a new session shows as
+`kensaiapp:development-plan` and `kensaiapp:ad-hoc-plan`. Claude Code asks you to approve each one
+the first time, unless you run in auto mode.
+
+If you added it before as `kensaiapp-journey`, it no longer starts. Remove it, with the `--scope` you
+added it at, and add it again under its new name:
+
+```bash
+claude mcp remove kensaiapp-journey
+codex mcp remove kensaiapp-journey
+```
+
 ## How to collect telemetry
 
 Install [ka-telemetry](https://github.com/eyalgo/ka-telemetry) once, start its receiver, and every
-launched run sends what it costs.
+launched run sends what it costs. The setup script offers to install it, ka-telemetry 0.3.0, in
+`~/.kensaiapp/venv`. To install it by hand instead, run the first two lines below.
 
 ```bash
 python3 -m venv ~/.kensaiapp/venv
@@ -257,7 +322,8 @@ Then settle the cause and run the same launcher again. The usual stops:
 | A document's questions could not be settled | Read its trail, and write the fault down as a finding |
 | A developer run hit its context limit twice on one task | Run `walk` again with a larger `--context-cap <tokens>` (default 250000) |
 | The provider did: a limit, an overload | Wait, or choose another provider, then run the launcher again |
-| The product's tests were already red (`red-suite`) | Fix the product's main branch or its test command. For a new advisory, `core/launchers/skill/launcher.sh dependency-repair <project>` |
+| The change's whole suite failed at the close (`close-suite-red`) | The stop names the tests that failed, and the full output is in `system/logs/`. Settle the cause, then run `walk` again |
+| `main`'s own scenarios fail before the change (`qa-main-red`) | The walk has already run `dependency-repair` once. Fix the product's `main`. For a new advisory, `core/launchers/skill/launcher.sh dependency-repair <project>` |
 | `environment-not-ready` | Fix the install the product's CI describes |
 | `environment-decision-owed` | Record where the gates run in the product's `docs/nfdr.md` § 8, or run again with `--gate-owners-mac` |
 | KensaiApp itself broke (`machinery`) | Read the run's log under `system/logs/`, and write it down as a finding |

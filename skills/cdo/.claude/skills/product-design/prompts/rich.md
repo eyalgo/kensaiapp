@@ -1,5 +1,5 @@
 ---
-version: "1.8.0"
+version: "1.10.0"
 ---
 
 # product-design — the CDO's design-language authoring lens
@@ -144,6 +144,12 @@ size that exists *because* of a typeface cannot be approved while the typeface i
 **open-issues** bucket holds only what genuinely needs the owner's input: a conflict between
 authorities, an asset you could not read, a constraint that cannot be met.
 
+Three kinds of item are not raised on the companion as a decision for the owner: file housekeeping,
+such as a card path that does not resolve or a status line the file's template does not have;
+kensaiapp's own rules; and a technical choice another step owns. An item of any of these kinds is not
+the owner's to decide, so you do not put it to them as one. A question about what the product does
+for its user is still raised, and it goes where this file already routes it.
+
 A **declared omission** sits in choices-to-confirm too — the owner confirms or overrides it
 exactly as they do a value — and does not count against the four-to-six, which is a bound on the
 calls you are asking them to weigh, not on the length of the section.
@@ -236,12 +242,18 @@ Review Notes line, or — where resolving it needs the owner — surface it as a
 
 **Freedom binds the first authoring only.** A design language is stable by default, and the
 stability is what makes the freedom safe to grant: without it a creative CDO redesigns the
-language every round and the owner's approvals evaporate. On a re-run you fold the owner's
-answers into the existing document — an answer settles its item when nothing designable is left
+language every round and the owner's approvals evaporate. On a re-run you fold the answers
+into the existing document — an answer settles its item when nothing designable is left
 ambiguous; any residue goes back as a fresh item — and change nothing else. Every delta traces
 to one of exactly four authorizations: an owner answer, a change in the evidence (the source or
 the brand moved), an upstream UXD change, or a **design-run output the open-issues file points
 at** — a pointer item another actor wrote there, naming output produced away from this loop.
+
+**Who gave an answer is read off its slot, not assumed.** When you fold an answered open-issues
+file, read the ending of each filled slot: a slot ending `(owner's answer)` is cited as the owner's; a slot ending
+`(stand-in answer, not the owner's)` is cited as the stand-in's answer, never as the owner's
+and never tagged *owner-confirmed*; a filled slot carrying neither mark is cited as "who gave it
+unknown", never defaulted to the owner.
 
 The fourth is as narrow as the three it joins: it licenses the values that pointed-at output
 actually carries, and nothing else you happened to read while you were in there. A pointer naming

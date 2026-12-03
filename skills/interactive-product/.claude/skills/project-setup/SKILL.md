@@ -6,9 +6,10 @@ description: >-
   kensaiapp's vocabulary (no PRD, no finish line, no companion), one question at a time, offering a
   suggested answer wherever the idea or the material already holds one, stamps the project through
   project-stamp with the definition the owner chose and the seed it names, writes the owner's
-  answers as the PRD's and the finish line's first round, commits them, and starts the chain that writes
-  the PRD and then the finish line — or, when the owner chose to write nothing down first, stops at the
-  stamped project. Interactive, with the owner in the
+  answers as the PRD's and the finish line's first round, commits them, and starts the chain the
+  definition names — the whole definition, PRD through NFDR, when the owner chose everything; the PRD
+  and then the finish line when they chose just those — or, when the owner chose to write nothing
+  down first, stops at the stamped project. Interactive, with the owner in the
   room; works the same in a host or a satellite. Use whenever someone wants to start, create, set
   up, add or kick off a new project or product in this instance, says they have a product idea and
   want kensaiapp to take it from here, or is new to kensaiapp and asks how to begin — even if they
@@ -20,7 +21,7 @@ license: MIT
 metadata:
   author: Eyal Golan
   category: kensaiapp-setup
-  version: "1.6.0"
+  version: "1.8.0"
   created: "2026-10-04"
   risk: safe
   tags: kensaiapp, project, setup, interview, front-door
@@ -172,9 +173,8 @@ From the instance root:
   it once the product's documents settle.
 - **The source line always names the interview**, because `product-prd` stops and asks what to write
   from when the card names no input. Write it as:
-  `the owner's answers to the project-setup interview, <YYYY-MM-DD> — docs/PRD_open_issues.md until
-  the first PRD run folds it, docs/trail/prd/cycle-1.md after`, followed by `; ` and the material the
-  owner named, if any. The first fold always files that copy as `cycle-1.md` on a new project.
+  `the owner's answers to the project-setup interview, <YYYY-MM-DD>`, followed by `; ` and the
+  material the owner named, if any.
   Under `--definition none` there is no interview to name and no PRD run to read it: the source
   line is the material the owner named, or `<blank>` when they named none.
 - **The owner's words go in single quotes**, with every `'` inside them written `'\''`. A backtick,
@@ -224,17 +224,21 @@ The first runs refuse an uncommitted companion, so both are committed before any
 
 ### 8. Start the chain
 
-Skipped under `--definition none`: there is no definition to write. Otherwise, from the instance
-root:
+Skipped under `--definition none`: there is no definition to write. Otherwise the definition the
+owner chose names the launcher, and the skill starts it from the instance root without asking again
+— the owner's choice at Screen 1 is the answer:
 
-```bash
-<CORE>/launchers/prd-and-finish-line/launcher.sh <slug>
-```
+| Definition | Launcher | What it walks |
+|---|---|---|
+| `full` | `<CORE>/launchers/product-docs/launcher.sh <slug>` | PRD → finish line → SRS → UXD → DESIGN → CONTENT → SDD → FDR → ADR → NFDR, and stops |
+| `prd-and-finish-line` | `<CORE>/launchers/prd-and-finish-line/launcher.sh <slug>` | PRD → finish line, and stops |
 
-It writes the PRD from the answers, answers the questions that run raises itself through
-`companion-self-answer` — as every chain does — then declares the finish line the same way, and stops. It runs in the background and reports on completion. A walk can also stop early —
-the PRD's questions not settled within its rounds, or a run that failed — and then the finish line waits;
-the end message says which.
+Both walk the PRD first and the finish line second, the same way: each document is written from
+the answers, and the questions its run raises are answered by `companion-self-answer`, as in every
+chain. Under `full` the walk goes on past the finish line into the rest of the definition, with no
+stop between. It runs in the background and reports on completion. A walk can also stop early — a
+document's questions not settled within its rounds, or a run that failed — and then the documents
+after it wait; the end message says which.
 
 ### 9. Tell the owner what happens next
 
@@ -243,14 +247,21 @@ and the first piece of work is the next step. Otherwise, in plain words: the pro
 answers are saved where the writing starts; the
 definition is being written now, and the writing answers its own follow-up questions as it goes.
 They will get a message when it finishes, and they hear back only if that message says something is
-left for them. Do not guess which questions the runs will raise — they have not run yet. If the
-message says the writing stopped before it finished, running
-`<CORE>/launchers/prd-and-finish-line/launcher.sh <slug>` again carries on from where it stopped. When the owner chose **Everything**, say that the rest of the definition — what the system must do, how
-it looks, how it is built — follows once this part is done.
+left for them. Do not guess which questions the runs will raise — they have not run yet.
+
+Say how far the writing goes, by what the owner chose. **Everything:** it writes what the product
+is and when it is done, then goes straight on to what the system must do, how it looks, its words,
+and how it is built, in one run with no stop between. **Just what it is and when it's done:** it
+writes those two and stops there.
+
+If the message says the writing stopped before it finished, running the same launcher again — the
+one step 8 started, `<CORE>/launchers/product-docs/launcher.sh <slug>` under **Everything**,
+`<CORE>/launchers/prd-and-finish-line/launcher.sh <slug>` otherwise — carries on from where it
+stopped.
 
 ## What it does not do
 
-- It does not write the PRD or the finish line — the chain's runs do.
+- It does not write the PRD, the finish line or any later document — the chain's runs do.
 - It does not pick or walk any journey item, and plants no seed of its own — the stamp plants the
   one the chosen definition names, and none under `--definition none`.
 - It does not overwrite a project, a companion, or a card that already exists.

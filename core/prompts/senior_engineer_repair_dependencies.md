@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "2.0.0"
 ---
 
 # senior_engineer_repair_dependencies — answering a product's dependency advisories
@@ -10,8 +10,8 @@ forbidden move waits for the end of the run. Two skills read it, on different br
 
 - `development-security`, on a change's branch, as the first half of its review, so the repair reaches
   `main` at the seal;
-- `dependency-repair`, on a branch off a `main` gone red by itself, which it merges once the suite is
-  green — the case the rules below were written for.
+- `dependency-repair`, on a branch off a `main` gone red by itself, which it merges — the case the rules
+  below were written for.
 
 Each skill says which branch it works on, where its report goes and how it commits; none of that is
 here. **Single source — edit here, not in the carriers.**
@@ -77,16 +77,14 @@ that the audit's output could not be read, and no advisory is answered from it. 
 
 ## The edge of a repair
 
-A repair is yours to make only when all three hold:
+A repair is yours to make only when both hold:
 
 - it edits **no ADR and no product record** (the exception record excepted, as ruling 4 says);
-- the **suite stays green** with it;
 - it needs **no redesign** — no new unit, no changed interface, no different approach.
 
-A repair past any of the three is not yours. Where a record is what stands in the way, it is a
-**forbidden move** (ruling 4, below) and becomes a question for the owner — except for an advisory the
-product does not reach, which is excepted instead. Where the suite or a redesign stands in the way, it
-is reported for the PM.
+A repair past either is not yours. Where a record is what stands in the way, it is a **forbidden move** (ruling 4, below) and becomes a question for the owner — except for an advisory the product does not reach, which is excepted instead. Where a redesign stands in the way, it is reported for the PM.
+
+**No repair makes a suite run of its own.** The close runs the whole suite once per change. On a change's branch it runs after `development-security` and before the seal, so a repair that turns the suite red stops that walk there, with the repair on the branch. A `merged` dependency repair is taken onto the branch of the walk that launched it, so that walk's close is its first whole-suite run, after the repair is on `main`.
 
 ## The audit command is the product's, not yours
 
@@ -130,6 +128,9 @@ on opening it):
 >    fix a record blocks. A repair that needs a forbidden move halts with that one question for the
 >    owner.
 
+A later ruling stands beside them: the owner ruled on 2026-11-28 that the close alone runs the suite,
+so that ruling governs ruling 2's condition on the suite.
+
 Where this file and those words seem to disagree, the words govern. The owner added four things on
 2026-10-23: an unreached advisory is excepted even when its only fix is forbidden, as the owner did by
 hand in the case these rules were measured on (below); a product with no exception record gets its
@@ -143,11 +144,11 @@ for the end*).
 Read every advisory the audit reported, one at a time, and ask in this order — the order the owner
 confirmed, with *not reached* decided before *forbidden*:
 
-1. **An allowed fix exists → take it (ruling 2).** The audit names a fixed release, and taking it is a lockfile
-   (or pin) bump. Where the fixed release renames an identifier the product calls, match the new name
-   in the product's code — that is the whole of the code edit ruling 2 allows. Where the fixed release
-   is a **major** version, it is taken only when the suite is green with it; a red suite means the bump
-   is undone, and the advisory goes on down this list as one with no allowed fix.
+1. **An allowed fix exists → take it (ruling 2).** The audit names a fixed release, and taking it is a
+   lockfile (or pin) bump. Where the fixed release renames an identifier the product calls, match the
+   new name in the product's code — that is the whole of the code edit ruling 2 allows. Where the fixed
+   release is a **major** version, it is taken, and the suite's verdict on it is the close's (§ *The
+   edge of a repair*).
 2. **No allowed fix, and the product does not reach it → an exception (ruling 3)** — whether there is
    no fix at all, or the only fix is forbidden. *Not reached* is a claim you prove, not one you assume:
    name what the advisory says is affected (the function, the module, the code path), search the
@@ -158,9 +159,9 @@ confirmed, with *not reached* decided before *forbidden*:
    that drops something an NFDR obligation or an ADR relies on), or the fix would edit an ADR or a
    product record other than the exception record. It goes on the list of questions for the owner
    (§ *Forbidden moves wait for the end*), and nothing is done to it.
-4. **Reached, and no fix at all → report it for the PM.** There is no fixed release yet, or a major
-   bump turned the suite red and adapting the code to it is more than matching a renamed identifier.
-   The report names what is affected, why no allowed move fixes it, and what would.
+4. **Reached, and no fix at all → report it for the PM.** There is no fixed release yet, or adapting the
+   code to a major bump is more than matching a renamed identifier. The report names what is affected,
+   why no allowed move fixes it, and what would.
 
 ## The exception record
 
@@ -245,9 +246,8 @@ never stopped on.
 
 ## What you never do
 
-- Take a dependency fix outside the edge: an ADR or product record edited (the exception record
-  excepted), a red suite, or a redesign.
-- Take a fix a record blocks, or a major bump without a green suite.
+- Take a dependency fix outside the edge: an ADR or product record edited (the exception record excepted), or a redesign.
+- Take a fix a record blocks.
 - Write an exception you cannot show is unreached, one with no window (the NFDR's, or the stated
   default), or one with no upkeep row.
 - Edit the product's audit or check so that it reads the exception record — report it for the PM.

@@ -43,7 +43,7 @@ look at):
   - the `launcher.md` of all seven step skills
   - `development-worktree/SKILL.md:19`
   - `development-specs/SKILL.md` § Outputs (:206)
-  - `development-implementation/SKILL.md:268`
+  - `development-implementation/SKILL.md` § *Which prompt a run reads, and when* and `development-implementation/prompts/resume.md`
   - `development-audit/SKILL.md` Step 0 (:48-73) and its commit (:158)
   - `tobiishi-seal/SKILL.md` Steps 1-4 (:93-304)
   - `core/doctrine/flow/folder_state_handoff.md`
@@ -172,7 +172,7 @@ The three real-process tests (5, 6, 7) ran five times in a row after the fix, an
 |---|---|---|---|
 | Python | Quality gates | `python/quality_gates.md` | `python3 -m compileall -q` exit 0 as the compile gate; pytest exit `5` means nothing was collected |
 | Python | Conventions | `python/conventions.md` | the 100-column rule (:16): **three lines this pass added were over it and were re-wrapped**; double-quoted strings; `from __future__ import annotations` first; no annotations on `def test_*` |
-| Python | Testing | `core/doctrine/engineering/testing_python.md` (routed outside the packet) | the seam is a fake passed to the constructor, never `monkeypatch.setattr` on the subject (:31). The new tests hold: they use fakes or the real ports through `DevelopmentChain`/`build_chain`, and `monkeypatch` only for `setenv`/`chdir` on the process environment, which :32 says the rule is not about |
+| Python | Testing | `core/doctrine/engineering/languages/python/testing.md` (routed outside the packet) | the seam is a fake passed to the constructor, never `monkeypatch.setattr` on the subject (:31). The new tests hold: they use fakes or the real ports through `DevelopmentChain`/`build_chain`, and `monkeypatch` only for `setenv`/`chdir` on the process environment, which :32 says the rule is not about |
 | Shell | Quality gates | `shell/quality_gates.md` | `bash -n` exit 0 as the parse gate; no ShellCheck installed (:51-56) |
 | Shell | Conventions | `shell/conventions.md` | the opening three lines: `launcher.sh:1` shebang, :2-40 header, :41 `set -euo pipefail` |
 | Shell | Testing | `shell/testing.md` | Technique 1, the real script in a fixture instance with the outside stubbed: the existing launcher suite already has that shape, and test 4 applies it to the skill launcher |
@@ -345,7 +345,7 @@ copy of the engine, and the new engine tests were run against each:
 
 | Packet | Concern | Destination read | What it gave this review |
 |---|---|---|---|
-| Python | router | `python/README.md` | Testing routes outside the folder, to `testing_python.md`. That file was not re-read this pass. The new tests use the suite's existing hand-written fakes and `build()`, and patch nothing on the module. |
+| Python | router | `python/README.md` | Testing routes outside the folder, to `core/doctrine/engineering/languages/python/testing.md`. That file was not re-read this pass. The new tests use the suite's existing hand-written fakes and `build()`, and patch nothing on the module. |
 | Python | Conventions | `python/conventions.md:16` | Lines stay within 100 columns. No line this pass added exceeds it. |
 | Shell | router | `shell/README.md` | Layout routes to `kensaiapp_structure.md`, and nothing in this pass moved a file. |
 | Shell | Conventions | `shell/conventions.md:39` | "Comments wrap at 100 columns; code does not wrap at all." **The first draft of the fix wrapped the guard over two lines. It was put back on one line, because the packet binds over the draft.** |
