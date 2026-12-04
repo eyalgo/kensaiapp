@@ -9650,7 +9650,7 @@ class RealChange:
         adapter.setdefault("gate_files", gate_suite.ReadOnlyFiles())
         adapter.setdefault("contract", cd._real_contract)
         adapter.setdefault("tracked_files", cd._real_tracked_files)
-        adapter.setdefault("record_reader", gate_suite.GitRecordReader())
+        adapter.setdefault("record_reader", gate_suite.GitRecordReader(subprocess.run))
         adapter.setdefault("gate_check", gate_suite.check_gate)
         return cd.GateEnvironmentCheck(files=RealFiles(), **adapter).check(
             self.change, CORE_DIRECTORY)
@@ -9852,7 +9852,7 @@ def test_walk_resumes_after_main_records_environment(tmp_path, layout_name):
         files=gate_suite.build_host().files,
         contract=lambda worktree, project, key: cd._real_contract(change.change),
         processes=processes, new_token=lambda: "token", core_root=Path(CORE_DIRECTORY),
-        guest_lock=NoGuestLock(), record_reader=gate_suite.GitRecordReader(),
+        guest_lock=NoGuestLock(), record_reader=gate_suite.GitRecordReader(subprocess.run),
         guest_job=NoGuestJob(), pools=pools)
     result = gate_suite.run_gate(
         gate="close", step="close", worktree=change.change.worktree, project=PROJECT,
@@ -19737,7 +19737,7 @@ def test_close_leaves_a_real_repository_as_it_found_it(tmp_path, status):
     host = gate_suite.Host(
         files=gate_suite.build_host().files, contract=None, processes=processes,
         new_token=lambda: "token", core_root=Path(CORE_DIRECTORY), guest_lock=NoGuestLock(),
-        record_reader=gate_suite.GitRecordReader(), guest_job=NoGuestJob(),
+        record_reader=gate_suite.GitRecordReader(subprocess.run), guest_job=NoGuestJob(),
         pools=create_autospec(gate_suite.ThreadPools, spec_set=True, instance=True))
     port = cd.GateWholeSuite(gate_host=host, git=cd.Git(), files=cd.Files(),
                              contract=cd._real_contract)

@@ -401,7 +401,7 @@ from chain import (PROVIDERS, CycleEnd, FileLock, Files, IdSource, Notifier, Pro
                    run_end_hook, with_provider)
 from providers import ProviderFiles, ProvidersRefused
 
-__version__ = "5.4.0"
+__version__ = "5.4.1"
 
 
 class ChainRefused(Exception):
@@ -5532,7 +5532,8 @@ def build_chain(state_path: str, *, notifier_command: str, engine_path: str,
         checkout=product_checkout.Checkout(),
         environment_check=GateEnvironmentCheck(
             files=files, gate_files=gate_suite.ReadOnlyFiles(), contract=_real_contract,
-            tracked_files=_real_tracked_files, record_reader=gate_suite.GitRecordReader(),
+            tracked_files=_real_tracked_files,
+            record_reader=gate_suite.GitRecordReader(subprocess.run),
             guest_job=gate_suite.GuestJob(Path.home() / gate_suite.GUEST_JOB, str(Path.home())),
             gate_check=gate_suite.check_gate),
         behave=behave_run.ThrowawayBehave(),

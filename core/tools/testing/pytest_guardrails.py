@@ -202,7 +202,9 @@ import functools
 import ipaddress
 import os
 import re
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import weakref
@@ -217,7 +219,7 @@ import pytest
 
 import empty_home
 
-__version__ = "1.13.0"
+__version__ = "1.13.1"
 
 
 class RealNetworkConnectionError(Exception):
@@ -361,7 +363,9 @@ _REAL_GIT: list[Path | None] = []
 
 def _real_git(tmp_path_factory) -> Path | None:
     if not _REAL_GIT:
-        _REAL_GIT.append(empty_home.real_git_folder(tmp_path_factory.mktemp("git"), _REAL_ENVIRON))
+        _REAL_GIT.append(empty_home.real_git_folder(
+            tmp_path_factory.mktemp("git"), _REAL_ENVIRON, which=shutil.which,
+            find=functools.partial(empty_home.find_with_xcrun, run=subprocess.run)))
     return _REAL_GIT[0]
 
 

@@ -41,7 +41,7 @@ VERDICT_READY = "Verdict: ready \u2014 the required tools are present."
 VERDICT_NOT_READY = "Verdict: not ready \u2014 a required tool is missing or too old."
 EXPECTED_ORDER = (
     "uv", "git", "claude", "codex", "podman", "tart", "chromium",
-    "osv-scanner", "semgrep", "gitleaks",
+    "osv-scanner", "semgrep", "gitleaks", "node",
 )
 # The minimum versions CP-918 leaves unchanged. The four new floors are the re-measure's, and are
 # read from the doctor like every other number a test needs.
@@ -63,6 +63,7 @@ NATIVE_FIRST_LINE = {
     "osv-scanner": "osv-scanner version: {v}",
     "semgrep": "{v}",
     "gitleaks": "gitleaks version {v}",
+    "node": "v{v}",
 }
 
 HELP_TEMPLATE = """\
@@ -71,7 +72,8 @@ usage: onboarding/doctor.sh [--help]
 Checks whether this machine has the tools kensaiapp runs on, in three groups, each tool at its minimum version.
 Required: uv, git, and a coding-agent command, claude (Claude Code) or codex (Codex); one of the two is enough.
 Needed by the product: podman and tart; and chromium, the browser a product's behaviour scenarios open, listed only when a project in this clone has behaviour scenarios.
-Optional: osv-scanner, semgrep and gitleaks, the security step's scanners.
+Optional: osv-scanner, semgrep and gitleaks, the security step's scanners. \
+Node is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests.
 Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing.
 Ends with a verdict line: ready, or not ready when a required tool is missing or too old.
 A tool is checked where your PATH finds it first, so a tool outside your PATH is reported missing.
@@ -771,7 +773,7 @@ def test_a_browsers_path_override_wins_over_the_default_folder(tmp_path: Path) -
 # --- --help -------------------------------------------------------------------------------------
 
 
-def test_help_exposes_nine_ordered_valid_floors_without_probes(
+def test_help_exposes_ten_ordered_valid_floors_without_probes(
     tmp_path: Path, floors: dict[str, str]
 ) -> None:
     bin_dir, records = tmp_path / "bin", tmp_path / "records"
@@ -790,7 +792,8 @@ def test_help_exposes_nine_ordered_valid_floors_without_probes(
         assert result.stdout == HELP_TEMPLATE.format(rows="\n".join(rows))
         assert (result.returncode, result.stderr) == (0, "")
     assert results[0].stdout == results[1].stdout
-    assert len(rows) == 9
+    assert len(rows) == 10
+    assert rows[-1] == "node: 22.7.0"
     assert not any(row.startswith(("chromium", "gh")) for row in rows)
     assert {label: floors[label] for label in UNCHANGED_FLOORS} == UNCHANGED_FLOORS
     assert list(records.iterdir()) == []

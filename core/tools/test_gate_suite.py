@@ -4178,7 +4178,7 @@ def test_record_reads_the_product_nfdr_from_committed_local_main(layout, tmp_pat
     product_path = declared.replace("REPO", str(repo))
 
     record = gate_suite.read_decision_record(
-        _contract_for(repo, product_path), gate_suite.GitRecordReader())
+        _contract_for(repo, product_path), gate_suite.GitRecordReader(subprocess.run))
 
     assert record == gate_suite.DecisionRecord(
         repository=str(repo), file=expected_file, revision=_main_revision(repo), text=NFDR_MAIN)
@@ -4187,7 +4187,7 @@ def test_record_reads_the_product_nfdr_from_committed_local_main(layout, tmp_pat
 def test_record_ignores_uncommitted_edits_and_refreshes_after_commit(tmp_path):
     repo = _repository(tmp_path, {"docs/nfdr.md": NFDR_MAIN})
     contract = _contract_for(repo, ".")
-    reader = gate_suite.GitRecordReader()
+    reader = gate_suite.GitRecordReader(subprocess.run)
     first = gate_suite.read_decision_record(contract, reader)
 
     (repo / "docs/nfdr.md").write_text("an uncommitted edit\n")
@@ -4200,7 +4200,7 @@ def test_record_ignores_uncommitted_edits_and_refreshes_after_commit(tmp_path):
 
 
 def test_record_absence_is_distinct_from_read_failure(tmp_path):
-    reader = gate_suite.GitRecordReader()
+    reader = gate_suite.GitRecordReader(subprocess.run)
 
     no_main = _repository(tmp_path, {"docs/nfdr.md": NFDR_MAIN}, branch="trunk", name="a")
     record = gate_suite.read_decision_record(_contract_for(no_main, "."), reader)
@@ -4281,6 +4281,12 @@ def test_record_reads_one_revision_without_git_mutation(tmp_path):
     assert record.text == NFDR_MAIN
     assert {argv[3] for argv in run.sent} == {"rev-parse", "ls-tree", "cat-file"}
     assert all(argv[:3] == ["git", "-C", str(repo)] for argv in run.sent)
+
+
+def test_the_real_record_reader_takes_its_process_runner_with_no_default():
+    # A default runner would let a caller omit the seam and get `subprocess.run` without saying so.
+    with pytest.raises(TypeError):
+        gate_suite.GitRecordReader()
 
 
 class RecordHarness:

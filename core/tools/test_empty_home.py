@@ -4,9 +4,13 @@ Every home here is made up, so nothing of the machine running the tests is read.
 """
 from __future__ import annotations
 
+import functools
 import os
+import shutil
+import stat
 import subprocess
 from pathlib import Path
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -76,27 +80,35 @@ def test_the_empty_home_sets_the_driver_folder_beside_the_other_toolchains(tmp_p
 @pytest.mark.parametrize("failure", [subprocess.TimeoutExpired(["xcrun"], 30),
                                      FileNotFoundError("xcrun")])
 def test_xcrun_that_hangs_or_is_missing_names_no_git(failure):
-    def run(*args, **kwargs):
-        assert kwargs["timeout"] == 30
-        raise failure
+    run = create_autospec(subprocess.run, spec_set=True, side_effect=failure)
     assert empty_home.find_with_xcrun("git", run=run) is None
+    run.assert_called_once_with(["xcrun", "--find", "git"], capture_output=True,
+                                text=True, check=False, timeout=30)
 
 
 def test_xcrun_that_fails_names_no_git():
-    def run(*args, **kwargs):
-        return subprocess.CompletedProcess(args[0], 1, stdout="", stderr="no git")
+    run = create_autospec(subprocess.run, spec_set=True,
+                          return_value=subprocess.CompletedProcess(
+                              [], 1, stdout="", stderr="no git"))
     assert empty_home.find_with_xcrun("git", run=run) is None
 
 
 def test_xcrun_names_the_real_git():
-    def run(argv, **kwargs):
-        assert argv == ["xcrun", "--find", "git"]
-        return subprocess.CompletedProcess(argv, 0, stdout="/made-up/xcode/git\n", stderr="")
+    run = create_autospec(subprocess.run, spec_set=True,
+                          return_value=subprocess.CompletedProcess(
+                              [], 0, stdout="/made-up/xcode/git\n", stderr=""))
     assert empty_home.find_with_xcrun("git", run=run) == Path("/made-up/xcode/git")
+    run.assert_called_once_with(["xcrun", "--find", "git"], capture_output=True,
+                                text=True, check=False, timeout=30)
 
 
-def _wrapper_which(name, path=None):
-    return "/usr/bin/git" if name == "git" else None
+def _which_returning(path):
+    return create_autospec(shutil.which, spec_set=True, return_value=path)
+
+
+def _find_returning(path):
+    find = create_autospec(empty_home.find_with_xcrun, spec_set=True, return_value=path)
+    return functools.partial(find, run=create_autospec(subprocess.run, spec_set=True))
 
 
 def _real_binary(tmp_path: Path) -> Path:
@@ -106,32 +118,78 @@ def _real_binary(tmp_path: Path) -> Path:
     return binary
 
 
-def test_the_wrapper_on_macos_gets_a_folder_holding_only_a_link_to_the_real_git(tmp_path):
+def test_the_wrapper_on_macos_gets_a_folder_holding_only_an_executable_git_that_is_not_a_link(
+        tmp_path):
     real = _real_binary(tmp_path)
     folder = tmp_path / "git-folder"
     folder.mkdir()
     made = empty_home.real_git_folder(folder, {"PATH": "/usr/bin"}, platform="darwin",
-                                      which=_wrapper_which, find=lambda tool: real)
+                                      which=_which_returning("/usr/bin/git"),
+                                      find=_find_returning(real))
     assert made == folder
     assert [entry.name for entry in folder.iterdir()] == ["git"]
-    assert (folder / "git").resolve() == real.resolve()
+    entry = folder / "git"
+    assert entry.is_file() and not entry.is_symlink()
+    assert entry.stat().st_mode & stat.S_IXUSR
+
+
+# A real binary of the test's own making: it prints the path it was started by, then each argument,
+# one per line, and ends with the status it was written with.
+def _echoing_binary(folder: Path, status: int = 0) -> Path:
+    binary = folder / "usr" / "bin" / "git"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$0\" \"$@\"\nexit {status}\n")
+    binary.chmod(0o755)
+    return binary
+
+
+def _harness_git(tmp_path: Path, real: Path) -> Path:
+    folder = tmp_path / "git-folder"
+    folder.mkdir()
+    empty_home.real_git_folder(folder, {"PATH": "/usr/bin"}, platform="darwin",
+                               which=_which_returning("/usr/bin/git"), find=_find_returning(real))
+    return folder / "git"
+
+
+def test_the_harness_git_runs_the_real_binary_by_its_own_path_with_every_argument(tmp_path):
+    real = _echoing_binary(tmp_path / "xcode")
+    arguments = ["log", "", "two words", "it's \"quoted\"", "$HOME *", "-c"]
+    done = subprocess.run([_harness_git(tmp_path, real), *arguments], capture_output=True,
+                          text=True, check=False)
+    assert done.stdout.split("\n") == [str(real), *arguments, ""]
+    assert done.returncode == 0
+
+
+def test_the_harness_git_returns_the_real_binarys_exit_status(tmp_path):
+    real = _echoing_binary(tmp_path / "xcode", status=7)
+    done = subprocess.run([_harness_git(tmp_path, real), "status"], capture_output=True,
+                          text=True, check=False)
+    assert done.returncode == 7
+
+
+def test_a_real_binary_whose_path_holds_a_space_and_a_quote_is_still_run(tmp_path):
+    real = _echoing_binary(tmp_path / "it's a $HOME folder é")
+    done = subprocess.run([_harness_git(tmp_path, real)], capture_output=True, text=True,
+                          check=False)
+    assert (done.returncode, done.stdout) == (0, f"{real}\n")
 
 
 def test_the_path_searched_is_the_one_the_environment_gives(tmp_path):
-    asked = []
+    which = _which_returning(None)
     folder = tmp_path / "git-folder"
     folder.mkdir()
     empty_home.real_git_folder(folder, {"PATH": "/made-up/bin"}, platform="darwin",
-                               which=lambda name, path=None: asked.append(path),
-                               find=lambda tool: None)
-    assert asked == ["/made-up/bin"]
+                               which=which,
+                               find=_find_returning(None))
+    which.assert_called_once_with("git", path="/made-up/bin")
 
 
 @pytest.mark.parametrize("platform", ["linux", "win32"])
 def test_no_folder_off_macos(tmp_path, platform):
     real = _real_binary(tmp_path)
     assert empty_home.real_git_folder(tmp_path, {"PATH": "/usr/bin"}, platform=platform,
-                                      which=_wrapper_which, find=lambda tool: real) is None
+                                      which=_which_returning("/usr/bin/git"),
+                                      find=_find_returning(real)) is None
 
 
 def test_no_folder_where_git_is_not_the_wrapper(tmp_path):
@@ -139,24 +197,41 @@ def test_no_folder_where_git_is_not_the_wrapper(tmp_path):
     folder = tmp_path / "git-folder"
     folder.mkdir()
     made = empty_home.real_git_folder(folder, {"PATH": "/opt/homebrew/bin"}, platform="darwin",
-                                      which=lambda name, path=None: str(real),
-                                      find=lambda tool: real)
+                                      which=_which_returning(str(real)),
+                                      find=_find_returning(real))
     assert made is None and list(folder.iterdir()) == []
 
 
 def test_no_folder_where_no_git_is_on_the_path(tmp_path):
     assert empty_home.real_git_folder(tmp_path, {}, platform="darwin",
-                                      which=lambda name, path=None: None,
-                                      find=lambda tool: Path("/never/asked")) is None
+                                      which=_which_returning(None),
+                                      find=_find_returning(None)) is None
 
 
-@pytest.mark.parametrize("found", [None, Path("/made-up/missing/git")])
-def test_no_folder_where_xcrun_names_no_real_git(tmp_path, found):
+@pytest.mark.parametrize("missing", [False, True])
+def test_no_folder_where_xcrun_names_no_real_git(tmp_path, missing):
+    found = tmp_path / "missing-git" if missing else None
     folder = tmp_path / "git-folder"
     folder.mkdir()
     made = empty_home.real_git_folder(folder, {"PATH": "/usr/bin"}, platform="darwin",
-                                      which=_wrapper_which, find=lambda tool: found)
+                                      which=_which_returning("/usr/bin/git"),
+                                      find=_find_returning(found))
     assert made is None and list(folder.iterdir()) == []
+
+
+@pytest.mark.parametrize("missing", [("which", "find"), ("which",), ("find",)])
+def test_the_real_git_folder_takes_its_collaborators_with_no_default(missing):
+    collaborators = {"which": _which_returning("/usr/bin/git"), "find": _find_returning(None)}
+    for name in missing:
+        del collaborators[name]
+    with pytest.raises(TypeError):
+        empty_home.real_git_folder(Path("/made-up/folder"), {}, platform="darwin",
+                                   **collaborators)
+
+
+def test_xcrun_is_run_by_a_runner_it_is_handed():
+    with pytest.raises(TypeError):
+        empty_home.find_with_xcrun("git")
 
 
 def test_the_git_folder_goes_first_on_the_path(tmp_path):

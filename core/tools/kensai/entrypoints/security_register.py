@@ -16,6 +16,8 @@ import argparse
 import os
 import shutil
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import BinaryIO, NoReturn, TextIO
 
@@ -33,7 +35,12 @@ if _TOOLS_ROOT not in sys.path:
 from kensai.adapters.git import CommandLineGit  # noqa: E402
 from kensai.adapters.process_runner import SubprocessRunner  # noqa: E402
 from kensai.adapters.tree_reader import DiskTreeReader  # noqa: E402
-from kensai.domain.evidence_register import gather_reports, render_register  # noqa: E402
+from kensai.domain.evidence_register import (  # noqa: E402
+    gather_acceptance_records,
+    gather_reports,
+    judged_date,
+    render_register,
+)
 from kensai.domain.ssdf_catalogue import (  # noqa: E402
     Catalogue,
     CatalogueError,
@@ -49,8 +56,12 @@ _UNPARSEABLE = 2
 
 _DESCRIPTION = (
     "Print one commit's security evidence register: every security-report.md the commit holds, "
-    "listed under each NIST SSDF control that one of its checks is evidence of. The reports are "
-    "read from the commit, never from the working tree, and the tool changes nothing in the "
+    "listed under each NIST SSDF control that one of its checks is evidence of. After those "
+    "lists, the register lists every line the reports leave under ## Left for the PM as "
+    "accepted, lapsed or not accepted. That state comes from the acceptance records the commit "
+    "holds, judged on the commit's own committer date in UTC, and "
+    "core/tools/acceptance_records.md says how a record is written. The reports and the records "
+    "are read from the commit, never from the working tree, and the tool changes nothing in the "
     "repository. The catalogue of controls is read as this checkout holds it. Run the tool from "
     "inside the repository it reads."
 )
@@ -73,6 +84,14 @@ _CATALOGUE_UNREAD = "the catalogue {path} could not be read, so no register is p
 _CATALOGUE_UNUSABLE = "the catalogue {path} cannot be used, so no register is printed. {cause}"
 _REPORTS_UNREAD = (
     "git could not read the reports of commit {commit_id}, so no register is printed. {error}"
+)
+_RECORDS_UNREAD = (
+    "git could not read the acceptance records of commit {commit_id}, so no register is "
+    "printed. {error}"
+)
+_DATE_UNREAD = (
+    "git could not read the committer date of commit {commit_id}, so no register is printed. "
+    "{error}"
 )
 
 
@@ -145,15 +164,23 @@ def main(argv: list[str] | None = None) -> int:
     git = CommandLineGit(
         runner=SubprocessRunner(), program=Path(program).absolute(), env=environment
     )
-    return run(
-        sys.argv[1:] if argv is None else argv,
-        git=git,
-        tree_reader=DiskTreeReader(),
-        cwd=Path.cwd(),
-        catalogue=Path(__file__).resolve().with_name(_CATALOGUE_NAME),
-        stdout=sys.stdout.buffer,
-        stderr=sys.stderr,
-    )
+    try:
+        status = run(
+            sys.argv[1:] if argv is None else argv,
+            git=git,
+            tree_reader=DiskTreeReader(),
+            cwd=Path.cwd(),
+            catalogue=Path(__file__).resolve().with_name(_CATALOGUE_NAME),
+            stdout=sys.stdout.buffer,
+            stderr=sys.stderr,
+        )
+        sys.stdout.flush()
+    except BrokenPipeError:
+        # The reader closed the pipe. Standard output is pointed at nothing, so the flush Python
+        # makes on exit does not raise a second time.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return _REFUSED
+    return status
 
 
 def _register(
@@ -169,13 +196,22 @@ def _register(
     except (GitError, ValueError) as error:
         raise _Refusal(_NO_COMMIT.format(commit=commit, top=top)) from error
     catalogue = _read_catalogue(path, tree_reader=tree_reader)
-    try:
+    with _refusing(_REPORTS_UNREAD, commit_id):
         reports = gather_reports(top, commit_id, git=git)
+    with _refusing(_RECORDS_UNREAD, commit_id):
+        records = gather_acceptance_records(top, commit_id, git=git)
+    with _refusing(_DATE_UNREAD, commit_id):
+        judged_on = judged_date(top, commit_id, git=git)
+    return render_register(commit_id, catalogue, reports, records=records, judged_on=judged_on)
+
+
+@contextmanager
+def _refusing(message: str, commit_id: str) -> Iterator[None]:
+    """Turn a failure of git inside the block into the refusal `message` words."""
+    try:
+        yield
     except (GitError, OSError) as error:
-        raise _Refusal(
-            _REPORTS_UNREAD.format(commit_id=commit_id, error=_collapsed(error))
-        ) from error
-    return render_register(commit_id, catalogue, reports)
+        raise _Refusal(message.format(commit_id=commit_id, error=_collapsed(error))) from error
 
 
 def _resolve_commit(commit: str, top: Path, *, git: Git) -> str:

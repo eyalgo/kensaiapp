@@ -3,8 +3,8 @@
 # doctor.sh — reports whether this machine has the tools kensaiapp runs on, each at its minimum
 # version, sorted into three groups: Required (uv, git, and a coding-agent command, claude or
 # codex), Needed by the product (podman, tart, and the Chromium a project's behaviour scenarios
-# open through Playwright) and Optional (the security step's three scanners). It exits 1 only when
-# a required tool is missing or too old.
+# open through Playwright) and Optional (the security step's three scanners, and Node, which runs
+# tests). It exits 1 only when a required tool is missing or too old.
 #
 # Version: 1.1.1 — a card that names a unit-tier command has each task run it in place of the whole suite, and every whole-suite run is recorded with its step
 # Version: 1.1.0 — the doctor checks for the Chromium core's suite opens, and the starter's browser way in names missing system libraries
@@ -115,6 +115,13 @@ DOCTOR_INVENTORY=(
   # (https://github.com/gitleaks/gitleaks/releases/tag/v8.19.0).
   # Its --version line is `gitleaks version 8.19.0`.
   "optional gitleaks 8.19.0"
+  # node: kensaiapp's own suite and a JavaScript or TypeScript product's tests run it.
+  # core/doctrine/engineering/languages/javascript/toolchain.md states "The supported floor is Node
+  # 22.7.0.", and core/templates/skeleton-templates/javascript/package.json declares
+  # `"node": ">=22.7.0"` — the skeleton whose tests in
+  # core/tools/kensai/entrypoints/product-skeleton/test_product_skeleton.py run `node` and `npm`.
+  # Homebrew's `node` installs `npm` with it, so `npm` is no entry of its own.
+  "optional node 22.7.0"
 )
 
 # The required tools of which one present is enough: a coding-agent command.
@@ -353,7 +360,7 @@ _help() {
   echo "Checks whether this machine has the tools kensaiapp runs on, in three groups, each tool at its minimum version."
   echo "Required: uv, git, and a coding-agent command, claude (Claude Code) or codex (Codex); one of the two is enough."
   echo "Needed by the product: podman and tart; and chromium, the browser a product's behaviour scenarios open, listed only when a project in this clone has behaviour scenarios."
-  echo "Optional: osv-scanner, semgrep and gitleaks, the security step's scanners."
+  echo "Optional: osv-scanner, semgrep and gitleaks, the security step's scanners. Node is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests."
   echo "Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing."
   echo "Ends with a verdict line: ready, or not ready when a required tool is missing or too old."
   echo "A tool is checked where your PATH finds it first, so a tool outside your PATH is reported missing."

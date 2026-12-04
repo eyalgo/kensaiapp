@@ -11,35 +11,38 @@ each of them defaults under the home and a test reads through them as readily as
 
 **What is carried across is the toolchain, and nothing a test reads.** `uv`, `cargo`, `rustup`,
 `npm`, Playwright and Selenium Manager each keep their tools and caches under the home by default.
-Given an empty home they would download every Python, Rust toolchain, package and browser again — or,
-for Playwright and for Selenium run offline, fail at once: neither fetches a browser or a driver it
-cannot find, so an end-to-end suite errors on every case for a reason that has nothing to do with the
-test. Why an end-to-end suite may drive the machine's own released browsers through Selenium is the
-same section's exception for the end-to-end layer. Each one's own setting is pinned to
-where it already resolves, so the tool finds what it has; an explicit setting the caller already has
-wins. A test that reads one of those folders itself is still caught by the commit-time check
+Given an empty home they would download every Python, Rust toolchain, package and browser again —
+or, for Playwright and for Selenium run offline, fail at once: neither fetches a browser or a driver
+it cannot find, so an end-to-end suite errors on every case for a reason that has nothing to do with
+the test. Why an end-to-end suite may drive the machine's own released browsers through Selenium is
+the same section's exception for the end-to-end layer. Each one's own setting is pinned to where it
+already resolves, so the tool finds what it has; an explicit setting the caller already has wins. A
+test that reads one of those folders itself is still caught by the commit-time check
 (`check_test_isolation.py`).
 
 **On macOS, `git` is carried across too.** The `git` on a Mac's PATH is usually `/usr/bin/git`,
 Apple's wrapper, which finds the real binary inside the developer folder and runs it. Under an empty
 home the wrapper also starts `xcodebuild -license check` before every call: one process per git
 call, about 80 ms on a quiet machine and seconds on a loaded one, where a test may make hundreds. So
-where `git` resolves to that wrapper, `real_git_folder` makes a folder holding one link, `git`, to
-the binary `xcrun --find git` names, and `changes` puts that folder first on PATH. It is the same
-git the wrapper would have run. The folder holds that one link and nothing else, because the
-developer folder's `usr/bin` also holds its own `python3` and would put it ahead of the machine's.
-"""
+where `git` resolves to that wrapper, `real_git_folder` makes a folder holding one entry, `git`, a
+small script that starts the binary `xcrun --find git` names by that binary's own path, and
+`changes` puts that folder first on PATH. It is the same git the wrapper would have run. A link to
+the binary is not enough: git finds its templates, helper programs and own configuration from the
+path it was started by, and through a link it falls back to the Xcode folder it was built with,
+which a Mac with the Command Line Tools alone does not have. The folder holds that one entry and
+nothing else, because the developer folder's `usr/bin` also holds its own `python3` and would put it
+ahead of the machine's."""
 
 from __future__ import annotations
 
 import os
-import shutil
+import shlex
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-__version__ = "1.3.0"
+__version__ = "1.4.0"
 
 
 def toolchain_dirs(
@@ -63,7 +66,9 @@ def toolchain_dirs(
     return {name: environ.get(name) or str(default) for name, default in defaults.items()}
 
 
-def _playwright_browsers(environ: Mapping[str, str], home: Path, cache: Path, platform: str) -> Path:
+def _playwright_browsers(
+    environ: Mapping[str, str], home: Path, cache: Path, platform: str
+) -> Path:
     """Playwright's default browser folder: the user's cache folder on each system it supports."""
     if platform == "darwin":
         return home / "Library" / "Caches" / "ms-playwright"
@@ -80,8 +85,7 @@ APPLE_GIT_WRAPPER = Path("/usr/bin/git")
 _XCRUN_SECONDS = 30
 
 
-def find_with_xcrun(tool: str, *, run: Callable[..., subprocess.CompletedProcess] = subprocess.run
-                    ) -> Path | None:
+def find_with_xcrun(tool: str, *, run: Callable[..., subprocess.CompletedProcess]) -> Path | None:
     """The real binary `xcrun --find` names for `tool`, or `None` where it names none, fails,
     is missing, or takes longer than `_XCRUN_SECONDS`."""
     try:
@@ -98,12 +102,12 @@ def real_git_folder(
     environ: Mapping[str, str],
     platform: str = sys.platform,
     *,
-    which: Callable[..., str | None] = shutil.which,
-    find: Callable[[str], Path | None] = find_with_xcrun,
+    which: Callable[..., str | None],
+    find: Callable[[str], Path | None],
 ) -> Path | None:
-    """On macOS, where `git` on `environ`'s PATH is Apple's wrapper, `folder` given one link, `git`,
-    to the real binary `find` names; `None` everywhere else, and wherever no real binary is found.
-    `folder` must exist and is not cleaned up here."""
+    """On macOS, where `git` on `environ`'s PATH is Apple's wrapper, `folder` given one executable,
+    `git`, that starts the real binary `find` names; `None` everywhere else, and wherever no real
+    binary is found. `folder` must exist and is not cleaned up here."""
     if platform != "darwin":
         return None
     on_path = which("git", path=environ.get("PATH"))
@@ -112,8 +116,20 @@ def real_git_folder(
     real = find("git")
     if real is None or not real.is_file():
         return None
-    (folder / "git").symlink_to(real)
+    _write_launcher(folder / "git", real)
     return folder
+
+
+def _write_launcher(launcher: Path, binary: Path) -> None:
+    """Writes `launcher`, an executable that replaces itself with `binary`, started by `binary`'s
+    own path, with the arguments it was given."""
+    script = ("#!/usr/bin/env bash\n"
+              "# Written by empty_home.py: starts the real git by its own path.\n"
+              "set -euo pipefail\n"
+              f'exec {shlex.quote(str(binary))} "$@"\n')
+    # The path's own bytes, whatever encoding the locale would pick for the text of a file.
+    launcher.write_bytes(os.fsencode(script))
+    launcher.chmod(0o755)
 
 
 def changes(

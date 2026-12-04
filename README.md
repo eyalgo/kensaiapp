@@ -4,7 +4,7 @@
 
 <p align="center">
 <img alt="Runs on Claude Code" src="https://img.shields.io/badge/runs%20on-Claude%20Code-d97757?style=flat-square">
-<img alt="Version 0.7.0" src="https://img.shields.io/badge/version-0.7.0-2da44e?style=flat-square">
+<img alt="Version 0.7.1" src="https://img.shields.io/badge/version-0.7.1-2da44e?style=flat-square">
 <img alt="Runs through uv" src="https://img.shields.io/badge/runs%20through-uv-de5fe9?style=flat-square">
 <img alt="Python 3.14, which uv installs" src="https://img.shields.io/badge/python-3.14%20via%20uv-3776ab?style=flat-square">
 <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-0969da?style=flat-square">
@@ -264,7 +264,8 @@ Claude Code, with some gaps.
 A product with no CI needs neither Podman nor Tart: its tests run on your Mac. Without the one a
 product needs, its walk stops before any test runs and says what is missing.
 
-**Optional:** the security step's three scanners, the [journey server](#the-journey-server-mcp), and
+**Optional:** the security step's three scanners, Node, which KensaiApp's own tests and a
+JavaScript or TypeScript product's tests run, the [journey server](#the-journey-server-mcp), and
 [ka-telemetry](https://github.com/eyalgo/ka-telemetry), which the context cap reads.
 
 ### Installation
@@ -285,7 +286,7 @@ On a Mac, the script checks the machine and the clone, and asks before each chan
    on it, or a copy of the example.
 3. KensaiApp's commit hooks.
 4. Podman, Tart or Chromium, where a project in the clone needs it.
-5. The security step's three scanners.
+5. The security step's three scanners, and Node.
 6. The journey server, for this clone or for every session.
 7. ka-telemetry, in `~/.kensaiapp/venv`, outside the clone.
 
@@ -307,7 +308,7 @@ If the clone already has hooks of its own, the script keeps them and leaves Kens
 KensaiApp's commit check then runs only in runs a launcher starts. The security step runs without a
 scanner too. Its report then says that scanner did not run.
 
-To run KensaiApp's own tests, uv brings the test tools too. There are three suites, each run from the
+To run KensaiApp's own tests, uv brings the test tools too, and some of them run Node. There are three suites, each run from the
 clone's root. What they need and what to expect is
 [How to run KensaiApp's own tests](about/how-to.md#how-to-run-kensaiapps-own-tests).
 

@@ -248,8 +248,20 @@ def test_log_runs_with_nul_separator_and_returns_entries_whole():
     adapter, runner = adapter_over("subject\n\nbody\0second\0")
 
     assert adapter.log(REPO, "main", format="%B") == ["subject\n\nbody", "second"]
+    # Each commit is rendered from `format` alone: a `log.showSignature` setting would otherwise
+    # print a signed commit's verification text into the same output.
     assert runner.mock_calls == [
-        run_call(["/opt/x/git", "log", "-z", "--format=tformat:%B", "main", "--"])
+        run_call(
+            [
+                "/opt/x/git",
+                "log",
+                "-z",
+                "--no-show-signature",
+                "--format=tformat:%B",
+                "main",
+                "--",
+            ]
+        )
     ]
 
 

@@ -60,6 +60,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import fcntl
+import functools
 import io
 import json
 import os
@@ -81,7 +82,7 @@ from typing import TextIO
 
 import empty_home
 
-__version__ = "3.2.0"
+__version__ = "3.3.0"
 
 PACKET_ROOT = Path("doctrine") / "engineering" / "languages"
 REGISTRY_FILE = PACKET_ROOT / "README.md"
@@ -987,15 +988,14 @@ def read_decision_record(paths: dict, reader) -> DecisionRecord:
 class GitRecordReader:
     """The real reader: read-only Git plumbing against the repository's object store. It fetches,
     checks out, merges and writes nothing, and never opens a file of the primary checkout.
-    `run` is the process runner it is given, `subprocess.run` when none is."""
+    `run` is the process runner it is given."""
 
-    def __init__(self, run: Callable[..., subprocess.CompletedProcess] | None = None) -> None:
+    def __init__(self, run: Callable[..., subprocess.CompletedProcess]) -> None:
         self._run = run
 
     def _git(self, repository: str, *args: str) -> subprocess.CompletedProcess:
-        run = self._run if self._run is not None else subprocess.run
         try:
-            return run(["git", "-C", repository, *args], capture_output=True)
+            return self._run(["git", "-C", repository, *args], capture_output=True)
         except OSError as error:
             raise RecordReadFailure(str(error)) from None
 
@@ -1210,7 +1210,9 @@ class EmptyHomes:
     @contextlib.contextmanager
     def real_git(self):
         with tempfile.TemporaryDirectory(prefix="kensaiapp-real-git-") as folder:
-            yield empty_home.real_git_folder(Path(folder), self.environ)
+            find = functools.partial(empty_home.find_with_xcrun, run=subprocess.run)
+            yield empty_home.real_git_folder(Path(folder), self.environ, which=shutil.which,
+                                             find=find)
 
 
 # The owner's ask carried by the environment `run` is given: set to exactly `1`. Any other value,
@@ -2849,7 +2851,8 @@ def build_host() -> Host:
     return Host(files=files, contract=_real_contract,
                 processes=_RealProcesses(),
                 new_token=lambda: uuid.uuid4().hex, core_root=core_root,
-                guest_lock=FileGuestLock(Path(GUEST_LOCK_PATH)), record_reader=GitRecordReader(),
+                guest_lock=FileGuestLock(Path(GUEST_LOCK_PATH)),
+                record_reader=GitRecordReader(subprocess.run),
                 workspaces=CheckoutCopies(files),
                 environ=os.environ, homes=EmptyHomes(Path.home(), os.environ),
                 guest_job=GuestJob(Path.home() / GUEST_JOB, str(Path.home())),
@@ -2870,7 +2873,7 @@ class RecordHost:
 
 
 def build_record_host() -> RecordHost:
-    return RecordHost(files=ReadOnlyFiles(), reader=GitRecordReader())
+    return RecordHost(files=ReadOnlyFiles(), reader=GitRecordReader(subprocess.run))
 
 
 @dataclass(frozen=True)

@@ -807,8 +807,8 @@ writes no journey file itself. The README's section
 ## Setup script
 
 The setup script, `onboarding/setup.sh`, sets a fresh clone up. On a Mac it asks before each change:
-the tools, the providers file, the commit hooks, a project's tools, the scanners, the journey server
-and the telemetry package. With `--unattended`, on a Mac or Linux, it asks nothing and installs
+the tools, the providers file, the commit hooks, a project's tools, the scanners, Node, the journey
+server and the telemetry package. With `--unattended`, on a Mac or Linux, it asks nothing and installs
 nothing. `onboarding/doctor.sh` only reports which tools the machine has.
 
 ## Notifier

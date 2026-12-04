@@ -11,6 +11,42 @@ clone of the release before must act, the release says so first, under *Upgradin
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-04
+
+### Added
+
+- **A line a security report leaves can be accepted.** A person can now accept a line that a
+  `security-report.md` leaves under `## Left for the PM` by committing an acceptance record in the
+  folder `core/tools/acceptance_records.md` names: a small text file naming `who` accepted the line,
+  `when`, `until` when, and the `report` and `line` it covers. `core/tools/acceptance_records.md`
+  states the record's form and what makes a record cover a line, stay in force or lapse, and says
+  that only the person who accepts a line writes its record. A new command judges one record before
+  it is committed: `core/tools/locked_python.sh core/tools/kensai/entrypoints/judge_acceptance.py
+  <record>` prints one line naming the line the record accepts and exits 0, or prints one line for
+  each thing to fix, such as `who is missing`, and exits 1. The security evidence register now ends
+  with two more sections. `## Left for the PM` lists every left line of every report the commit holds
+  as accepted, lapsed or not accepted, judged on the commit's committer date in UTC, so the same
+  commit gives the same register on any day. `## Acceptance records not taken` lists each record the
+  register could not take, or that covers no left line, with its reason. Everything the register
+  printed before stays exactly as it was. Both commands end with status 1 and no traceback when the
+  reader of their output closes the pipe. `core/doctrine/setup/kensaiapp_structure.md` lists the
+  document of acceptance records under *Shared-tools layer*, and the records' home, a folder a
+  person creates by committing the first record, under *App-level*.
+
+### Fixed
+
+- **A fresh Mac is offered Node.** On a clean Mac, 0.7.0's tools and launchers suite failed where
+  Node was missing: the product skeleton's JavaScript tests run `node` and `npm`.
+  `onboarding/doctor.sh` now lists Node 22.7.0 among the optional tools, and `onboarding/setup.sh`
+  offers to install it through Homebrew, after the scanners.
+- **The test harness's git works with the Command Line Tools.** On macOS, the Git used by the test
+  harness now starts the real binary by its own path, so Git finds the Command Line Tools' templates
+  and helper programs. A `git init` under the harness creates `.git/hooks/` and `.git/info/` when the
+  Command Line Tools supply Git. On a clean Mac with only the Command Line Tools, 0.7.0's tools and
+  launchers suite failed on it.
+- **Front door.** The README's version badge names this release, and the README, the how-to guide
+  and the glossary name Node among what the setup script offers and what KensaiApp's own tests need.
+
 ## [0.7.0] - 2026-12-03
 
 ### Upgrading from 0.6.0

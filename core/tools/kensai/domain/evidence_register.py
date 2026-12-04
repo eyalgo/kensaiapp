@@ -5,20 +5,33 @@ is read from the commit as it is held there; one that is no regular file, or no 
 with the reason and is evidence through no check. The register lists, under each control of the
 catalogue, the reports that are evidence through one of its checks.
 
-The register is a function of the commit and the catalogue alone: no date, host or absolute path
-goes into it, and its order is the paths' own bytes, never a locale's.
+After those lists it shows each line the reports leave for the PM, with the state the acceptance
+records the commit holds give it (`kensai.domain.left_for_the_pm`).
+
+The register is a function of the commit and the catalogue alone: the one date it holds of its own
+is the commit's committer date, no host or absolute path goes into it, and its order is the paths'
+own bytes, never a locale's.
 
 Pure: it reaches git only through the `Git` it is handed.
 """
 
 from __future__ import annotations
 
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import date, datetime, timezone
 from enum import Enum
 from pathlib import Path
 
+from kensai.domain.acceptance_record import ACCEPTANCE_HOME, judge_record
+from kensai.domain.left_for_the_pm import (
+    GatheredRecord,
+    LeftLine,
+    UnreadableRecord,
+    left_for_the_pm_blocks,
+    left_lines,
+    printable_path,
+)
 from kensai.domain.report_evidence import Check, evidenced_checks
 from kensai.domain.ssdf_catalogue import Catalogue, Control
 from kensai.ports.git import Git, TreeEntry
@@ -29,10 +42,6 @@ _REGULAR_FILE_MODES = frozenset({"100644", "100755"})
 _TITLE = "# Security evidence register — NIST SSDF"
 _UNREADABLE_HEADING = "## Reports that could not be read"
 _NOTHING_LISTED = "none"
-# A line break, which would add a line to the register, or a byte of a path that is not UTF-8,
-# which `surrogateescape` keeps as a lone surrogate and which UTF-8 text cannot hold.
-_UNPRINTABLE_IN_A_PATH = re.compile("[\r\n\udc80-\udcff]")
-_REPLACEMENT = "�"
 
 
 class Unreadable(str, Enum):
@@ -44,6 +53,10 @@ class Unreadable(str, Enum):
 
 
 _UNREADABLE_MODES = {"120000": Unreadable.SYMBOLIC_LINK, "160000": Unreadable.SUBMODULE}
+_UNREADABLE_RECORD_MODES = {
+    "120000": UnreadableRecord.SYMBOLIC_LINK,
+    "160000": UnreadableRecord.SUBMODULE,
+}
 
 
 @dataclass(frozen=True)
@@ -55,6 +68,8 @@ class GatheredReport:
     checks: frozenset[Check]
     """The checks it is evidence through; empty whenever `unreadable` is set."""
     unreadable: Unreadable | None
+    left_lines: tuple[LeftLine, ...] = ()
+    """The lines it leaves for the PM; empty whenever `unreadable` is set."""
 
 
 def gather_reports(top: Path, commit_id: str, *, git: Git) -> list[GatheredReport]:
@@ -71,10 +86,43 @@ def gather_reports(top: Path, commit_id: str, *, git: Git) -> list[GatheredRepor
     ]
 
 
+def gather_acceptance_records(top: Path, commit_id: str, *, git: Git) -> list[GatheredRecord]:
+    """Return every file at the records' home of the commit `commit_id`, ordered by path bytes.
+
+    `GitError` when git fails, and `ValueError` for an entry of a mode the port's contract does
+    not admit.
+    """
+    entries = git.tree_listing(top, commit_id)
+    paths = [path for path in entries if path.startswith(f"{ACCEPTANCE_HOME}/")]
+    return [
+        _read_record(top, path, entries[path], git=git)
+        for path in sorted(paths, key=_path_bytes)
+    ]
+
+
+def judged_date(top: Path, commit_id: str, *, git: Git) -> date:
+    """Return the committer date of the commit `commit_id`, as a calendar date in UTC.
+
+    `GitError` when git fails.
+    """
+    # `^!` names the commit without its parents, so no history is listed and a root commit works.
+    [seconds] = git.log(top, f"{commit_id}^!", format="%ct")
+    return datetime.fromtimestamp(int(seconds), tz=timezone.utc).date()
+
+
 def render_register(
-    commit_id: str, catalogue: Catalogue, reports: Sequence[GatheredReport]
+    commit_id: str,
+    catalogue: Catalogue,
+    reports: Sequence[GatheredReport],
+    *,
+    records: Sequence[GatheredRecord],
+    judged_on: date,
 ) -> str:
-    """Return the register of `reports`, listed in the order given, ending in one newline."""
+    """Return the register of `reports`, listed in the order given, ending in one newline.
+
+    `records` are listed in the order given too, and `judged_on` is the date their acceptances
+    are judged on.
+    """
     unread = [
         _listed(report.path, report.unreadable.value)
         for report in reports
@@ -89,6 +137,11 @@ def render_register(
     for control in catalogue.controls:
         blocks.extend(_control_blocks(control, reports))
     blocks.extend([[_UNREADABLE_HEADING], unread or [_NOTHING_LISTED]])
+    blocks.extend(
+        left_for_the_pm_blocks(
+            judged_on, [(report.path, report.left_lines) for report in reports], records
+        )
+    )
     return "\n\n".join("\n".join(lines) for lines in blocks) + "\n"
 
 
@@ -105,7 +158,15 @@ def _read_report(top: Path, path: str, entry: TreeEntry, *, git: Git) -> Gathere
         text = git.blob_bytes(top, entry.object_id).decode("utf-8")
     except UnicodeDecodeError:
         return _unread(path, Unreadable.NOT_UTF8)
-    return GatheredReport(path, evidenced_checks(text), None)
+    return GatheredReport(path, evidenced_checks(text), None, left_lines(text))
+
+
+def _read_record(top: Path, path: str, entry: TreeEntry, *, git: Git) -> GatheredRecord:
+    if entry.mode in _UNREADABLE_RECORD_MODES:
+        return GatheredRecord(path, None, _UNREADABLE_RECORD_MODES[entry.mode])
+    if entry.mode not in _REGULAR_FILE_MODES:
+        raise ValueError(f"{path}: git listed an entry of mode {entry.mode}")
+    return GatheredRecord(path, judge_record(git.blob_bytes(top, entry.object_id)), None)
 
 
 def _unread(path: str, reason: Unreadable) -> GatheredReport:
@@ -128,4 +189,4 @@ def _control_blocks(control: Control, reports: Sequence[GatheredReport]) -> list
 
 
 def _listed(path: str, what: str) -> str:
-    return f"- `{_UNPRINTABLE_IN_A_PATH.sub(_REPLACEMENT, path)}` — {what}"
+    return f"- `{printable_path(path)}` — {what}"

@@ -12,6 +12,7 @@ from unittest.mock import call, create_autospec
 
 import pytest
 
+from kensai.domain.acceptance_record import ACCEPTANCE_HOME
 from kensai.entrypoints.security_register import run
 from kensai.ports.git import Git, GitError, TreeEntry
 from kensai.ports.tree_reader import TreeReader
@@ -45,6 +46,13 @@ REGISTER = (
     "Evidence: gitleaks — what gitleaks writes\n\n"
     "- `a/security-report.md` — gitleaks\n\n"
     "## Reports that could not be read\n\n"
+    "none\n\n"
+    "## Left for the PM\n\n"
+    "Judged on: 2027-01-01 — the committer date of the commit read, in UTC\n"
+    "Lines: 0 left, 0 accepted, 0 lapsed, 0 not accepted\n"
+    "Acceptance records: 0 read, 0 not taken\n\n"
+    "none\n\n"
+    "## Acceptance records not taken\n\n"
     "none\n"
 )
 
@@ -75,6 +83,7 @@ class Command:
         self.git.blob_bytes.return_value = (
             "## Scanners\n\n- gitleaks: 8.30.1 — found nothing\n".encode()
         )
+        self.git.log.return_value = ["1798767000"]
         self.tree_reader = create_autospec(TreeReader, spec_set=True, instance=True)
         self.tree_reader.read_bytes.return_value = CATALOGUE_BYTES
         self.stdout = RecordingStream()
@@ -113,6 +122,8 @@ def test_success_writes_the_register_bytes_and_nothing_on_stderr():
         call.rev_parse(TOP, "main^{commit}"),
         call.tree_listing(TOP, COMMIT_ID),
         call.blob_bytes(TOP, "abc"),
+        call.tree_listing(TOP, COMMIT_ID),
+        call.log(TOP, f"{COMMIT_ID}^!", format="%ct"),
     ]
     assert command.tree_reader.mock_calls == [call.read_bytes(CATALOGUE)]
 
@@ -169,7 +180,7 @@ def test_a_commit_named_by_its_message_is_resolved_before_the_commit_suffix():
         call(TOP, ":/fix the parser"),
         call(TOP, "fedcba^{commit}"),
     ]
-    assert command.git.tree_listing.mock_calls == [call(TOP, COMMIT_ID)]
+    assert command.git.tree_listing.mock_calls == [call(TOP, COMMIT_ID)] * 2
 
 
 def test_a_message_that_names_no_commit_exits_1_naming_it_as_given():
@@ -244,6 +255,64 @@ def test_git_failing_while_reading_exits_1_with_gits_message_on_one_line(operati
     )
 
 
+FAILURES = pytest.mark.parametrize(
+    "failure",
+    [GitError(128, "fatal: bad object\n\n  and a second line\n"), OSError("git\nvanished")],
+    ids=["git-fails", "git-cannot-start"],
+)
+
+
+def holding_a_record(command: Command) -> None:
+    """Add one record to the commit, its blob under an id of its own."""
+    command.git.tree_listing.return_value = {
+        "a/security-report.md": TreeEntry("100644", "abc"),
+        f"{ACCEPTANCE_HOME}/r": TreeEntry("100644", "def"),
+    }
+
+
+@FAILURES
+@pytest.mark.parametrize("operation", ["record-listing", "record-blob"])
+def test_git_failing_on_a_record_exits_1_with_one_line(operation, failure):
+    command = Command()
+    holding_a_record(command)
+    if operation == "record-listing":
+        listing = command.git.tree_listing.return_value
+        command.git.tree_listing.side_effect = [listing, failure]
+    else:
+        report = command.git.blob_bytes.return_value
+        command.git.blob_bytes.side_effect = [report, failure]
+
+    assert refused(command, "main") == (
+        f"security_register: git could not read the acceptance records of commit {COMMIT_ID}, "
+        "so no register is printed. " + " ".join(str(failure).split())
+    )
+
+
+@FAILURES
+def test_git_failing_on_the_date_exits_1_with_one_line(failure):
+    command = Command()
+    command.git.log.side_effect = failure
+
+    assert refused(command, "main") == (
+        f"security_register: git could not read the committer date of commit {COMMIT_ID}, "
+        "so no register is printed. " + " ".join(str(failure).split())
+    )
+
+
+def test_a_refused_record_does_not_refuse_the_run():
+    command = Command()
+    holding_a_record(command)
+    report = command.git.blob_bytes.return_value
+    command.git.blob_bytes.side_effect = [report, b"who: A Person\n"]
+
+    assert command("main") == 0
+    assert (
+        f"- `{ACCEPTANCE_HOME}/r` — when is missing; until is missing; report is missing; "
+        "line is missing\n"
+    ).encode() in command.stdout.getvalue()
+    assert command.stderr.getvalue() == ""
+
+
 @pytest.mark.parametrize(
     ("argv", "cause"),
     [
@@ -288,8 +357,12 @@ def test_help_exits_0_on_stdout_and_reads_nothing():
     assert written.startswith("usage: security_register.py ")
     assert (
         "Print one commit's security evidence register: every security-report.md the commit "
-        "holds, listed under each NIST SSDF control that one of its checks is evidence of. The "
-        "reports are read from the commit, never from the working tree, and the tool changes "
+        "holds, listed under each NIST SSDF control that one of its checks is evidence of. After "
+        "those lists, the register lists every line the reports leave under ## Left for the PM "
+        "as accepted, lapsed or not accepted. That state comes from the acceptance records the "
+        "commit holds, judged on the commit's own committer date in UTC, and "
+        "core/tools/acceptance_records.md says how a record is written. The reports and the "
+        "records are read from the commit, never from the working tree, and the tool changes "
         "nothing in the repository. The catalogue of controls is read as this checkout holds "
         "it. Run the tool from inside the repository it reads."
     ) in words

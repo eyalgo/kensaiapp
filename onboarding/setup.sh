@@ -2,11 +2,11 @@
 #
 # setup.sh — checks this system and this clone, and sets the clone up, in one of two forms. The
 # interactive form, on a Mac, asks before each change: the tools kensaiapp runs on, the providers
-# file, the commit hooks, the tools a project in the clone needs, the scanners, the journey server
-# and the telemetry package. It ends in one of three ways: set up, set up without the parts you said
-# no to, or stopped. The unattended form, started with --unattended on a Mac or on Linux, is for a
-# run with no one to answer, such as in CI: it asks nothing, reads no input and installs nothing. It
-# ends in one of two ways: finished, naming what it did not install or add, or stopped.
+# file, the commit hooks, the tools a project in the clone needs, the scanners, Node, the journey
+# server and the telemetry package. It ends in one of three ways: set up, set up without the parts
+# you said no to, or stopped. The unattended form, started with --unattended on a Mac or on Linux,
+# is for a run with no one to answer, such as in CI: it asks nothing, reads no input and installs
+# nothing. It ends in one of two ways: finished, naming what it did not install or add, or stopped.
 #
 # Version: 1.0.0 — checks this Mac and this clone, asks before each change and sets the clone up, in one fixed order
 #
@@ -578,6 +578,7 @@ _setup_tool_name() {
     podman) setup_tool_name="Podman" ;;
     tart) setup_tool_name="Tart" ;;
     chromium) setup_tool_name="Chromium" ;;
+    node) setup_tool_name="Node" ;;
     *) setup_tool_name="$1" ;;
   esac
 }
@@ -1521,6 +1522,7 @@ _setup_optional_why() {
     osv-scanner) setup_why="osv-scanner is missing. It is one of the three scanners kensaiapp's security review runs: it looks for known security holes in the packages a product depends on." ;;
     semgrep) setup_why="semgrep is missing. It is one of the three scanners kensaiapp's security review runs: it looks for risky patterns in a product's code." ;;
     gitleaks) setup_why="gitleaks is missing. It is one of the three scanners kensaiapp's security review runs: it looks for passwords and keys written into a product's files." ;;
+    node) setup_why="Node is missing. It is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests." ;;
     *) setup_why="$1 is missing. It is optional." ;;
   esac
 }

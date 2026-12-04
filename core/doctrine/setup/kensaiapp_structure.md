@@ -1,5 +1,5 @@
 ---
-version: "3.57.0"
+version: "3.58.0"
 ---
 
 # kensaiapp-instance structure manifest
@@ -683,6 +683,12 @@ to move it out of this layer.
   mock*, with its bullet *Reach a collaborator through a seam; never patch the subject*. Its
   consumer is the `pre-commit` hook (below).
 - `core/tools/check_record_privacy.py` — `[create]` — the record-privacy checker (home-of-record here): reads the lines a commit adds to records, and refuses the commit when one names the home folder or the login name of the machine committing, or the repository's own `<owner>/<name>` address. Takes the repo it scans by argument, as `written_forward.py` does, so it reads whichever repo git is committing in. The rule it holds is `<CORE>/doctrine/governance/records_name_no_machine.md`. Its consumer is the `pre-commit` hook (below).
+- `core/tools/acceptance_records.md` — `[create]` — the document of acceptance records (home-of-record
+  here): where the records live, the five values one holds, the form it is written in, and what makes
+  it cover a line a security report leaves for the PM, stay in force or lapse. A person writes a
+  record and no run does. Two commands read records by this shape: the security evidence register,
+  `core/tools/kensai/entrypoints/security_register.py`, and the judging command,
+  `core/tools/kensai/entrypoints/judge_acceptance.py`.
 - `core/tools/unmoved_modules.md` — `[create]` — the queue of unmoved modules: every Python and shell module under `core/tools/`, `core/launchers/` and `.claude/hooks/` that sits outside `core/tools/kensai/` and `core/tools/testing/`, each listed once under one of five parts, with each part's count and the total. It only shrinks, and no module joins it. The ways a module leaves it are stated once, in the queue's own opening rules. The `pre-commit` hook's fourth checker, `core/tools/kensai/entrypoints/check_unmoved_modules.py`, holds it to every commit `git commit` makes. The `pre-merge-commit` hook runs the same checker, beside the server-mark check, on the commit a one-step `git merge` makes (§ Git-native hooks, below). `core/tools/testing/test_unmoved_modules_queue.py` checks its structure under the test command.
 - `core/tools/kensai/domain/server_marks.py` — `[create]` — the judgment behind the server-mark
   check, which refuses a file of the server below `core/tools/kensai/`. A file the index holds there
@@ -2506,6 +2512,10 @@ folder** in the canonical instance:
   walked once, and a router station coordinates projects. A project that kept the work in its own
   journey would never reach its finish line. The rule a task serves stays in its own file, and the register
   says only what to do and when. A task that ends is removed, and the commit says why.
+
+- the **acceptance records' home** — `[user]`, created by the first record a person commits. Each file
+  in it is one person's acceptance of one line a security report leaves for the PM. Where the home is
+  and what shape a record takes are stated in `<CORE>/tools/acceptance_records.md`.
 
 - `system/tests/` — the instance's **own checks over its own tree** — `[user]`. A test belongs here,
   not beside the tool it exercises, when what it checks is true of this instance only: its journey

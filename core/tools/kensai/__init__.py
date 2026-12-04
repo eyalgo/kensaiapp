@@ -5,4 +5,4 @@ that names what a unit may ask of the machine; an adapter is the class that subc
 touches the machine. Fakes and contract suites live beside, in the `testing` package.
 """
 
-__version__ = "1.23.0"
+__version__ = "1.24.0"

@@ -91,6 +91,7 @@ NATIVE_FIRST_LINE = {
     "osv-scanner": "osv-scanner version: {v}",
     "semgrep": "{v}",
     "gitleaks": "gitleaks version {v}",
+    "node": "v{v}",
 }
 
 
@@ -917,7 +918,7 @@ class TestReport:
         region = report_region(run_setup(scratch).stdout)
 
         assert region[-2:] == [f"{journey}: missing", f"{telemetry}: missing"]
-        assert region[-3].startswith("gitleaks:")
+        assert region[-3].startswith("node:")
 
     def test_the_journey_server_reads_present_when_either_agent_has_it(self, tmp_path: Path) -> None:
         journey, _ = labels()
@@ -963,7 +964,7 @@ class TestReport:
         scratch = self.stubbed(tmp_path)
         text = DOCTOR.read_text()
         optional = [line for line in text.splitlines() if line.startswith('  "optional ')]
-        assert len(optional) == 3
+        assert len(optional) == 4
         for line in optional:
             edit_doctor(scratch, line + "\n", "")
 
@@ -1833,22 +1834,31 @@ class TestProvidersFile:
         assert written.keys() == toml_entries(fixture).keys()
         assert set(written.values()) == {"codex"}
 
-    def test_only_the_codex_answer_needs_the_statement(self, tmp_path: Path) -> None:
+    # One setup run per answer, each its own test: four runs in one test passed the suite's one
+    # time limit under the full suite's load (the close of 2026-12-03_the-setup-and-the-doctor-offer-node).
+    @pytest.mark.parametrize(("name", "answers", "args"), [
+        ("claude", "1\nn\n", ()),
+        ("copy", "3\nn\n", ()),
+        ("no", "4\nn\n", ()),
+        ("unattended", "", (UNATTENDED,)),
+    ])
+    def test_only_the_codex_answer_needs_the_statement(
+        self, tmp_path: Path, name: str, answers: str, args: tuple[str, ...]
+    ) -> None:
         fixture = with_statement(PROVIDERS_EXAMPLE.read_text(), None)
-        runs: dict[str, tuple[Scratch, subprocess.CompletedProcess[str]]] = {}
-        for name, answers, args in (("claude", "1\nn\n", ()), ("copy", "3\nn\n", ()),
-                                    ("no", "4\nn\n", ()), ("unattended", "", (UNATTENDED,))):
-            scratch = settled(tmp_path / name)
-            (scratch.root / ".providers.toml.example").write_text(fixture)
-            runs[name] = scratch, run_setup(scratch, answers, args=args)
+        scratch = settled(tmp_path)
+        (scratch.root / ".providers.toml.example").write_text(fixture)
 
-        statuses = {name: result.returncode for name, (_, result) in runs.items()}
-        assert statuses == dict.fromkeys(runs, 0)
-        files = {name: scratch.root / ".providers.toml" for name, (scratch, _) in runs.items()}
-        assert set(toml_entries(files["claude"].read_text()).values()) == {"claude"}
-        assert files["copy"].read_bytes() == fixture.encode()
-        assert not files["no"].exists()
-        assert files["unattended"].read_bytes() == fixture.encode()
+        result = run_setup(scratch, answers, args=args)
+
+        assert result.returncode == 0
+        written = scratch.root / ".providers.toml"
+        if name == "claude":
+            assert set(toml_entries(written.read_text()).values()) == {"claude"}
+        elif name == "no":
+            assert not written.exists()
+        else:
+            assert written.read_bytes() == fixture.encode()
 
     def test_the_providers_question_and_codex_option_speak_of_the_coding_agents_in_plain_words(
         self, tmp_path: Path
@@ -2563,6 +2573,12 @@ class TestProductTools:
         assert result.returncode == 0
 
 
+NODE_PURPOSE = (
+    "Node is missing. It is needed to run kensaiapp's tests and any JavaScript or TypeScript "
+    "product's tests."
+)
+
+
 class TestScanners:
     """The optional tools of the doctor's list, offered one at a time (CP-950, CP-959). Every required
     tool is present, `brew` is on the stub PATH, no project needs a product tool, and the clone's own
@@ -2617,6 +2633,88 @@ class TestScanners:
         declined = text.split("You said no to:")[1]
         assert all(name in declined for name in ("osv-scanner", "semgrep", "gitleaks"))
         assert log_lines(scratch, "brew") == []
+
+    def test_a_missing_node_is_asked_after_the_scanners_with_what_it_is_for(
+        self, tmp_path: Path
+    ) -> None:
+        scratch = product_clone(tmp_path, "gitleaks", "node")
+
+        result = run_setup(scratch, "n\nn\n")
+
+        text = after_report(result.stdout)
+        assert question_count(text) == 2
+        first, second = text.split(cues()[0])[:2]
+        assert "gitleaks" in first and "Node" not in first
+        assert second.rstrip().endswith("Install Node with Homebrew?")
+        before_question = second.split("Install Node with Homebrew?")[0]
+        assert NODE_PURPOSE in before_question.splitlines()
+        assert "The setup is complete without it." in before_question.splitlines()
+        assert "journey" not in (first + second).lower()
+
+    def test_a_present_node_is_never_asked_about(self, tmp_path: Path) -> None:
+        result = run_setup(product_clone(tmp_path), "y\ny\n")
+
+        text = after_report(result.stdout)
+        assert question_count(text) == 0
+        assert "Node" not in text
+
+    @pytest.mark.parametrize("version", ["22.7.0", "24.0.0"])
+    def test_a_yes_installs_node_with_brew_install_node(self, tmp_path, version):
+        scratch = product_clone(tmp_path, "node")
+        make_brew(scratch, installs={"node": ("node", version)})
+
+        result = run_setup(scratch, "y\n")
+
+        changed = block(after_report(result.stdout), "Changed by this run:").splitlines()
+        assert log_lines(scratch, "brew") == ["install node"]
+        assert "- Installed Node" in changed
+        assert result.returncode == 0
+
+    @pytest.mark.parametrize("version", [None, "22.6.0"], ids=["missing", "too-old"])
+    def test_node_is_not_reported_installed_until_it_meets_the_minimum(self, tmp_path, version):
+        scratch = product_clone(tmp_path, "node")
+        installs = {} if version is None else {"node": ("node", version)}
+        make_brew(scratch, installs=installs)
+
+        result = run_setup(scratch, "y\n")
+
+        text = after_report(result.stdout)
+        assert log_lines(scratch, "brew") == ["install node"]
+        assert "- Installed Node" not in text.splitlines()
+        assert result.returncode == 1
+        assert "Node" in text
+        assert result.stdout.splitlines()[-1].startswith("Next:")
+
+    def test_a_no_to_node_finishes_the_setup_with_exit_0(self, tmp_path: Path) -> None:
+        scratch = journey_clone(tmp_path, "node")
+
+        # Node: no; the journey server, with both agent commands present: the third choice, no
+        result = run_setup(scratch, "n\n3\n")
+
+        text = after_report(result.stdout)
+        assert question_count(text) == 2
+        after_node = text.split("Install Node with Homebrew?")[1]
+        assert "journey" in after_node.split("You said no to:")[0].lower()
+        assert "- Node" in block(text, "You said no to:").splitlines()
+        assert log_lines(scratch, "brew") == []
+        assert result.returncode == 0
+
+    def test_a_too_old_node_is_not_asked_and_is_named_with_brew_upgrade_node(
+        self, tmp_path: Path
+    ) -> None:
+        old = below(floor_of("node"))
+        scratch = product_clone(tmp_path, versions={"node": old})
+
+        result = run_setup(scratch, "y\n")
+
+        text = after_report(result.stdout)
+        assert question_count(text) == 0
+        assert (
+            f"- Node {old}, older than 22.7.0: the script offers only optional tools that are "
+            "missing. To upgrade it: brew upgrade node"
+        ) in block(text, "Not asked about:").splitlines()
+        assert log_lines(scratch, "brew") == []
+        assert result.returncode == 0
 
     def test_no_output_line_names_a_notifier(self, tmp_path: Path) -> None:
         for number, answers in enumerate(("n\nn\nn\n", "y\ny\ny\n", "")):
@@ -3668,6 +3766,24 @@ class TestUnattendedForm:
             "- The telemetry package: missing",
         ]
         assert "You said no to:" not in result.stdout
+
+    def test_a_missing_or_too_old_node_is_left_out_and_the_form_finishes(
+        self, tmp_path: Path
+    ) -> None:
+        floor = floor_of("node")
+        old = below(floor)
+        missing = TestReport.stubbed(tmp_path / "missing", omit=("node",))
+        too_old = TestReport.stubbed(tmp_path / "too-old", versions={"node": old})
+
+        for scratch, line in (
+            (missing, "- Node: missing"),
+            (too_old, f"- Node: too old ({old}, needs {floor} or later)"),
+        ):
+            result = self.run(scratch)
+
+            assert (result.returncode, result.stderr) == (0, "")
+            assert line in block(result.stdout, LEFT_OUT_HEADING).splitlines()
+            assert log_lines(scratch, "brew") == []
 
     def test_chromium_is_not_named_when_the_doctor_gives_it_no_line(self, tmp_path: Path) -> None:
         # One tool is missing, so the left-out list is there to be read.

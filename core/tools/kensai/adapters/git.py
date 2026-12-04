@@ -61,7 +61,12 @@ class CommandLineGit(Git):
 
     def log(self, repo: Path, revisions: str, *, format: str) -> list[str]:
         _refuse_leading_dash(revisions)
-        completed = self._run(repo, ["log", "-z", f"--format=tformat:{format}", revisions, "--"])
+        # A `log.showSignature` setting would print a signed commit's verification text into the
+        # output beside `format`'s, so the display is switched off whatever the machine's settings.
+        completed = self._run(
+            repo,
+            ["log", "-z", "--no-show-signature", f"--format=tformat:{format}", revisions, "--"],
+        )
         return _nul_records(completed.stdout)
 
     def commit(self, repo: Path, message: str) -> None:
