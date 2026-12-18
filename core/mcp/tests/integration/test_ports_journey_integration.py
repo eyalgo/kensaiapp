@@ -26,17 +26,16 @@ SERVER_MODULES = sorted(
 )
 # The modules `kensai_mcp/ports/journey.py` may import when it runs: none of them reaches the
 # machine.
-RUNTIME_IMPORTS = {"__future__", "pathlib", "typing"}
+RUNTIME_IMPORTS = {"__future__", "pathlib"}
 # What `kensai_mcp/ports/journey.py` may import for its annotations alone, under
 # `if TYPE_CHECKING:`.
-TYPE_CHECKING_IMPORTS = {"kensai_mcp.domain.journey.launcher_call"}
+TYPE_CHECKING_IMPORTS: set[str] = set()
 # Each module handed a port, and the ports it takes from `kensai_mcp/ports/journey.py`.
 MODULE_PORTS = {
     "instance_root.py": {"InstanceRootMarks"},
     "journey_reading.py": {"JourneyFiles"},
     "change_step_reading.py": {"ChangeStateFiles"},
-    "journey_moves.py": {"LauncherDeclarations", "LauncherProcess"},
-    "owner_launchers.py": {"LauncherProcess"},
+    "journey_moves.py": {"LauncherDeclarations"},
     "skill_serving.py": {"SkillFiles"},
 }
 
@@ -81,7 +80,7 @@ def _imported_modules(nodes: list[ast.stmt]) -> set[str]:
     return found
 
 
-def test_the_ports_are_the_six_the_server_hands_its_modules_each_with_its_methods():
+def test_the_ports_are_the_five_the_server_hands_its_modules_each_with_its_methods():
     found = {
         port.name: {node.name for node in port.body if isinstance(node, ast.FunctionDef)}
         for port in _classes(_tree(PORTS_FILE))

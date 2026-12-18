@@ -1,0 +1,6 @@
+# the export folder holds no file a guest could reach from outside the product
+who: Wren Ashdown
+when: 2026-12-01
+until: 2026-12-08
+report: system/projects/marlpit/journey/tobiishi/trail/exports-are-named/security-report.md
+line: 9

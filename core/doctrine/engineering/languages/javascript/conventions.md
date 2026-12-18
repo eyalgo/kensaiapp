@@ -1,12 +1,13 @@
 ---
-version: "1.2.1"
+version: "2.1.0"
 ---
 
 # JavaScript — conventions
 
-How JavaScript is named and shaped here. Nothing in this file is enforced by a tool — `quality_gates.md`
-§ What is not installed says why, and that is what makes these conventions rather than gates. What the
-code does at a failure or an event is `errors_logging.md`.
+How JavaScript is named and shaped here. Nothing in this file but the file budget (§ *File and function
+budget*) is enforced by a tool — `quality_gates.md` § What is not installed says why, and that is what
+makes these conventions rather than gates. What the code does at a failure or an event is
+`errors_logging.md`.
 
 Every rule below was read off the eight tracked `.js` files (`git ls-files '*.js'`, 2026-08-21) unless
 it says otherwise.
@@ -104,3 +105,15 @@ In JavaScript it is three forms, and they are not interchangeable:
 (`.claude/workflows/eval-fix.js:12`, `:31`, `:75`, `:223`) and a dashed rule
 carrying the same label in a test file (e.g. `.claude/workflows/tests/eval-fix.test.js:32`). They
 divide a long file into named parts; they are not a substitute for any of the three forms above.
+
+## File and function budget
+
+A production file is at most 400 counted lines, and a function is at most 50 lines, counted as the definitions below say. Each is a ceiling: a file or a function at the number is within budget, and one line more is over.
+
+- A counted line is one physical line of the file, the count scc reports as `Lines`, which counts code, comment and blank lines alike. It is the same count for all six registered languages, so a reader checks it by counting the lines of the file.
+- A function is what rust-code-analysis emits as a function space, and its size is the inclusive span of physical lines from its first line to its last. A lambda or closure counts as part of its enclosing function, as that collector defines it.
+- A test file is a file whose path has a folder named `tests/` at any depth, or whose file name ends in `*.test.js`, `*.test.mjs` or `*.test.cjs`; its content never decides. That covers a product's `tests/unit/<module>.test.js` and this instance's `.claude/workflows/tests/`.
+- A test file is at most 800 counted lines, counted as a production file's are, and a test file at 800 is within its budget. No line of test code counts toward a production file's size.
+- The budget binds every production file of this language in a product KensaiApp manages and in KensaiApp's own tree, its tools, launchers, hooks and scripts. A file of no registered language has no budget: Markdown, YAML, JSON, TOML and a template are not counted.
+
+What a unit and a split are is `developer_standards.md` § *One job, within a budget* and § *Topology and layout*. The `code-quality` step reports these sizes (`quality_gates.md` § *Measured, not gated*). Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget, fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that changes a production file or a test file and leaves it over its budget with no fewer counted lines than at its base. The rule it holds a commit to, and what the base is, are `developer_standards.md` § *One job, within a budget*. A function over its budget fails nothing.

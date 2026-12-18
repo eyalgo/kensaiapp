@@ -1,5 +1,5 @@
 ---
-version: "2.13.0"
+version: "2.16.0"
 ---
 
 # Language packets — the per-language engineering-practice family
@@ -87,12 +87,19 @@ the language-agnostic floor rather than blocking the run. That is a statement ab
 presence** — what a run does when practice has not been written down — and it is unchanged.
 
 **Resolving the chain is not optional, and the record is owed whatever it returns.** Every run that
-writes or reviews code walks these four steps and states in its own output where it landed: the
-language, which step answered, and the packet it opened or the floor it fell to. A run that resolved
-and found no packet has something to say; a run that never looked has nothing to say; **and the two
-must not look the same on disk.** This clause exists because they did — on 2026-08-21 a run read the
-instruction, skipped it, recorded nothing, and broke no rule doing so, because every obligation below
-was conditional on having taken the branch it describes. This one is conditional on nothing.
+writes or reviews code states in its own output where the chain landed: the language, which step
+answered, and the packet opened for it or the floor it fell to. Every run but a developer run gets that
+answer by walking these four steps. A developer run on a card with a `Languages:` line is handed
+step 1's answer by `phase_prompt.py review` and walks no step. A developer run on a card with no such
+line walks the later steps. A developer run that finds a counting saved review
+result takes that result's lines and opens no packet. Each of them states the answer as its own
+record. When a result counts is
+`<CORE>/../skills/developer/.claude/skills/development-implementation/SKILL.md` § *The review saves its
+result*. A run that resolved and found no packet has something to say; a run that never looked has
+nothing to say; **and the two must not look the same on disk.** This clause exists because they did — on
+2026-08-21 a run read the instruction, skipped it, recorded nothing, and broke no rule doing so, because
+every obligation below was conditional on having taken the branch it describes. This one is conditional
+on nothing.
 
 **This inverts what this section used to say** — "the chain exists to find practice when it is there,
 not to require it" — on the owner's ruling of 2026-08-21, and it spends the argument the family was
@@ -124,6 +131,10 @@ project decision files (ADR / NFDR / FDR)   this product's own locked decisions
 Narrowest owner wins. A packet never overrides the product's own records; a packet refines the floor. This chain
 is stated once, here — a packet's own router points at this section and restates none of it.
 
+**One question has a second product-level source: the environment a product's gates run in.** A
+product's project card may name it instead of the decision files, and the two are never both
+used (§ Gate environment defaults). The chain above is unchanged for every other question.
+
 **A packet also outranks the surrounding code's own habits.** Where a packet's answer and the local
 style of the file being edited disagree, the packet wins and the run records that it diverged from the
 file — not the reverse. The chain above ranks owners of a *rule*; this ranks a rule against a *habit*,
@@ -147,7 +158,7 @@ and a recordable one; a rule that cannot be checked is not.
 ## Gate environment defaults
 
 These defaults hold for every language. Each packet's `environment.md` points at this section and
-restates none of it. All of them but the last four are the owner's ruling of 2026-10-14. The last four follow from the owner's direction of 2026-10-23 that every environment a suite runs in installs what the suite needs, and from the owner's call of the same day that a product names its own dependencies on its project card. A packet's own answer picks
+restates none of it. All of them but the third and the last four are the owner's ruling of 2026-10-14. The third states its own origin. The last four follow from the owner's direction of 2026-10-23 that every environment a suite runs in installs what the suite needs, and from the owner's call of the same day that a product names its own dependencies on its project card. A packet's own answer picks
 only its language's guest or image, and states how that one is provisioned and held to CI.
 
 - **The product's CI runner decides the environment.** A product whose CI runs on macOS runs the
@@ -177,6 +188,17 @@ only its language's guest or image, and states how that one is provisioned and h
   (§ Precedence). A product that can use neither the language's guest nor its container says so in
   those files. That covers a CI platform that is neither macOS nor Linux, and a language with no
   default for the product's CI platform. No packet gives either case a default.
+- **A product's project card may instead name one container image for all its gates**, on its
+  `Gate image:` line, written as `<CORE>/templates/project_template.md` states. The image replaces
+  every language's container default, so a product whose languages' defaults differ still runs in
+  one container. For the environment alone it outranks every packet. It is not one of the product's
+  decision files, and every other order § Precedence states stands. A product names its environment
+  in one place only. Where the card names an image and the product's decision files also record an
+  environment, even the same one, `<CORE>/tools/gate_suite.py` uses neither and runs no suite. The
+  image changes no install: each resolved language's container install and the product's
+  dependencies command still run in it before the test command. Its architecture follows the
+  arm64 and amd64 bullet below. The card cannot choose the owner's Mac. The Tech Lead's design of
+  2026-12-15 settled this bullet, at the owner's request of the same day.
 - **A product with no CI runs its gates on the owner's Mac.**
 - **The container runtime is Podman.** On macOS, Podman runs its containers inside a virtual machine
   it manages: "Podman on MacOS and Windows requires a virtual machine"

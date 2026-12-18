@@ -14,7 +14,7 @@ description: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.2.3"
+  version: "2.2.4"
   created: "2026-07-17"
   category: audit
   tags: audit, auditor, fan-out, lenses, skill-hardening
@@ -137,7 +137,7 @@ comparison passes only work if the audits are legible against each other.
 **Commit `audit.md` first.** It is the round's durable record — the baseline the next
 round's comparison passes read, and the asset the escape hatch harvests — so it must
 land in git, never sit uncommitted for the caller to notice and rescue. Stage only
-`audit.md` and commit it through the commit builder (`<CORE>/tools/commit_builder.py`),
+`audit.md` and commit it through the commit builder (`<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`),
 resolving every trailer per `<CORE>/doctrine/governance/commit_format.md`: a
 `kaizen(<skill>):` subject naming the version and verdict, the directional trailer
 against the instance's open station, and `Role: Product` — the judging record is the

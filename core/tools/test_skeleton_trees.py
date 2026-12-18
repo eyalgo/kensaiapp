@@ -50,8 +50,9 @@ WHAT COUNTS AS A PLACEHOLDER-SHAPED TOKEN
       here, with the reason, rather than widening the shape.
     - the project-stamper's tokens `<project>`, `<name>`, `<scope>` — a closed set of three exact
       strings, so no generic and no HTML tag can trip it. They are here because they are the
-      shapes a tree author reaches for by mistake: `skills/interactive-product/.claude/skills/project-stamp/` substitutes
-      them when it stamps a project's **management folder**, and nothing substitutes them here.
+      shapes a tree author reaches for by mistake:
+      `skills/interactive-product/.claude/skills/project-stamp/` substitutes them when it stamps
+      a project's **management folder**, and nothing substitutes them here.
       The two are separate systems that never touch the same files.
     - `{{identifier}}` — residue from the shape the placeholder briefly had on 2026-09-02, and the
       shape a hand-written template reaches for by habit. A Python or Rust format string wanting a
@@ -91,7 +92,7 @@ SUBSTITUTED_TOKEN = "__PROJECT__"
 _SCREAMING = re.compile(r"__([A-Z][A-Z0-9_]*)__")
 # The project-stamper's set, as exact strings rather than a shape.
 _STAMPER_TOKENS = ("<project>", "<name>", "<scope>")
-# `{{identifier}}` — residue from the shape the placeholder briefly had, and nothing substitutes it.
+# `{{identifier}}` — residue from the shape the placeholder briefly had; nothing substitutes it.
 _BRACED = re.compile(r"\{\{([A-Za-z][A-Za-z0-9_]*)\}\}")
 
 
@@ -270,16 +271,38 @@ def _manifest(folder: Path) -> dict:
 
 
 def test_the_rust_and_typescript_harness_tests_say_they_are_scaffolding():
-    rust = (_RUST_CRATE / "src/error.rs").read_text(encoding="utf-8")
+    rust_module = (_RUST_CRATE / "src/error.rs").read_text(encoding="utf-8")
+    rust = (_RUST_CRATE / "src/error/tests.rs").read_text(encoding="utf-8")
     typescript = (_TYPESCRIPT_TREE / "tests/unit/the-harness-runs.test.ts").read_text(
         encoding="utf-8"
     )
 
     assert _SCAFFOLDING in rust
     assert "Delete it once this module has a real test." in rust
-    assert "#[cfg(test)]\nmod tests {" in rust
+    assert "#[cfg(test)]\nmod tests;" in rust_module
+    assert "mod tests {" not in rust_module
+    assert "#[test]" not in rust_module
     assert _SCAFFOLDING in typescript
     assert "Delete it once this product has a real test." in typescript
+
+
+def test_the_rust_harness_comment_and_readme_describe_the_child_file_layout():
+    # CP-2289: the tree's README and the harness test's own comment describe the child file
+    # `<module>/tests.rs`, and neither still places layer 1 inside the module's own file.
+    harness_doc = " ".join(
+        line.removeprefix("//!").strip()
+        for line in (_RUST_CRATE / "src/error/tests.rs").read_text(encoding="utf-8").splitlines()
+        if line.startswith("//!")
+    )
+    readme = " ".join((_RUST_TREE / "README.md").read_text(encoding="utf-8").split())
+
+    assert "the child file `error/tests.rs` beside `error.rs`" in harness_doc
+    assert "`#[cfg(test)] mod tests;`" in harness_doc
+    assert "inside the module's own file" not in harness_doc
+    assert "the child file `<module>/tests.rs` beside the module file" in readme
+    assert "`#[cfg(test)] mod tests;`" in readme
+    assert "inside the module they test" not in readme
+    assert "inside the module's own file" not in readme
 
 
 def test_the_typescript_test_script_and_both_frames_dependencies_are_unchanged():
@@ -339,7 +362,9 @@ def test_the_rust_readme_cites_the_pack_by_section_and_each_quote_sits_under_it(
         "The rules that make that table work": (
             "optional, and inapplicable without a UI. A CLI or a library has no components"
         ),
-        "Layers 6–7 — acceptance-time": "The content of a layer-6 or layer-7 rule is the product's",
+        "Layers 6–7 — acceptance-time": (
+            "The content of a layer-6 or layer-7 rule is the product's"
+        ),
     }
     for heading, quote in cited.items():
         assert f"`testing.md` § *{heading}*" in readme, heading
@@ -360,7 +385,12 @@ def test_the_rust_frame_holds_a_library_crate_and_a_binary_crate():
     root = _manifest(_RUST_TREE)
 
     assert {p.name for p in crates.iterdir() if p.is_dir()} == {"__PROJECT__", "__PROJECT__-app"}
-    assert _files_under(_RUST_CRATE) == {"Cargo.toml", "src/error.rs", "src/lib.rs"}
+    assert _files_under(_RUST_CRATE) == {
+        "Cargo.toml",
+        "src/error.rs",
+        "src/error/tests.rs",
+        "src/lib.rs",
+    }
     assert _files_under(_RUST_APP_CRATE) == {"Cargo.toml", "src/main.rs"}
     assert library["package"]["name"] == "__PROJECT__"
     assert binary["package"]["name"] == "__PROJECT__-app"
@@ -392,6 +422,7 @@ def test_the_rust_frame_places_both_members_from_the_card_and_only_the_library_c
     assert {path for path in placed if path.startswith("crates/")} == {
         "crates/example-product/Cargo.toml",
         "crates/example-product/src/error.rs",
+        "crates/example-product/src/error/tests.rs",
         "crates/example-product/src/lib.rs",
         "crates/example-product-app/Cargo.toml",
         "crates/example-product-app/src/main.rs",
@@ -407,6 +438,7 @@ def test_the_rust_frame_places_both_members_from_the_card_and_only_the_library_c
     assert set(unit_files) == {
         "crates/reader/Cargo.toml",
         "crates/reader/src/error.rs",
+        "crates/reader/src/error/tests.rs",
         "crates/reader/src/lib.rs",
     }
     assert tomllib.loads(unit_files["crates/reader/Cargo.toml"])["package"]["name"] == "reader"

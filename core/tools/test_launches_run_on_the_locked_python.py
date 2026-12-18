@@ -36,7 +36,7 @@ HELPER_PATHSPECS = (
 )
 PYTHON_PATHSPECS = (
     "core/tools/*.py",
-    ":!core/tools/test_*",
+    ":(exclude,glob)core/tools/**/test_*.py",
     "core/mcp/*.py",
 )
 
@@ -124,7 +124,7 @@ def test_without_uv_a_launcher_prints_the_launch_message_and_starts_nothing(
 def test_python_guard_uses_only_the_station_pathspecs():
     assert PYTHON_PATHSPECS == (
         "core/tools/*.py",
-        ":!core/tools/test_*",
+        ":(exclude,glob)core/tools/**/test_*.py",
         "core/mcp/*.py",
     )
 

@@ -12,7 +12,7 @@ stderr naming the missing key(s) when one is not.
 This module never opens the message file for writing — it only ever reads
 it. It presence-checks trailer *keys*; it does not re-implement the trailer
 *format* (values, shape, canonical order), which stays the single
-responsibility of `core/tools/commit_builder.py` and
+responsibility of `core/tools/kensai/domain/commit_builder/message_format.py` and
 `core/doctrine/governance/commit_format.md`.
 
 Required-block trailer set (single home of this fact):
@@ -31,7 +31,7 @@ import subprocess
 import sys
 from typing import Literal
 
-__version__ = "1.0.0"
+__version__ = "1.0.2"
 
 Op = Literal["commit", "merge"]
 
@@ -62,7 +62,7 @@ def _detect_op(message: str = "", cwd: str | None = None) -> Op:
     So the second signal is the message's own `Merge-Authorized:` line. That
     stays inside this module's domain -- it presence-checks trailer keys, and
     this is one -- and it deliberately does **not** read the subject line, whose
-    `merge: ...` shape belongs to `commit_builder.py` rather than to doctrine.
+    `merge: ...` shape belongs to `message_format.py` rather than to doctrine.
     Reading it here would import that module's format, which the docstring above
     says this one does not do.
 
@@ -96,7 +96,8 @@ def _guidance(missing: list[str]) -> str:
     names = ", ".join(missing)
     return (
         f"commit-msg: missing required trailer(s): {names}\n"
-        "Construct the message through core/tools/commit_builder.py, or "
+        "Construct the message through "
+        "core/tools/kensai/entrypoints/commit_builder/commit_builder.py, or "
         "add the trailer(s) by hand per "
         "core/doctrine/governance/commit_format.md.\n"
     )

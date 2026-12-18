@@ -1,12 +1,12 @@
 ---
 name: development-code-integrity
 description: |
-  Senior Engineer-posture skill; halts outside a senior-engineer session or the senior-engineer subagent. Integrity check on freshly-written code — proves the code does what its intent says by making the tests match that intent. It adds the tests that are missing and fixes any test that is wrong (always derived from the spec or the owner's expectations, never read off the implementation), runs them, and — when a test goes red — fixes the code (or the test, where a recorded call finds the test wrong) and makes it green. It holds the code to the product's language guide, the architecture defaults and the testing doctrine. It does not pass code that builds its own collaborators or a unit test that touches a real resource, and it repairs both. Before any of that, it moves new logic the change wrote outside the part that owns it in the product's parts table (docs/SDD.md § 3), in a commit of its own. It always writes a committed `code-integrity-report`, so even a clean pass leaves proof a review happened — for a product in its own repo the code commits land in the product's repo and the report in the change's own. Runs two ways with the same behaviour: as a step in the change pipeline on the code just implemented, and interactively when you point it at a file or a folder. Where the intent leaves a call open, the reviewer makes it — the reading most faithful to the intent — and records it in the report for its owner to confirm; it STOPs only when it cannot go on (no intent to read, interactively no way to tell how to run the tests, a fix or a placement move that would redesign the change, or a `Deferred:` line on the closing marker that is not real), and it never invents scope. In the pipeline it also accepts the developer's declared deferrals — one `Deferred:` line per blocked task — after checking each is real (not right), leaves everything inside a deferred task alone, and reports each line with its four check results.
+  Senior Engineer-posture skill; halts outside a senior-engineer session or the senior-engineer subagent. Integrity check on freshly-written code — proves the code does what its intent says by making the tests match that intent. It adds the tests that are missing and fixes any test that is wrong (always derived from the spec or the owner's expectations, never read off the implementation), runs them, and — when a test goes red — fixes the code (or the test, where a recorded call finds the test wrong) and makes it green. It holds the code to the product's language guide, the architecture defaults and the testing doctrine. It does not pass code that builds its own collaborators or a unit test that touches a real resource, and it repairs both. Before any of that, it moves new logic the change wrote outside the part that owns it in the product's parts table (docs/SDD.md § 3), in a commit of its own, and it splits every touched file over its language's budget and no smaller than at the change's base, in a commit of its own, until each file is within its budget or smaller than at the base. It always writes a committed `code-integrity-report`, so even a clean pass leaves proof a review happened — for a product in its own repo the code commits land in the product's repo and the report in the change's own. Runs two ways with the same behaviour: as a step in the change pipeline on the code just implemented, and interactively when you point it at a file or a folder. Where the intent leaves a call open, the reviewer makes it — the reading most faithful to the intent — and records it in the report for its owner to confirm; it STOPs only when it cannot go on (no intent to read, interactively no way to tell how to run the tests, a fix or a placement move that would redesign the change, or a `Deferred:` line on the closing marker that is not real), and it never invents scope. In the pipeline it also accepts the developer's declared deferrals — one `Deferred:` line per blocked task — after checking each is real (not right), leaves everything inside a deferred task alone, and reports each line with its four check results.
   Use when: verifying that just-implemented code is correct against its intent, checking a file or a folder for integrity, "does this code actually do what it's meant to", or running the code-integrity step of the change pipeline.
   Do not use for: product-correctness sign-off (that is acceptance / QA), redesigning code, or authoring a change spec.
 license: MIT
 metadata:
-  version: "3.0.1"
+  version: "3.6.0"
   category: execution
   risk: safe
 ---
@@ -108,7 +108,7 @@ piece of optional context.
 
 ## The work, in order
 
-Same steps in both modes: Step 0, then Steps 1 to 3. Workflow mode reads the marker's deferrals first (§ *Deferrals*, below).
+Same steps in both modes: Step 0, Step 0b, then Steps 1 to 3. Workflow mode reads the marker's deferrals first (§ *Deferrals*, below).
 
 ### Deferrals — read them, check them, leave them alone (workflow mode)
 
@@ -167,6 +167,83 @@ parts table there is nothing to place against: skip the step and say so in the r
 **Interactive mode.** The step runs when the owner names the product's parts table. It walks the
 target's own logic. Otherwise the report says the step did not run.
 
+### 0b. Split every touched file over its budget
+
+A production file or a test file over its language's budget is shrunk, and finding it and reporting it is not the rule. The
+rule is `<CORE>/doctrine/engineering/languages/developer_standards.md` § *One job, within a budget*, and what a
+unit, a split and a layout change are is the same file's § *One job, within a budget* and § *Topology and
+layout*. How each stage carries the rule out is `<CORE>/doctrine/flow/development_flow.md` § *Every file a
+change touches ends within its budget or smaller than at the change's base*. The numbers, and what one counted
+line is, are the resolved guide's `conventions.md` § *File and function budget*. The step runs after Step 0
+and before Step 1, so Steps 1 to 3 review the code where it will stay, which is Step 0's own reason.
+
+This skill shrinks every production file and every test file the change touched that ends the developer's work
+over its budget and no smaller than at the change's base. A production file's budget is its language's file
+budget, and a test file's is its language's test file budget. A production file shrinks as pieces move out of
+it, and moving one piece out counts as the split. A test file shrinks as a piece moves out of the production
+file it tests, the piece's tests moving with it into that piece's own test file, or as it is split by topic into
+test files of its own, every assertion unchanged. The skill shrinks the file until it is within its budget or
+smaller than at the base, and every file a moved piece or a moved test goes to is within budget and has one job
+stated in one sentence without "and". Where one function alone is longer than its language's file budget, that
+function is split as part of the split: cut it into named helpers in the same part. Finding an over-budget file
+and only reporting it does not meet this rule. A file of no registered language has no budget and is not split.
+
+**Workflow mode.** The touched files are the files the change's diff alters, plus those the run's own commits
+altered. It holds on the full lane and the small lane: a small change has no design and no plan, so this step is
+the seat that acts. A deferred task landed no code (§ *Deferrals*), so it has nothing to split.
+**Interactive mode.** The touched files are those the change the target maps to altered, where it maps to one,
+plus those the run's own commits altered; the rest of a named folder is not swept.
+
+For each such file:
+
+- **Run the tests first**, before any move: the tests that reach the moved code, by their ids (§ *How the tests
+  get run*, under Step 2). Keep which cases are red and which green.
+- **Split it**, by moving at least one piece out. Put each moved piece where
+  `<CORE>/doctrine/engineering/languages/developer_standards.md` § *Topology and layout* sends it. A split of a
+  file not on the queue of unmoved modules meets the five conditions of that section: code moves only among
+  files of one part, no import edge between two parts, no part and no package added or removed, and every name
+  another part imports stays importable from where it is imported today. A split that breaks one of them is a
+  topology change, not a split: STOP (§ *When to STOP*). A piece moved out of a queued module is not judged by
+  them and is never a STOP, and every caller of the piece names its new path in the split's own commit. A
+  touched file over its budget is never handed on as unsplittable because a new file may not sit beside a
+  queued module, because a split would move a launcher out of its folder, or because getting the file within
+  its budget would move a whole embedded program.
+- **Run the same tests again.** Every case is red or green exactly as in the first run. Where no existing test
+  reaches the moved code, the split is still made, and the run uses the card's whole `Test command:` before and
+  after in their place, every case red or green exactly as before; it writes no new test for the split. A test
+  changes only by moving: each moved piece's tests move into the test file that mirrors the piece's new file, in
+  the split's commit, with every assertion unchanged (`<CORE>/doctrine/engineering/testing_doctrine.md`, "A
+  moved piece's tests move with it"). Where any case changes, undo the split and treat it as a
+  redesign (§ *When to STOP*). A test the split alters, or whose subject module it splits, moves to its layer's
+  folder in the same commit, as the resolved guide's `layout.md` says.
+- **Check the branch before the split's commit.** Run both commit checks over the change branch, from the
+  contract's `code_worktree`: `"<CORE>/tools/locked_python.sh"
+  "<CORE>/tools/kensai/entrypoints/check_size_guard.py" --branch <key> --repo "<code_worktree>"`, then the same
+  command with `check_moved_tests.py`. Fix every line either one lists in the split's own commit. A line the
+  split cannot fix without a change that is not a split is a STOP (§ *When to STOP*).
+- Commit the split as one commit, `… — split`, holding the split and nothing else, in the contract's
+  `code_worktree`, before Step 1.
+- **Record each one** in the report's **Split** entry, and count it under **The finding**.
+
+### Asking the architect, for a cycle between parts
+
+**Workflow mode.** When the cycle check fails on an import cycle whose modules lie in two or more parts, the review does not break it. Such a cycle is topology, and a move that breaks it would redesign the change. The review leaves an ask of the architect instead, the way the developer's ask is left. A part is a row of the product's parts table, `docs/SDD.md` § 3, and where the product has none, a unit the design's blast radius lists.
+
+- **The ask is made only on a full-lane change.** A small change, whose `change_request.md` reads `**Lane:** small`, runs no design step, and the chain turns its ask down. On a small change the review makes no ask and treats the cycle as a redesign (§ *When to STOP*).
+- **The ask says why.** Its whole text is its reason, in plain text. The reason names the parts the cycle runs through and each import that closes it: the importing file, the line and the module it imports. The chain turns down an ask with no reason.
+- **Write it at the path this command prints, and at no other**, and leave it uncommitted:
+
+```bash
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/chain_development.py" --architect-ask-place <key> \
+  --instance-root "<the main checkout>" --project <project>
+```
+
+  Given the change worktree in place of the main checkout, the command exits 2 and prints no path. When the command exits non-zero, the review leaves no ask, and it treats the cycle as a redesign (§ *When to STOP*), naming the command's message in the report.
+- **The ask is the run's last act.** Before writing it, commit what the review has: its tests and any placement or split moves, each in the commit its step states. After the ask the run makes no commit. It writes no `code-integrity-report` and no `halt_report.md` in that run. Then end the run.
+- **Ask even after an ask of the architect was accepted on the change.** The chain accepts one ask of the architect on a change. A later ask, from either seat, is turned down and halts the walk, which is how a cycle still there after the architect's pass reaches the owner.
+
+**On the return.** A run is on the return when the change's ask record, `system/logs/chain-architect-<project>-<key>.json` in the main checkout, holds an open ask whose phase is `return` and whose asker is `code-integrity`. That run makes the amended design's moves for the cycle as moves of its own, the way Step 0 makes a placement move. Run the tests that reach the code it moves, by their ids. Make the moves. Run the same tests again, with every case red or green exactly as in the first run. Commit the moves as one commit, `… — cycle`, in the contract's `code_worktree`, before Step 1. Record each move in the report's **Placement** entry, naming the ask's reason. Then the review goes on as usual.
+
 ### 1. Make the tests match the intent
 
 From what the code is *meant* to do, every behaviour in the intent should have a test. On a product with no code there is no test to write; see *How the tests get run* in Step 2.
@@ -197,7 +274,7 @@ and message shape are in **Commit** below.)
 
 **How the tests get run** — find the test command, don't guess it:
 
-- **Workflow mode:** never run the card's whole `Test command:`. The close runs the whole suite once, after this step and the security step (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph), and a red there stops the walk. Run the tests this review adds, fixes or reaches by their ids, with the test runner the card's `Test command:` names — read from `project.md`, the same source `development-implementation` uses — from the product's change worktree root. Where the card names a unit-tier command, you may run that too, as the gate tool's `unit-tier` call prints it (`<CORE>/prompts/gate_suite.md` § *The unit-tier command — what a task runs*). A card reading `Test command: none` is a product with
+- **Workflow mode:** never run the card's whole `Test command:`; the one exception is a Step 0b split that no test reaches, which runs it before and after (CP-2298). The close runs the whole suite once, after this step and the security step (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph), and a red there stops the walk. Run the tests this review adds, fixes or reaches by their ids, with the test runner the card's `Test command:` names — read from `project.md`, the same source `development-implementation` uses — from the product's change worktree root. Where the card names a unit-tier command, you may run that too, as the gate tool's `unit-tier` call prints it (`<CORE>/prompts/gate_suite.md` § *The unit-tier command — what a task runs*). A card reading `Test command: none` is a product with
   no code: there is no suite to run and no test file to write, so prove each claim of the intent by
   the command or reading it names and record each one in the report. On a preserving change those
   claims are the spec's invariants, each re-checked at its after-place by the plan's own checks, in
@@ -231,7 +308,7 @@ and required a note only when a packet was absent, so a review that never resolv
   whether the *test* or the *code* is wrong — **make the call** (§ *Making a call*, below) and carry on:
   correct the test if the call says the test was wrong, fix the code if it says the code was. Only a fix
   that would redesign the change is a STOP (§ *When to STOP*), and a language-packet conflict is not one. A collaborator the code builds itself, or a unit test that touches a real resource, is repaired here (Step 2, *Code that builds its own collaborators*). Any other packet conflict whose only fix is a changed interface is handed on, as § *When to STOP* says. (The red commit stays either way; it is
-  the record of what the test first asserted.)
+  the record of what the test first asserted.) A Step 3 code fix that leaves a touched file over its budget and no smaller than at the change's base is split by the same rule, in a `… — split` commit after the green commit.
 
 ### Making a call
 
@@ -290,7 +367,7 @@ Whatever the outcome, write a committed file named `code-integrity-report.md`. I
 - **What was reviewed** — the file or folder, and the code under it.
 - **The intent it was checked against** — which spec files / owner expectations were the reference.
 - **The tests added or fixed** — each one, and why.
-- **The finding** — bugs found and fixed and misplacements moved, or **no issues** (if nothing was
+- **The finding** — bugs found and fixed, misplacements moved and files split, or **no issues** (if nothing was
   moved, every behaviour already had a correct test and everything passed, say so explicitly).
 - **Calls made** — every question the intent left open that you settled (§ *Making a call*): the
   question, the readings you weighed, the one you took and why, whose document it belongs to (the seat
@@ -301,6 +378,12 @@ Whatever the outcome, write a committed file named `code-integrity-report.md`. I
   part**, and a move that stopped the run as **stopped**, with why. **No new logic**, **no parts table**
   and (interactively) **not run** are the entry's other answers. It is written on every run, so "nothing misplaced" reads
   differently from "never looked".
+- **Split** (Step 0b) — for each file split: its language's budget, its size before the split, the files it became
+  with each one's size and one-sentence job, the split commit, and the tests run before and after the split — the
+  command, and the passed and failed counts of each run — or, where no existing test reaches the moved code, that
+  no existing test reaches the moved code, and the whole-suite runs used in their place. **none** when no touched file needed a split,
+  and (interactively) **not run** where the step did not run, so "nothing to split" reads differently from "never
+  looked". It is written on every run that reviews code.
 - **The language resolution** — the language, which step of the chain answered, and the packet read (with
   its concern files) or the floor fallen to, with `arch_defaults.md` and `testing_doctrine.md` read beside
   it. Recorded on every run, including one that found no packet:
@@ -308,6 +391,8 @@ Whatever the outcome, write a committed file named `code-integrity-report.md`. I
   say, and the two must not look the same on disk.
 
 This runs in **both** modes, so even a clean pass leaves committed proof that a review took place.
+
+A run that leaves an ask of the architect is the one run that writes no report, because it makes no commit after the ask (§ *Asking the architect, for a cycle between parts*).
 
 **Where it lands:**
 
@@ -330,7 +415,7 @@ call (§ *Making a call*):
   does not stop. Any other packet conflict whose only fix is a changed interface does not stop the review
   either. The review hands it on as a *packet departure* entry in the change folder's
   `deferred_decisions.md` — or finds one an earlier stage already wrote — commits that file with the
-  report, names it in the report, and goes on with the rest of the review;
+  report, names it in the report, and goes on with the rest of the review. An import cycle between parts is not this case in workflow mode on a full-lane change. The review asks the architect (§ *Asking the architect, for a cycle between parts*). Nor is a queued module's split (Step 0b) this case;
 - a `Deferred:` line on the closing marker is **not real** — it fails one of the four checks in
   § *Deferrals*. The report declares `Integrity: stopped` and names the deferral and the failed check.
   No new `Integrity:` value exists for it.
@@ -362,7 +447,7 @@ Commit the report through the shared builder — read `<CORE>/doctrine/governanc
 - **Interactive mode** — commit on the current branch.
 
 **A Step 0 move adds one commit, `… — placement`, ahead of every row below**, and the rows are
-otherwise unchanged.
+otherwise unchanged. A Step 0b split adds one commit, `… — split`, after it and ahead of every row below too; a Step 3 code fix that leaves a touched file over its budget and no smaller than at the change's base adds one after the green commit.
 
 **Two commits on the red path, one on a clean pass, each plus Step 0's placement commit when it moved
 anything — never fold the failing tests and the code fix into a

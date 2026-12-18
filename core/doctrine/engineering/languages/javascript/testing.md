@@ -1,5 +1,5 @@
 ---
-version: "2.0.0"
+version: "2.1.0"
 ---
 
 # JavaScript — testing
@@ -73,7 +73,7 @@ layer-6 tool, and each names the one its other layers already install — this o
 Vitest for TypeScript, and for shell a pytest walking every file on disk. TypeScript held the opposite
 position until that date, on the grounds that a rule's boundaries are the product's design rather than
 the language's; the grounds are true and the conclusion was not, because what the rule *says* is the
-product's and what *runs* it is the language's.
+product's and what *runs* it is the language's. That answer does not cover the cycle rule, whose tool is madge (§ *The cycle rule (layer 6)*).
 
 **Where the rule itself lives.** The *content* of a layer-6 rule — which module may import which — is
 the product's, in `docs/nfdr.md` § 1.2, and the entry there names this layer in its `verified by:`
@@ -121,3 +121,16 @@ Reach for the fallback only where the file cannot be compiled at all.
 **Neither technique may test a copy of the logic.** Both read the real on-disk file, and
 `ad-hoc-flow.test.js:7-8` at `a01eb180` states why: "a standalone copy of the predicates would be a copy the
 workflow never executes."
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). The required architecture test checks the rule for every unit of two or more modules (`testing_doctrine.md` § *The required architecture test*). In JavaScript the rule's words mean what follows.
+
+- **A unit** is an npm package: the folder holding `package.json`, with every file below it that no deeper `package.json` holds. A file under no `package.json` belongs to the unit of the folder that holds it.
+- **A module** is a production file with a `.js`, `.mjs` or `.cjs` extension that another file can import. A Workflow script is not a module, because its runner executes it and nothing imports it (§ *Testing a file that is not an importable module*). A test file is not a module, and its imports are no edges.
+- **One import edge** is an `import`, an `export … from`, a literal `import()` or a literal `require()` that names another module of the unit.
+- **A unit's public items** are the names the package's entry exports. The entry is the module that `package.json`'s `exports` names, else the one its `main` names, else `index.js`.
+- **The cycle command is madge**, `madge --circular --extensions js,mjs,cjs <unit>`. It exits `1` and prints each cycle when one exists. madge is pinned in the product's dev dependencies.
+- **It runs within the `Test command:`** as a layer-6 `node:test` case, which runs madge as a child process and fails on that exit.
+
+**madge is the required tool for the cycle rule, not one standing option among others.** A product whose `docs/nfdr.md` § 9 already names dependency-cruiser holds the rule as dependency-cruiser's `no-circular` rule instead.

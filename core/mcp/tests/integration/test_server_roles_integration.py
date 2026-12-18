@@ -24,6 +24,7 @@ from server_test_support import (
     LISTED_READING_TOOLS,
     PM_MOVES,
     REPO_ROOT,
+    SEED_ITEMS_COMMAND,
     SERVER_SOURCES,
     STAMP,
 )
@@ -47,6 +48,7 @@ def _listing(
         diagnostics=io.StringIO(),
         launcher=tmp_path / "launcher.sh",
         launchers_folder=tmp_path / "launchers",
+        seed_items_command=SEED_ITEMS_COMMAND,
         skills_root=skills_root,
         working_directory=None,
         role=role,

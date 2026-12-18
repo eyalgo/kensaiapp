@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from unittest.mock import call, create_autospec
 
 _HOOKS = Path(__file__).resolve().parent
 _HOST = _HOOKS.parents[1]
@@ -92,11 +93,15 @@ def _payload(transcript="/tmp/t.jsonl") -> bytes:
     return json.dumps({"tool_name": "Bash", "transcript_path": str(transcript)}).encode()
 
 
-def _run(stdin, *, cap, gateway, run_child=None, prefix="/usr/prefix", home=None, extra_env=None):
+def _run(
+    stdin, *, cap, gateway, run_child=None, prefix="/usr/prefix", home=None, extra_env=None,
+    record_cap=None,
+):
     environ = {"PATH": "/bin"}
     if cap is not None:
         environ[_CAP_VARIABLE] = cap
     environ.update(extra_env or {})
+    wiring = {} if record_cap is None else {"record_cap": record_cap}
     context_cap.run(
         stdin,
         environ,
@@ -104,6 +109,7 @@ def _run(stdin, *, cap, gateway, run_child=None, prefix="/usr/prefix", home=None
         run_child=run_child or RecordingChild(),
         prefix=prefix,
         home=home or Path("/nonexistent-home"),
+        **wiring,
     )
 
 
@@ -341,3 +347,70 @@ def test_settings_registers_the_hook_on_bash_post_tool_use():
         for hook in entry["hooks"]
     ]
     assert any("context_cap.py" in command for command in commands)
+
+
+_LEDGER_VARIABLE = "KENSAIAPP_PHASE_LEDGER"
+
+
+def _cap_ledger(error=None):
+    """A checked mock of the collaborator that adds the cap-fired line to a ledger."""
+    return create_autospec(context_cap._record_cap_in_ledger, side_effect=error)
+
+
+def test_over_the_cap_the_ledger_gets_a_cap_line(capsys):
+    ledger = _cap_ledger()
+
+    _run(
+        _payload(), cap="1000", gateway=FakeGateway(FakeTelemetry(size=1001)),
+        extra_env={_LEDGER_VARIABLE: "/runs/a.phases.jsonl"}, record_cap=ledger,
+    )
+
+    assert ledger.mock_calls == [call("/runs/a.phases.jsonl")]
+    assert "paused after task" in json.loads(capsys.readouterr().out)[
+        "hookSpecificOutput"
+    ]["additionalContext"]
+
+
+def test_under_the_cap_nothing_is_appended(capsys):
+    ledger = _cap_ledger()
+
+    _run(
+        _payload(), cap="1000", gateway=FakeGateway(FakeTelemetry(size=1000)),
+        extra_env={_LEDGER_VARIABLE: "/runs/a.phases.jsonl"}, record_cap=ledger,
+    )
+
+    assert ledger.mock_calls == []
+    _assert_silent(capsys)
+
+
+def test_with_no_ledger_nothing_is_appended(capsys):
+    ledger = _cap_ledger()
+
+    _run(
+        _payload(), cap="1000", gateway=FakeGateway(FakeTelemetry(size=1001)),
+        record_cap=ledger,
+    )
+
+    assert ledger.mock_calls == []
+    assert "paused after task" in capsys.readouterr().out
+
+
+def test_a_failing_append_keeps_the_notice(capsys):
+    ledger = _cap_ledger(error=OSError("disk full"))
+
+    _run(
+        _payload(), cap="1000", gateway=FakeGateway(FakeTelemetry(size=1001)),
+        extra_env={_LEDGER_VARIABLE: "/runs/a.phases.jsonl"}, record_cap=ledger,
+    )
+
+    assert ledger.mock_calls == [call("/runs/a.phases.jsonl")]
+    assert "paused after task" in capsys.readouterr().out
+
+
+def test_the_real_collaborator_appends_one_cap_fired_line(tmp_path):
+    ledger = tmp_path / "run.phases.jsonl"
+
+    context_cap._record_cap_in_ledger(str(ledger))
+
+    lines = ledger.read_text(encoding="utf-8").splitlines()
+    assert [json.loads(line)["event"] for line in lines] == ["cap-fired"]

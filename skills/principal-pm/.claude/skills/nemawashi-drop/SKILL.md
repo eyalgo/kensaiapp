@@ -21,7 +21,7 @@ description: |
   this", "rule this one out", "this seed is superseded for good", "nemawashi-drop".
 license: MIT
 metadata:
-  version: "3.11.0"
+  version: "3.11.1"
   category: journey
   risk: safe
   created: "2026-09-04"
@@ -219,7 +219,7 @@ Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and om
 bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "<instance root>" commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "<instance root>" commit \
   --staged "<seed>" "<nema>/drop/<slug>.md" \
   [--add system/contexts/CONTEXT_PPM.md] \
   --subject "drop: nemawashi/<slug> → drop/" \

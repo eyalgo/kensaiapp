@@ -4,19 +4,16 @@ Each class names its methods and holds no logic. `adapters.py` answers each one 
 and the module that needs one is handed an instance of it: `instance_root.py` the marks of an
 instance root, `journey_reading.py` the journey's files, `change_step_reading.py` and
 `walk_states_reading.py` a walk's state file, `refine_reports_reading.py` the journey's files and
-the process that runs git, `journey_moves.py` the skills' launcher declarations and the process
-that runs the skill launcher, `owner_launchers.py` the process that runs the owner's launchers,
-and `skill_serving.py` the files of the skills it serves. The process port is the same in all three, and each is handed an instance of its own. This module
-imports nothing that reaches the machine.
+the process that runs git, `journey_moves.py` the skills' launcher declarations, and
+`skill_serving.py` the files of the skills it serves. The process that runs a program is not a port
+of this module: its contract is declared in `domain/journey/launcher_call.py`, because its
+signature carries that module's `LauncherEnding`. This module imports nothing that reaches the
+machine.
 """
 
 from __future__ import annotations
 
 from pathlib import Path
-from typing import TYPE_CHECKING
-
-if TYPE_CHECKING:
-    from kensai_mcp.domain.journey.launcher_call import LauncherEnding
 
 
 class InstanceRootMarks:
@@ -57,14 +54,6 @@ class LauncherDeclarations:
 
     def read(self, skill: str) -> str | None:
         """The text of the skill's launcher.md, or None when no one skill folder holds one."""
-        raise NotImplementedError
-
-
-class LauncherProcess:
-    """The port that runs one program and reports how it ended."""
-
-    def run(self, argv: tuple[str, ...], cwd: Path) -> LauncherEnding:
-        """Start `argv[0]` in `cwd` and return when that program exits, whatever it left running."""
         raise NotImplementedError
 
 

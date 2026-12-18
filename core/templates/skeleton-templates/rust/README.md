@@ -51,7 +51,8 @@ Windows forbids `<` and `>` in a filename, so `crates/<project>/` could not be c
 | `.gitignore` | ignores the one directory Cargo itself produces | `layout.md:28` — "`target/` build output, ignored and never committed" |
 | `crates/__PROJECT__/Cargo.toml` | the library crate's manifest, depending on `thiserror` | `layout.md:88` — "Workspace members live under `crates/`, one directory per member" |
 | `crates/__PROJECT__/src/lib.rs` | declares the crate's module(s) and public surface, no implementation | `layout.md:57` — "`src/lib.rs` declares the crate's modules and states its public surface, and holds no implementation" |
-| `crates/__PROJECT__/src/error.rs` | the single named base error type | `arch_defaults.md:63-68` (product-level rule) + `errors_logging.md:29,34-41` (Rust spelling) — below |
+| `crates/__PROJECT__/src/error.rs` | the single named base error type, and the `#[cfg(test)] mod tests;` declaration of its layer-1 child file | `arch_defaults.md:63-68` (product-level rule) + `errors_logging.md:29,34-41` (Rust spelling) — below |
+| `crates/__PROJECT__/src/error/tests.rs` | the harness test, the one passing layer-1 test, in the child file `error.rs` declares | `testing.md` § *The rules that make that table work*, "Layer 1 lives in a child file beside the module and may reach private items" |
 | `crates/__PROJECT__-app/Cargo.toml` | the binary crate's manifest, depending on the library crate by path and on `anyhow` | `layout.md` § *Logic lives in a library crate, and the binary is thin* + `testing.md` § *Layers 1–5 — code-time*, "The crate is what separates layer 5 from the rest" |
 | `crates/__PROJECT__-app/src/main.rs` | the composition root | `arch_defaults.md:53-55` (product-level rule) + `layout.md:50-51` (Rust spelling) — below |
 
@@ -166,8 +167,8 @@ gives it a language spelling, that spelling is used rather than one this run inv
   tree does not know whether the product publishes one.
 - **`tests/` directory** — `testing.md`'s layers 2 and 3 live in the library crate's `tests/` beside
   its `src/`, and layer 5 in the binary crate's `tests/` (`testing.md`'s own table), but every file there is named for a specific area, use case or flow the
-  product has not written yet. `layer 1` unit tests already have their home, `#[cfg(test)] mod tests`
-  inside the module they test, which is where the first one lands once `src/` holds real logic.
+  product has not written yet. `layer 1` unit tests already have their home, the child file `<module>/tests.rs`
+  beside the module file, declared from it as `#[cfg(test)] mod tests;`, which is where the first one lands once `src/` holds real logic.
 
 ## Naming, once more code exists
 

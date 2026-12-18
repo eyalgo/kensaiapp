@@ -50,9 +50,11 @@ WHAT IT DOES, IN ORDER
        result through `commit_builder.py` as the satellite's own genesis commit.
 
 WHAT IT NEVER TOUCHES
-    `core/tools/link_satellite.py`, `core/tools/commit_builder.py`, `skills/interactive-product/.claude/skills/project-stamp/**`,
-    and `core/templates/**` — all reused exactly as they are; this script calls them, never
-    reimplements them. It never creates a local `core/` in the satellite, and it never overwrites a
+    `core/tools/link_satellite.py`,
+    `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`,
+    `skills/interactive-product/.claude/skills/project-stamp/**`, and `core/templates/**` — all
+    reused exactly as they are; this script calls them, never reimplements them. It never creates
+    a local `core/` in the satellite, and it never overwrites a
     real file already sitting at a path it would write (Task 8 — re-runnable, so an interrupted run
     is a resume, not a redo).
 
@@ -97,7 +99,6 @@ import argparse
 import datetime
 import json
 import os
-import re
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -105,9 +106,12 @@ from pathlib import Path
 
 import link_satellite
 import skill_path
+# The metadata strip moved out to shrink this file; both names stay importable from here.
+from kensai.domain.template_metadata import _HTML_COMMENT_RE, _strip_template_metadata
+from kensai.entrypoints.commit_builder.program_path import builder_program
 from typing import Callable
 
-__version__ = "1.14.1"
+__version__ = "1.14.2"
 
 SKILLS_MODES = ("consumer", "producer")
 
@@ -600,19 +604,6 @@ def _stamp_instance_files(plan: SpawnPlan, report: Report, templates: Path, *, c
 # Task 4 — stamp the role layer
 # --------------------------------------------------------------------------------------------
 
-_HTML_COMMENT_RE = re.compile(r"<!--.*?-->", re.DOTALL)
-
-
-def _strip_template_metadata(body: str) -> str:
-    """Strip every leading HTML comment block (template metadata — the line-4 convention every
-    core template follows) and normalize the blank-line runs their removal leaves behind. The
-    stamped file carries none of this — only the content a reader of the instance should see."""
-    body = _HTML_COMMENT_RE.sub("", body)
-    body = body.lstrip("\n")
-    body = re.sub(r"\n{3,}", "\n\n", body)
-    return body
-
-
 def _split_frontmatter(text: str) -> str:
     """Return the body after a template's `---\\nversion: ...\\n---\\n` frontmatter block."""
     parts = text.split("---", 2)
@@ -872,7 +863,7 @@ def _derive_add_paths(plan: SpawnPlan, report: Report, link_report: link_satelli
 def _commit_satellite(
     plan: SpawnPlan, report: Report, link_report: link_satellite.Report, *, co_authored_by: str
 ) -> None:
-    builder = Path(__file__).resolve().parent / "commit_builder.py"
+    builder = Path(builder_program(str(Path(__file__).resolve().parents[1])))
     add_paths = _derive_add_paths(plan, report, link_report)
     subject = f"spawn-satellite: create {plan.name} as a shared-core satellite of {plan.host.name}"
     body_lines = [f"Skills mode: {plan.skills_mode}."]

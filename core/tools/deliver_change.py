@@ -21,8 +21,13 @@ from pathlib import Path
 from typing import Any
 
 import development_path
+# The porcelain pieces moved out to shrink this file; each name stays importable from here.
+from kensai.domain.porcelain_entries import (
+    Cause, Entry, _collides, _describe, parse_entries, refusing_entries,
+)
+from kensai.entrypoints.commit_builder.program_path import builder_program
 
-__version__ = "1.3.0"
+__version__ = "1.3.1"
 
 
 class Role(str, Enum):
@@ -243,56 +248,6 @@ def _require(condition: bool, cause: str) -> None:
 
 def _strings(value: Any) -> bool:
     return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
-
-
-class Cause(str, Enum):
-    STAGED = "staged"
-    COLLISION = "collides with a path the merge writes"
-
-
-@dataclass(frozen=True)
-class Entry:
-    """One porcelain record: its two status columns, its path and a rename/copy source."""
-    status: str
-    path: str
-    source: str | None = None
-
-
-def parse_entries(raw: str) -> list[Entry]:
-    """Read `git status --porcelain=v1 -z` records from unstripped output."""
-    fields = raw.split("\0")
-    entries, index = [], 0
-    while index < len(fields) and fields[index]:
-        record = fields[index]
-        status, path = record[:2], record[3:]
-        index += 1
-        source = None
-        if "R" in status or "C" in status:
-            source = fields[index]
-            index += 1
-        entries.append(Entry(status, path, source))
-    return entries
-
-
-def _collides(first: str, second: str) -> bool:
-    return first == second or first.startswith(second + "/") or second.startswith(first + "/")
-
-
-def refusing_entries(entries: list[Entry], merge_paths: set[str]) -> list[tuple[Entry, Cause]]:
-    """The entries a primary checkout may not hold: staged, or colliding with a merge path."""
-    refusing = []
-    for entry in entries:
-        if entry.status[0] not in " ?":
-            refusing.append((entry, Cause.STAGED))
-        elif any(_collides(path, written) for path in (entry.path, entry.source) if path
-                 for written in merge_paths):
-            refusing.append((entry, Cause.COLLISION))
-    return refusing
-
-
-def _describe(entry: Entry, cause: Cause) -> str:
-    name = f"{entry.source} -> {entry.path}" if entry.source else entry.path
-    return f"`{name}` ({cause.value})"
 
 
 def blocking_hook(events: list[dict[str, Any]]) -> str | None:
@@ -647,7 +602,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--contract", required=True)
     parser.add_argument("--merges", required=True)
     parser.add_argument("--seal-action", required=True)
-    parser.add_argument("--builder", default=str(Path(__file__).with_name("commit_builder.py")))
+    parser.add_argument("--builder",
+                        default=builder_program(str(Path(__file__).resolve().parents[1])))
     args = parser.parse_args(argv)
     input_paths = tuple(Path(path).resolve() for path in
                         (args.contract, args.merges, args.seal_action))

@@ -4,7 +4,7 @@
 project's `journey/` doesn't already hold — the current change from the PM's view (scope / FDR-fit /
 product-fit). **One item**, not a log and not a journey mirror. It sits **below** the two PM loader layers
 (`<CORE>/roles/loaders/pm_global.md` + `system/loaders/pm.md`) as a project-scoped read. Kept fresh by the
-change lifecycle — `tobiishi-open` overwrites it when a change opens, `tobiishi-seal` marks it done (flips
+change lifecycle — `tobiishi-open` overwrites it when a change opens (`ad-hoc-plan`, when one was opened by hand), `tobiishi-seal` marks it done (flips
 its status to `Sealed`, retaining the content) — **not** hand-edited. The **only** per-role context setup stamps: no other role is stamped one. `project-stamp`
 stamps this into each project's `contexts/CONTEXT_PM.md`.*
 

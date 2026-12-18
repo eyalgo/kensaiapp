@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # pin_run.sh — the shared launcher entry
+# Version: 1.6.2 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.6.1 — a product-card launch passes its exemption whatever the argument order
 # Version: 1.6.0 — the Behave starter runs on its own locked uv setup
 # Version: 1.5.0 — the installed starter is committed — the Behave check commits the starter it installs
@@ -303,8 +304,8 @@ _pin_launch_project() {
       esac
       ;;
     product-card)
-      # The launcher's own parse: it refuses a word that begins `-` and overwrites an empty one,
-      # so the project is the first word left, wherever it stands among the flags.
+      # The launcher's own parse: it refuses a word that begins `-` and an empty one, so the
+      # project is the first bare word, wherever it stands among the flags.
       while [ "$#" -gt 0 ]; do
         case "$1" in
           ""|-*) shift ;;
@@ -528,11 +529,7 @@ pin_start_checks() {
   return 0
 }
 
-# What both public entries do once the pin is decided: `<mode> <core_dir> <script path> <the
-# launch's own arguments>`. The list runs here and not inside `_pin_enter_as`, because the re-exec
-# is an `exec` — code after the call runs once per launch. After a definition launch that names a
-# project passes the list, the marker `KENSAIAPP_DEFINITION_RUN` carries that project to the two
-# launches it starts.
+# Run the checks once after pinning, then pass the definition project to its child launches.
 _pin_enter_and_check() {
   local mode="$1"
   local core_dir="$2"

@@ -1,5 +1,5 @@
 ---
-version: "1.7.1"
+version: "2.0.4"
 ---
 
 # Shell — testing
@@ -26,24 +26,25 @@ and `_launcher` appended in three cases). The nine bash files under `core/tools/
 (`test_detach_watcher.py`, `test_detach_process_watcher.py`, `test_detached_run.py`,
 `test_run_telemetry.py`, `test_pin_run.py`, `test_launch_audit.py`, `test_launch_apply_packet.py`,
 `test_launch_fix_author.py`, `test_locked_python.py`). The git hook shims share one,
-`core/tools/test_githooks.py`.
+`core/tools/tests/e2e/test_githooks.py`.
 
-**The git hook shims are tested as git runs them.** `core/tools/test_githooks.py` commits in a
+**The git hook shims are tested as git runs them.** `core/tools/tests/e2e/test_githooks.py` commits in a
 scratch repository with no `pyproject.toml` whose `core.hooksPath` is the host's `core/githooks`,
 with a `python3` that only exits 1 first on `PATH`. A well-formed commit lands, and a commit the
 checkers refuse is refused with the checker's own message, not the stub's exit. Its merge cases run
-`core/tools/commit_builder.py merge` through the real shims, with and without `--bump`, or git's own
+`core/tools/kensai/entrypoints/commit_builder/commit_builder.py merge` through the real shims, with and without `--bump`, or git's own
 `git merge --no-ff` where a case reads what a refused merge leaves behind, and a merge the queue's
 checker refuses leaves `main` where it was. That covers each shim's self-location,
 `core="$(cd "$(dirname "$0")/.." && pwd)"`, its run through `core/tools/locked_python.sh` (an
 `exec` in `commit-msg`; in `pre-commit` and `pre-merge-commit`, one line for each checker and no
 `exec`), and that no shim reaches the machine's `python3`. The Python checkers the shims run
-keep their own suites (`core/tools/test_verify_commit_msg.py`,
+keep their own suites (`core/tools/tests/integration/test_verify_commit_msg.py`,
 `core/tools/test_written_forward.py`), and `.claude/tests/test_resolve_core_githooks.py` still tests
 the wiring of `core.hooksPath` against stub hook files.
 
-**Where the file goes and what it is called is `kensaiapp_structure.md`'s**, not this file's:
-§ Owner-run launcher folder fixes both, and states the reason the generic name is banned — "pytest
+**Where the file goes is `python/layout.md` § *Two trees*'s**, because every suite here is a Python
+file. **What it is called is `kensaiapp_structure.md`'s**: § Owner-run launcher folder fixes the
+name, and states the reason the generic name is banned — "pytest
 imports test modules by basename, so a second `test_launcher.py` anywhere under `core/launchers/`
 aborts the whole run with `import file mismatch` before a single test executes".
 
@@ -68,8 +69,8 @@ no domain behind it, so the ladder collapses toward its ends.
 
 | Layer | For a shell file here |
 |---|---|
-| 1 — Unit | A function in a **sourced library**, exercised through a wrapper (§ Technique 2). `core/tools/test_detach_watcher.py` is the whole of it — no other shell file has a function worth isolating. |
-| 2 — Integration | Not distinct here. A shell script's "cross-boundary flow" *is* running it, which is layer 5. |
+| 1 — Unit | None on this host. A function of a sourced library is exercised by starting bash, a real process. |
+| 2 — Integration | A function in a **sourced library**, exercised through a wrapper (§ Technique 2). `core/tools/test_detach_watcher.py` is the whole of it — no other shell file has a function worth isolating. Real processes belong to layer 2 (`testing_doctrine.md` § *A unit test hands its unit fakes and touches nothing real*). |
 | 3 — Application | Not applicable. There is no use case to enter inside the entry point, because the entry point is the whole program. |
 | 4 — UI | Not applicable. `testing_doctrine.md` states the exemption: "A CLI or a library has no components." |
 | 5 — End-to-End | **Where nearly every shell test sits** — the real script, run through its real entry point, with the outside world stubbed (§ Technique 1). |
@@ -84,9 +85,9 @@ held to the rule the day it lands and nobody has to remember to add it here." It
 the one file it deliberately exempts and why — a layer-6 rule that fires on correct code is the failure
 `languages/README.md` § Audit describes.
 
-`testing_doctrine.md` § *A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit* gives a test at layer 2 or 5 no deadline but the suite's one hang limit, set once for the whole suite. The one runner of this host's own shell suites is pytest, and the tests that stand for layer 2 are layer 5's, so the hang limit below covers both layers. The hang limit is the `timeout` setting of the `pytest-timeout` plugin, which is installed apart from pytest (https://github.com/pytest-dev/pytest-timeout). This instance's shell suites take that setting from the `timeout` line of `core/pytest.ini`.
+`testing_doctrine.md` § *A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit* gives a test at layer 2 or 5 no deadline but the suite's one hang limit, set once for the whole suite. The one runner of this host's own shell suites is pytest, and it runs the tests of both layers, so the hang limit below covers both. The hang limit is the `timeout` setting of the `pytest-timeout` plugin, which is installed apart from pytest (https://github.com/pytest-dev/pytest-timeout). This instance's shell suites take that setting from the `timeout` line of `core/pytest.ini`.
 
-Tier folders: on this host, none of the three tiers follows the folders. Layer 1, the suite of a sourced library, sits flat beside that library in `core/tools/`, as `core/tools/test_detach_watcher.py` does. Layer 2 is not distinct here, as the table above says, and the tests that stand for it are layer 5's, filed where layer 5's are, so they do not follow `tests/integration/` either. Layer 5, each launcher's suite, sits beside its launcher as `core/launchers/<identity>/test_<identity>.py`, and a tool's suite sits in `core/tools/`. The reason is the one this file gives under "Where the file goes and what it is called is `kensaiapp_structure.md`'s": `kensaiapp_structure.md` § *Owner-run launcher folder* fixes where a test file goes.
+Tier folders: all three tiers follow the folders, under the `tests/` folder of the code root that holds the script (`python/layout.md` § *Two trees*): a sourced library's suite in `tests/integration/`, a launcher's or a tool's suite in `tests/e2e/`, and a property over every shell file in `tests/architecture/`. A suite still beside its script moves there as that section says.
 
 ## Technique 1 — run the real script in a fixture instance
 
@@ -109,7 +110,7 @@ and runs the script itself:
   in this suite already runs against the real `core/tools/detach_watcher.sh` at its real relative
   depth".
 - **A backgrounded step is polled, not slept on.** The watcher is detached with `&`, so the fixture
-  retries reading its log — "A watcher that was started records once it runs, so its record is waited for with no deadline of this file's own — the suite's per-test timeout bounds it." (`core/launchers/launch-skill-evals/test_launch_skill_evals.py`)
+  retries reading its log — "A watcher that was started records once it runs, so its record is waited for with no deadline of this file's own — the suite's per-test timeout bounds it." (`core/launchers/tests/e2e/test_launch_skill_evals.py`)
 
 ## Technique 2 — source the library and call one function
 
@@ -128,9 +129,9 @@ Its suite states the shape and why it is that shape: the wrapper is "the same 's
 
 **Shell has no mock library in the sense of `testing_doctrine.md` § Below end-to-end, a test's double is the language's checked library mock, so its double is a hand-written fake.** A shell function declares no parameters, so there is no interface for a library to build a checked mock from. The hand-written fake is the case the doctrine allows where a language has no mock library.
 
-**In a layer-1 test, a collaborator is faked with a shell function, never with a stub on `PATH`.** The wrapper defines a function that records the argv it was handed, and sets the override variable the library reads to that function's name before the call, so the fake runs inside the same bash as the subject. A stub on `PATH`, as Technique 1 uses, is a real process: a layer-5 test may start one and a layer-1 test may not (`testing_doctrine.md` § A unit test hands its unit fakes and touches nothing real). On this reading the bash that runs the wrapper is the subject's own interpreter rather than a collaborator, so starting it does not break that rule. This idiom is the packet author's call, 2026-11-04.
+**In a layer-1 test, a collaborator is faked with a shell function, never with a stub on `PATH`.** The wrapper defines a function that records the argv it was handed, and sets the override variable the library reads to that function's name before the call, so the fake runs inside the same bash as the subject. A stub on `PATH`, as Technique 1 uses, is a real process: a layer-5 test may start one and a layer-1 test may not (`testing_doctrine.md` § A unit test hands its unit fakes and touches nothing real). This idiom is the packet author's call, 2026-11-04.
 
-**A shell port has no contract suite, so its fake is not verified**, by the no-layer-2 clause of `testing_doctrine.md` § A fake is verified against its port's contract: a shell file has no layer 2, by the table above. The fake is the recording function the library's wrapper defines, the one place that port's fake is written; nothing compares it with the real program, since the layer-5 tests stub the outside world too, so review alone holds it. **Shell has no unit-tier sandbox:** nothing refuses a real process inside a bash a test starts.
+**A shell port's fake is not verified, because no contract suite checks it.** A product's shell has no layer 2 (§ *A product's shell has a unit tier of its own* states layers 1 and 5), so the no-layer-2 clause of `testing_doctrine.md` § A fake is verified against its port's contract covers it. This host's sourced-library suite is layer 2, and no contract suite is written for the fake it defines (2026-12-09). The fake is the recording function the library's wrapper defines, the one place that port's fake is written; nothing compares it with the real program, since the layer-5 tests stub the outside world too, so review alone holds it. **Shell has no unit-tier sandbox:** nothing refuses a real process inside a bash a test starts.
 Can bash's own tooling make a unit-tier guard, one that refuses a real resource in a unit test while it runs? The answer is yes. Bash's restricted mode, turned on with `set -r` once the wrapper has sourced the library and set `PATH` to an empty folder, refuses a command named with a slash and refuses output redirection, and it keeps `PATH` from being changed, so it refuses a real process and every file write, a write inside the test's temporary folder included (https://www.gnu.org/software/bash/manual/html_node/The-Restricted-Shell.html). Restricted mode cannot refuse a network connection, because an input redirection from `/dev/tcp/<host>/<port>` still connects, and it cannot refuse a read of the clock through `$SECONDS` (measured 2026-11-24 on GNU bash 3.2.57, where a command named with a slash and an output redirection were each refused with "restricted:", and the input redirection made the connection attempt).
 
 ## Rules that hold across both
@@ -193,3 +194,14 @@ the real launcher placed:
 the frame carries no manifest, lockfile or install step (`toolchain.md` § There is no build system and
 no package manager). The runner and the tests run on bash 3.2, the ceiling `toolchain.md` § The
 runtime is bash 3.2, and that is a ceiling rather than a floor states.
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). The required architecture test checks the rule for every unit of two or more modules (`testing_doctrine.md` § *The required architecture test*). In Shell the rule's words mean what follows.
+
+- **A unit** is every `.sh` file under one product root that is not a test file. Shell draws no package boundary between files, so a product's shell is one unit.
+- **A module** is each such file.
+- **One import edge** is a `source` or `.` line whose operand resolves without running the script. The operand is a literal path, read against the script's own folder, or a literal after `$(dirname "$0")`, `$(dirname "${BASH_SOURCE[0]}")` or `${BASH_SOURCE[0]%/*}`, or after a variable the script sets once to such a path. A variable is read from the line that sets it, through `$(cd "<path>" && pwd)`, `${NAME:-<path>}` and `${NAME%/<folder>/*}`, so `<CORE>`, set as `${SCRIPT_DIR%/launchers/*}` or `$(cd "$SCRIPT_DIR/.." && pwd)`, resolves. A `source` line the check cannot resolve fails the check, naming the file and the line, because an edge the check cannot see is a cycle it cannot rule out.
+- **A unit's public items** are the functions a module defines whose names do not start with `_`.
+- **The cycle command is a small script** in the product's `tests/architecture/`, because no existing tool checks shell files for a `source` cycle. ShellCheck's `-x` follows a `source` into the file it names, and its manual names no cycle check. shellmetrics reads no `source` line. The script lists the edges and hands them to `tsort`. It fails when `tsort` reports a cycle on its standard error. It reads standard error and not the exit status, because BSD `tsort` exits `0` after reporting a cycle and GNU `tsort` exits `1`. It catches a file that sources itself before `tsort` runs, because `tsort` reads a pair that names one file twice as a single node.
+- **It runs within the `Test command:`**, through the run command that § *The run command* states.

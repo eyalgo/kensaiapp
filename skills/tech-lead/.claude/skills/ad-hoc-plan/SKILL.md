@@ -21,7 +21,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.4.2"
+  version: "2.6.0"
   created: "2026-09-11"
   category: planning
   tags: tobiishi, tl_instruction, change_design, change_spec, tech-lead, development
@@ -47,6 +47,7 @@ the request — or, unattended, the request alone. What leaves, committed on the
 | `change_design.md` | **stub** — § *The stub design* | `development-implementation` `prompts/review.md` Step 1b, which cross-checks the instruction against it |
 | `tl_instruction.md` | **full** — planned by the body `development-plan` follows (Step 6) | `development-implementation`, as its primary contract |
 | `ad_hoc_plan_report.md` | `templates/report.md` — § *The run's report*; on a stop, committed on `main` instead | the owner, or whoever comes to the change next |
+| `system/projects/<project>/contexts/CONTEXT_PM.md` | its `## Current change — PM view` item names this change, `**Status:** Open` — Step 7, *The PM context* | `tobiishi-seal`, which flips that one `Open` to `Sealed` and halts when it finds none |
 
 **This file owns the run, not the plan.** How a `tl_instruction.md` is planned and written — the
 review, its header, its layout, its task shapes and their exact `#### Implement` markers, its review
@@ -277,12 +278,15 @@ missing:** keep every section the template has, and write each as briefly as the
 - the header, `Category` and `Behaviour` copied verbatim from the spec, and the `Publishes text:` line on
   the line after `Behaviour:`, **decided by this run** from the spec: `yes — <the places the words live>`
   when the change puts text in front of a person to read, `no` otherwise, and always `no` for a
-  `Behaviour: preserving` change (the rule is `development-design`'s Step 6). The chain reads its first
+  `Behaviour: preserving` change (the rule is `development-design`'s `prompts/design.md` § *Step 6 — Write change_design.md*). The chain reads its first
   word, which must be exactly `yes` or `no`. On a product with code, the `Language resolution:` line
-  follows it, resolved as `development-design`'s Pre-flight says — the plan header carries the same
+  follows it, resolved as `development-design`'s `prompts/design.md` § *Pre-flight* says — the plan header carries the same
   value — and on a product with no code the line is omitted. Below them in the header:
   `**Planned by:** ad-hoc-plan — stub design; development-design did not run on this change.`;
-- §1–§5 (§3 omitted when one module is affected, as the template says);
+- §1–§5 (§3 omitted when one module is affected, as the template says),
+  with the **Files inside each part** table of §2 filled: every file the change creates or touches, its path,
+  its one job and its budget, because a task may target only a file this table names or an earlier split task creates
+  (`../development-plan/prompts/plan.md` Step 3, *Name the files, and split first*);
 - `## Records this change makes false` — always, its zero form naming what was read.
 
 ### Step 6 — Plan
@@ -305,20 +309,35 @@ Before committing, read the spec and design as the stages after this one will:
 
 A miss here is this run's own output, so fix it in place and check again.
 
+#### The PM context
+
+A change opened by hand has not had the write `tobiishi-open` makes beside its request: the project's
+`contexts/CONTEXT_PM.md` still describes the change before it, and `tobiishi-seal` halts at the very
+end of the walk when that file's `## Current change — PM view` item carries no `**Status:** Open`.
+So read `$WORKTREE/system/projects/<project>/contexts/CONTEXT_PM.md`:
+
+- **The item names `<key>` and carries `**Status:** Open`** — `tobiishi-open` placed the change, and the
+  file is left as it is.
+- **Otherwise** — overwrite the item for this change exactly as `tobiishi-open`'s *Also overwrite the PM
+  context* says: one item, replaced in place, `**Status:** Open`, then what the change is (naming
+  `<key>`), its scope boundary and its FDR fit, written from the Request, the brief and Step 3's
+  decision. A file that is absent is created from `<CORE>/templates/context_template.md` first. Step 8's
+  commit carries it.
+
 Then write `ad_hoc_plan_report.md` in the change folder under `$WORKTREE` (§ *The run's report*), so
 Step 8's commit carries it.
 
 ### Step 8 — Commit
 
 One commit on the change branch, by `../development-plan/prompts/plan.md` Step 4, with `--add` naming the three
-files and `ad_hoc_plan_report.md` by **repo-relative** path; `--skill ad-hoc-plan`;
+files, `ad_hoc_plan_report.md` and, when Step 7 rewrote it, `CONTEXT_PM.md`, by **repo-relative** path; `--skill ad-hoc-plan`;
 `--reasoning-effort`; a
 subject of `tech-lead: <key> — ad-hoc plan (spec, design, instruction, report)`; and the directional
 `<CORE>/doctrine/governance/commit_via_builder.md` item 6 resolves for a project artifact. Never hand-write `git commit` or a trailer.
 
 ### Step 9 — Close
 
-Report the key, the worktree, the three files and the report by path, and name the next move. **Do not run it**
+Report the key, the worktree, the three files and the report by path, say whether the PM context was rewritten, and name the next move. **Do not run it**
 — running the pipeline is the owner's call, as it is after `tobiishi-open`.
 
 The next move is the chain, with no entry argument and no key:
@@ -397,5 +416,6 @@ item 4 until the owner removes the branch and its worktrees.
 - **The change arc is on the branch.** Every file is written under `$WORKTREE` and committed with
   `git -C "$WORKTREE"`, never on `main` — the session's brief and a stop's report excepted.
 - **Existing skills are read, never edited.** This skill writes three files and a report in one
-  change folder, and in a session the brief beside them, and touches nothing else.
+  change folder, in a session the brief beside them, and the project's PM context when it does not
+  name this change as open, and touches nothing else.
 - **The pipeline is the owner's to run.** Report the launcher command; do not run it.

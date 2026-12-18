@@ -4,7 +4,7 @@
 
 <p align="center">
 <img alt="Runs on Claude Code" src="https://img.shields.io/badge/runs%20on-Claude%20Code-d97757?style=flat-square">
-<img alt="Version 0.7.1" src="https://img.shields.io/badge/version-0.7.1-2da44e?style=flat-square">
+<img alt="Version 0.8.0" src="https://img.shields.io/badge/version-0.8.0-2da44e?style=flat-square">
 <img alt="Runs through uv" src="https://img.shields.io/badge/runs%20through-uv-de5fe9?style=flat-square">
 <img alt="Python 3.14, which uv installs" src="https://img.shields.io/badge/python-3.14%20via%20uv-3776ab?style=flat-square">
 <img alt="Licence: MIT" src="https://img.shields.io/badge/licence-MIT-0969da?style=flat-square">
@@ -114,6 +114,9 @@ and merged into `main`.
   machine for a Mac or Swift product, as the product's own CI calls for.
 - **An integrity report.** The senior engineer adds the tests nobody wrote, fixes the code where a
   correct test fails, and states pass or fail.
+- **A code-quality report, and small files.** A program measures each file's size, each function's
+  complexity and the code's duplication. Every file a change touches ends within its budget, 400
+  lines for code and 800 for tests, or smaller than it was.
 - **A security scan.** The product's dependency audit, and three scanners: `osv-scanner` for
   dependencies, Semgrep for code and `gitleaks` for secrets. It fixes what its rules allow and
   reports the rest to the PM.
@@ -263,6 +266,11 @@ Claude Code, with some gaps.
 
 A product with no CI needs neither Podman nor Tart: its tests run on your Mac. Without the one a
 product needs, its walk stops before any test runs and says what is missing.
+
+**For a walk's code-quality step**, five analyzers at exact versions: scc, Lizard, jscpd,
+rust-code-analysis and ShellCheck. The setup script offers scc and ShellCheck and names the install of
+the other three, and without one the walk stops at that step.
+[What it needs first](about/how-to.md#what-it-needs-first) gives their versions.
 
 **Optional:** the security step's three scanners, Node, which KensaiApp's own tests and a
 JavaScript or TypeScript product's tests run, the [journey server](#the-journey-server-mcp), and
@@ -597,11 +605,13 @@ KensaiApp is young, and honest about it. Here is what to expect.
 
 ### Currently working on
 
-- **Audit-grade security evidence.** Every change already leaves a security report, and a register
-  now lists those reports under the NIST SSDF (SP 800-218) controls they are evidence of. Next: a
-  check that did not run withholds only that check, what a report leaves for the PM gets a recorded
-  decision, findings outside a change's own lines get a baseline, and a product whose NFDR names no
-  threat is on record as owing one.
+- **A developer run that spends less.** The developer already takes each task with only the parts of
+  the design and the spec it cites. Next: it is handed a task's part only when it reaches that task,
+  and never the same part twice in one run.
+- **KensaiApp's own code within its budgets.** Its long files are being split into the layers, change
+  by change, until every one keeps to the budget it holds a product to.
+- **An index of findings.** A local tool that reads what the audits and reviews found, and will show
+  related findings and the ones that recur. It joins a release once it works.
 
 ### Docs
 

@@ -2,6 +2,7 @@
 #
 # launch-apply-packet.sh — deterministic, pollution-proof launcher for a fix-packet apply.
 #
+# Version: 1.10.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.9.1 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.9.0 — launchers run on the locked Python
 # Version: 1.8.2 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -109,10 +110,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=/dev/null
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root launch-apply-packet "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 # NOTIFIER carries no host-global default — a core tool must not hard-code a machine-local
 # notifier path (kensaiapp_structure.md § core/tools); it comes from KENSAIAPP_NOTIFIER (or the
@@ -140,6 +140,7 @@ for arg in "${@:2}"; do
   case "$arg" in
     --dry-run)    dry_run=1 ;;
     --keep-awake) keep_awake=1 ;;
+    *)            die "$(pin_argument_refusal "$arg")" ;;
   esac
 done
 [ -n "$packet_arg" ] || die "usage: launch-apply-packet.sh <packet-path> [--dry-run] [--keep-awake]"

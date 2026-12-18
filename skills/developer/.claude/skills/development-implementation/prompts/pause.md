@@ -1,5 +1,5 @@
 ---
-version: "1.0.1"
+version: "1.1.0"
 ---
 
 # Pause — the context cap
@@ -14,6 +14,12 @@ version: "1.0.1"
 2. The pause commit, its read-back, the tree check and the end, which are items 2–4: `SKILL.md` § *Commit forms*, *The pause commit*.
 
 The chain reads `<N>` off the pause commit and relaunches the rest (the batch-scope rule in `prompts/resume.md`). A relaunch that pauses again makes another pause commit, with its own `<N>`, which must be a later task than the last pause named: a relaunch that lands no task before it pauses halts the walk.
+
+## Closing commit text
+
+What follows is the part of the closing commit's form that this phase uses. The closing commit itself is made at the close.
+
+<!-- closing commit text -->
 
 ## Critical Rules
 

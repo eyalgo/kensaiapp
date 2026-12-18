@@ -44,6 +44,10 @@ TWO SEAMS IN ONE MODULE
     the same snapshot. Acquisition has no environment policy, and nothing about a snapshot is kept
     between asks.
 
+    A product may instead name one container for all its gates on its card's `Gate image:` line
+    (written as `<CORE>/templates/project_template.md` states). It is read from the same card as
+    the command, and where a decision also records an environment, neither is used.
+
     A refusal is a value with no execution target, never a fallback to another environment, and the
     owner's Mac is returned in exactly three cases: the product has no CI, the product's own
     decision files choose it, or the owner asked. The ask is `--owners-mac`, or
@@ -81,11 +85,20 @@ from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 import empty_home
+from kensai.domain.gate_environment_decision import (
+    CARD_COMMENT,
+    CardImage,
+    InvalidCardImage,
+    RecordConflict,
+    RecordDecision,
+    card_value,
+    read_card_image,
+    read_current_decision,
+)
+from kensai.domain.gate_environment_types import Architecture, OverrideKind
+from kensai.domain.language_registry import PACKET_ROOT, REGISTRY_FILE, registry_extensions
 
-__version__ = "3.3.0"
-
-PACKET_ROOT = Path("doctrine") / "engineering" / "languages"
-REGISTRY_FILE = PACKET_ROOT / "README.md"
+__version__ = "3.4.1"
 
 PLATFORM_MACOS = "macos"
 PLATFORM_LINUX = "linux"
@@ -104,11 +117,6 @@ class EnvironmentKind(str, Enum):
     MACOS_GUEST = "macos-guest"
     CONTAINER = "container"
     OWNERS_MAC = "owners-mac"
-
-
-class Architecture(str, Enum):
-    ARM64 = "arm64"
-    AMD64 = "amd64"
 
 
 class OwnersMacCause(str, Enum):
@@ -131,19 +139,13 @@ class RefusalCase(str, Enum):
     UNREADABLE_CI = "g"
     NO_GUEST_DEFAULT = "h"
     CONFLICTING_DECISIONS = "i"
+    CARD_AND_DECISIONS = "j"
 
 
 class CiKind(str, Enum):
     NONE = "none"
     READABLE = "readable"
     UNREADABLE = "unreadable"
-
-
-class OverrideKind(str, Enum):
-    MACOS_GUEST = "macos-guest"
-    CONTAINER = "container"
-    OWNERS_MAC = "owners-mac"
-    NEITHER = "neither"
 
 
 # --- source-backed findings -----------------------------------------------------------------------
@@ -180,6 +182,8 @@ class Override:
     tag: str | None
     architecture: Architecture | None
     failed: tuple[Source, ...]
+    # The file a supplied decision quotes; `None` for the record's own entry.
+    supplied_file: str | None = field(default=None, compare=False)
 
 
 @dataclass(frozen=True)
@@ -367,6 +371,7 @@ class GateRequest:
     guest_tools: tuple[GuestTool, ...] = ()
     conflicting_decisions: bool = False
     installs: tuple[LanguageInstall, ...] = ()
+    card_image: CardImage | InvalidCardImage | None = None
 
 
 @dataclass(frozen=True)
@@ -409,28 +414,11 @@ class Refused:
     candidate_images: tuple[tuple[str, str, str], ...] = ()
     image: str | None = None
     failed_sources: tuple[Source, ...] = field(default=())
+    tag: str | None = None
+    decision_file: str | None = None
 
 
 # --- language resolution (languages/README.md § The resolution chain) ------------------------
-
-
-def registry_extensions(readme_text: str) -> dict[str, str]:
-    """Extension -> packet folder, read off the registry table of `languages/README.md` — the
-    registry's own table and no other: the concern table below it has the same row shape."""
-    extensions: dict[str, str] = {}
-    in_registry = False
-    for line in readme_text.splitlines():
-        if line.startswith("## "):
-            in_registry = "registry" in line.lower()
-            continue
-        if not in_registry or not line.startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) < 3 or cells[0] == "Language" or set(cells[1]) <= {"-", " "}:
-            continue
-        for extension in cells[2].split(","):
-            extensions[extension.strip().strip("`")] = cells[1]
-    return extensions
 
 
 def resolve_languages(*, declared: list[str] | None, invoked: list[str] | None,
@@ -606,11 +594,12 @@ def _override(raw: object, checker: _Checker) -> Override | None:
         raise InputError("decisions.override.environment must be macos-guest, container, "
                          "owners-mac or neither") from None
     architecture = found.get("architecture")
+    quoted = _source(found.get("source"), "decisions.override.source")
     return Override(
         kind=kind, image=_text(found.get("image"), "decisions.override.image"),
         tag=_text(found.get("tag"), "decisions.override.tag"),
         architecture=Architecture(architecture) if architecture else None,
-        failed=checker.failed(_source(found.get("source"), "decisions.override.source")))
+        failed=checker.failed(quoted), supplied_file=quoted.file)
 
 
 def _amd64(raw: object, checker: _Checker) -> Amd64Ask | None:
@@ -659,7 +648,8 @@ def map_run_folder(shares: tuple[Share, ...], run_folder: str) -> str | None:
 
 def parse_request(raw: dict | None, *, files, product_checkout: Path, language_root: Path,
                   core_root: Path, project: str,
-                  guest_job, record: DecisionRecord | None = None) -> GateRequest:
+                  guest_job, record: DecisionRecord | None = None,
+                  card_text: str = "") -> GateRequest:
     """The sourced input as findings, every quoted source re-opened where it must be. An absent
     input is a request with no CI evidence — which resolves only for the owner's ask. A source is
     re-opened from `product_checkout`, the repository's root, where CI lives; languages are
@@ -668,7 +658,9 @@ def parse_request(raw: dict | None, *, files, product_checkout: Path, language_r
     `record` is the committed decision snapshot prepared for this ask. An environment entry in it
     is the product's decision: it replaces the input's `decisions.override` before that override is
     validated, and its quote is re-opened in the snapshot. Every other source keeps its root. With
-    no record, or a record holding no entry, the input's own override stands."""
+    no record, or a record holding no entry, the input's own override stands.
+
+    `card_text` is the card the caller selected, whose `Gate image:` line is read as it stands."""
     checker = _Checker(files, product_checkout, core_root, record)
     raw = _mapping(raw, "input")
     chosen = _mapping(raw.get("languages"), "languages")
@@ -697,7 +689,8 @@ def parse_request(raw: dict | None, *, files, product_checkout: Path, language_r
         guest=guest_job.guest(),
         guest_tools=tuple(tool for tool in named if tool is not None),
         conflicting_decisions=isinstance(current, RecordConflict),
-        installs=tuple(language_install(language, text) for language, text in packets.items()))
+        installs=tuple(language_install(language, text) for language, text in packets.items()),
+        card_image=read_card_image(card_text))
 
 
 # --- resolution (CP-615 to CP-620), pure ----------------------------------------------------------
@@ -745,6 +738,14 @@ def _container(request: GateRequest, image: str, tag: str,
                            failed_sources=request.amd64.failed)
         architecture = Architecture.AMD64 if request.amd64 is not None else Architecture.ARM64
     return Resolved(EnvironmentKind.CONTAINER, image, tag, architecture, None)
+
+
+def _resolve_card(request: GateRequest, card: CardImage) -> Resolved | Refused:
+    """The card's one container, unless a decision also names an environment."""
+    if request.override is None and not request.conflicting_decisions:
+        return _container(request, card.image, card.tag, None)
+    return _refuse(request, RefusalCase.CARD_AND_DECISIONS, image=card.image, tag=card.tag,
+                   decision_file=request.override.supplied_file if request.override else None)
 
 
 def _resolve_linux(request: GateRequest) -> Resolved | ResolvedMatrix | Refused:
@@ -832,6 +833,10 @@ def resolve_environment(request: GateRequest, *,
         return Resolved(EnvironmentKind.OWNERS_MAC, None, None, None, OwnersMacCause.NO_CI)
     if ci.kind is CiKind.UNREADABLE or not ci.runners or ci.failed:
         return _refuse(request, RefusalCase.UNREADABLE_CI, failed_sources=ci.failed)
+    if isinstance(request.card_image, InvalidCardImage):
+        raise InputError(request.card_image.message(request.project))
+    if request.card_image is not None:
+        return _resolve_card(request, request.card_image)
     if request.conflicting_decisions:
         return _refuse(request, RefusalCase.CONFLICTING_DECISIONS)
     if request.override is not None:
@@ -871,8 +876,12 @@ ERROR_STATUS = 2
 NO_SUITE_CARD = "no suite"
 
 CLOSING_LINE = "The test command was not run, on the owner's Mac or anywhere else."
-OVERRIDE_WAY = ("To run it, record an override in the product's decision files, or have the owner "
-                "ask for the owner's Mac.")
+OVERRIDE_WAY = ("To run it, record one environment for the product: a container image on its "
+                "project card's `Gate image:` line, or an override in its decision files, never "
+                "both. Or have the owner ask for the owner's Mac.")
+CARD_WAY = ("To run it, name the environment in one place only: remove the `Gate image:` line "
+            "from the project card, or remove the environment the product's decision files "
+            "record. Or have the owner ask for the owner's Mac.")
 RUNNER_WAY = ("To run it, read the runner from the product's CI configuration and supply it with "
               "its source, or have the owner ask for the owner's Mac.")
 NO_OVERRIDE = "and the product's decision files record no override"
@@ -885,7 +894,6 @@ CONFLICT_WAY = ("To run it, change the environment entries in § 8 of the produc
 _CARD_LINE = re.compile(r"^\s*\**Test command:\**\s*(.*)$")
 _CARD_DEPENDENCIES = re.compile(r"^\s*\**Dependencies command:\**\s*(.*)$")
 _CARD_UNIT_TIER = re.compile(r"^\s*\**Unit-tier command:\**\s*(.*)$")
-_CARD_COMMENT = re.compile(r"\s*<!--.*?(?:-->|$)")
 
 
 class GateError(Exception):
@@ -908,7 +916,7 @@ class ExecutableMissing(Exception):
         self.name = name
 
 
-# --- the product's committed decision: acquisition, then interpretation ---------------------------
+# --- the product's committed decision: acquisition, and its override --------------------------------
 
 NFDR_FILE = PurePosixPath("docs") / "nfdr.md"
 MAIN_REF = "refs/heads/main"
@@ -938,22 +946,6 @@ class DecisionRecord:
     def as_json(self) -> dict:
         return {"repository": self.repository, "file": self.file, "revision": self.revision,
                 "text": self.text}
-
-
-@dataclass(frozen=True)
-class RecordDecision:
-    """The environment an entry in the record names, and the entry's own text as its quote."""
-
-    environment: OverrideKind
-    image: str | None
-    tag: str | None
-    architecture: Architecture | None
-    quote: str
-
-
-@dataclass(frozen=True)
-class RecordConflict:
-    """The record's entries differ: none of them is the decision."""
 
 
 def decision_location(paths: dict) -> tuple[str, str]:
@@ -1027,104 +1019,6 @@ class GitRecordReader:
             return blob.stdout.decode("utf-8")
         except UnicodeDecodeError as error:
             raise RecordReadFailure(f"{path} is not UTF-8 text: {error}") from None
-
-
-_FIELD_SPAN = re.compile(r"`([^`\n]+)`")
-_FIELD = re.compile(r"^(environment|image|tag|architecture):\s*(\S.*)$")
-_HEADING_LINE = re.compile(r"^(#{1,6})\s+(\S.*)$")
-_SECTION_EIGHT = re.compile(r"^8\.?(?:\s.*)?$")
-_LIST_ITEM = re.compile(r"^\s*(?:[-*+]|\d{1,9}[.)])\s+")
-_FENCE = re.compile(r"^\s*(`{3,}|~{3,})")
-_ENVIRONMENTS = {kind.value for kind in OverrideKind}
-_ARCHITECTURES = {architecture.value for architecture in Architecture}
-
-
-def _section_eight_items(text: str) -> list[str]:
-    """Every list item of the section whose heading is numbered 8, each as its own lines (wrapped
-    lines and subsections included), joined as the file holds them. The section runs to the next
-    heading of the same level or a higher one. A fenced block is skipped whole."""
-    items: list[str] = []
-    current: list[str] | None = None
-    in_section, level, fence = False, 0, None
-
-    def close() -> None:
-        nonlocal current
-        if current:
-            items.append("\n".join(current).rstrip())
-        current = None
-
-    for line in text.split("\n"):
-        opening = _FENCE.match(line)
-        if fence is not None:
-            if opening and opening.group(1)[0] == fence:
-                fence = None
-            continue
-        if opening:
-            close()
-            fence = opening.group(1)[0]
-            continue
-        heading = _HEADING_LINE.match(line)
-        if heading:
-            close()
-            if in_section and len(heading.group(1)) <= level:
-                in_section = False
-            if not in_section and _SECTION_EIGHT.match(heading.group(2).strip()):
-                in_section, level = True, len(heading.group(1))
-            continue
-        if not in_section:
-            continue
-        if _LIST_ITEM.match(line):
-            close()
-            current = [line]
-        elif current is not None:
-            if line.strip() and not line[:1].isspace() and not current[-1].strip():
-                close()
-            else:
-                current.append(line)
-    close()
-    return items
-
-
-def _entry_fields(item: str) -> dict[str, list[str]] | None:
-    """The distinct values each field of the item's inline-code spans gives, in order, or `None`
-    when the item names no environment this tool knows."""
-    given: dict[str, list[str]] = {}
-    for span in _FIELD_SPAN.findall(item):
-        found = _FIELD.match(span.strip())
-        if not found:
-            continue
-        name, value = found.group(1), found.group(2).strip()
-        if (name == "environment" and value not in _ENVIRONMENTS) \
-                or (name == "architecture" and value not in _ARCHITECTURES):
-            continue
-        if value not in given.setdefault(name, []):
-            given[name].append(value)
-    return given if "environment" in given else None
-
-
-def read_current_decision(text: str | None) -> RecordDecision | RecordConflict | None:
-    """The environment decision the record's § 8 makes. Entries are compared by what each supplies
-    (environment, image, tag, architecture), before any default: equal tuples are one decision,
-    and any difference — across entries or inside one — picks none. `None` is no entry at all,
-    which is also what an absent file gives."""
-    if text is None:
-        return None
-    entries: list[tuple[tuple, str]] = []
-    for item in _section_eight_items(text):
-        given = _entry_fields(item)
-        if given is None:
-            continue
-        if any(len(values) > 1 for values in given.values()):
-            return RecordConflict()
-        entries.append((tuple((given.get(name) or [None])[0]
-                              for name in ("environment", "image", "tag", "architecture")), item))
-    if not entries:
-        return None
-    if len({fields for fields, _item in entries}) > 1:
-        return RecordConflict()
-    (environment, image, tag, architecture), quote = entries[0]
-    return RecordDecision(OverrideKind(environment), image, tag,
-                          Architecture(architecture) if architecture else None, quote)
 
 
 def _record_override(decision: RecordDecision, record: DecisionRecord,
@@ -1310,10 +1204,7 @@ def read_card_command(card_text: str) -> str | None:
         found = _CARD_LINE.match(line)
         if not found:
             continue
-        value = _CARD_COMMENT.sub("", found.group(1)).strip()
-        if len(value) > 1 and value.startswith("`") and value.endswith("`") \
-                and "`" not in value[1:-1]:
-            value = value[1:-1].strip()
+        value = card_value(found.group(1))
         return value or None
     return None
 
@@ -1339,10 +1230,7 @@ def _read_optional_command(card_text: str, label: re.Pattern[str]) -> str | None
         found = label.match(line)
         if not found:
             continue
-        value = _CARD_COMMENT.sub("", found.group(1)).strip()
-        if len(value) > 1 and value.startswith("`") and value.endswith("`") \
-                and "`" not in value[1:-1]:
-            value = value[1:-1].strip()
+        value = card_value(found.group(1))
         return None if not value or value.lower() == "none" else value
     return None
 
@@ -1385,6 +1273,13 @@ def refusal_case_text(refused: Refused, *, failed_override_source: Source | None
     of the refusal on standard error. `failed_override_source` is the already checked source of a
     recorded override that did not hold up; only the refusal for that cause is given it."""
     case = refused.case
+    if case is RefusalCase.CARD_AND_DECISIONS:
+        named = f"the project card names the gate image {refused.image}:{refused.tag} and "
+        if refused.decision_file is None:
+            return (f"{named}§ 8 of the product's docs/nfdr.md on its main branch also names an "
+                    "environment for its gates, so none of them is used")
+        return (f"{named}the product's decision files also name an environment for its gates, "
+                f"in {refused.decision_file}, so none of them is used")
     if case is RefusalCase.OTHER_PLATFORM:
         return f"the product's CI runs on a platform other than macOS or Linux, {NO_OVERRIDE}"
     if case is RefusalCase.NO_CONTAINER_DEFAULT and not refused.languages_without_default:
@@ -1437,6 +1332,8 @@ def refusal_lines(refused: Refused, *, case_text: str | None = None) -> list[str
         lines.append(RUNNER_WAY)
     elif refused.case is RefusalCase.CONFLICTING_DECISIONS:
         lines.append(CONFLICT_WAY)
+    elif refused.case is RefusalCase.CARD_AND_DECISIONS:
+        lines.append(CARD_WAY)
     else:
         lines.append(OVERRIDE_WAY)
     lines.append(CLOSING_LINE)
@@ -2385,7 +2282,7 @@ def _run_card_command(*, paths: dict, card: str, command: str, project: str,
     request = parse_request(
         inputs, files=host.files, product_checkout=Path(paths["product_worktree"]),
         language_root=product_tree(paths), core_root=host.core_root, project=project,
-        record=record, guest_job=host.guest_job)
+        record=record, guest_job=host.guest_job, card_text="" if owners_ask else card)
     resolved = resolve_environment(request, owners_ask=owners_ask)
     if isinstance(resolved, Refused):
         case_text = refusal_case_text(
@@ -2515,7 +2412,7 @@ def _card_product_path(card_text: str) -> str | None:
     for line in card_text.splitlines():
         found = _CARD_PRODUCT_PATH.match(line)
         if found:
-            return _CARD_COMMENT.sub("", found.group(1)).strip().strip("`") or None
+            return CARD_COMMENT.sub("", found.group(1)).strip().strip("`") or None
     return None
 
 
@@ -2616,9 +2513,9 @@ def _classify(request: GateRequest,
 
 
 def _command_for_ask(files, context: CheckContext, *, worktree: str, project: str,
-                     key: str) -> str:
-    """The card's test command, once the context is known to be for this ask: the one place the
-    check and the `record` command hold the prepared context to the card."""
+                     key: str) -> tuple[str, str]:
+    """The card's test command and the card's text, once the context is known to be for this ask:
+    the one place the check and the `record` command hold the prepared context to the card."""
     _validate_context(context, worktree=worktree, project=project, key=key)
     card = files.read_text(Path(worktree) / PROJECT_CARD / project / "project.md")
     command = read_card_command(card) if card is not None else None
@@ -2630,7 +2527,7 @@ def _command_for_ask(files, context: CheckContext, *, worktree: str, project: st
     if named is not None and named != given:
         raise GateError(f"the paths file {context.paths_file} gives the product path {given}, "
                         f"but the project card names {named}")
-    return command
+    return command, card
 
 
 def check_gate(*, worktree: str, project: str, key: str, inputs: object, context: CheckContext,
@@ -2638,7 +2535,8 @@ def check_gate(*, worktree: str, project: str, key: str, inputs: object, context
     """What `run` would decide for the same evidence without the owner's ask, as one line on
     `out`. Starts no process and writes no file: it holds `files` to read, and the path contract
     and tracked list arrive in `context`."""
-    command = _command_for_ask(files, context, worktree=worktree, project=project, key=key)
+    command, card = _command_for_ask(files, context, worktree=worktree, project=project,
+                                     key=key)
     if command.strip().lower() == "none":
         answer, detail = CheckAnswer.RESOLVES, NO_SUITE_DETAIL
     else:
@@ -2649,7 +2547,7 @@ def check_gate(*, worktree: str, project: str, key: str, inputs: object, context
             inputs, files=_SnapshotFiles(files, context.tracked_files),
             product_checkout=Path(paths["product_worktree"]), language_root=product_tree(paths),
             core_root=core_root, project=project, record=context.decision_record,
-            guest_job=guest_job)
+            guest_job=guest_job, card_text=card)
         answer, detail = _classify(request, resolve_environment(request, owners_ask=False))
     _declare(out, f"{answer.value} {DASH} {detail}")
     return CheckResult(answer, detail, 0 if answer is CheckAnswer.RESOLVES else REFUSAL_STATUS)

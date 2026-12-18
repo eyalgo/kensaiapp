@@ -4,6 +4,9 @@
 # deterministically, from its project card and, where the product has one, its SDD. No AI runs
 # here.
 #
+# Version: 2.7.1 — the commit builder moves to the entrypoints layer
+# Version: 2.7.0 — apply one rule for instance-root and refuse stray launcher arguments
+# Version: 2.6.0 — code-quality measurement for every supported language
 # Version: 2.5.1 — The product skeleton launcher's header now says only what its refusals do
 # Version: 2.5.0 — the product skeleton refuses a Rust crate unit at the product root and a unit cell ending in a dot segment, and writes nothing
 # Version: 2.4.0 — the product skeleton refuses a Rust binary crate unit at the product root and writes nothing
@@ -50,7 +53,7 @@
 #   It is a copier: it reads the project's card and, where the product has one, its settled SDD,
 #   copies the language trees `core/templates/skeleton-templates/` already carries, materializes
 #   each unit the SDD's § 3 names according to its Language and Kind, commits that through
-#   `<CORE>/tools/commit_builder.py`, and exits. A pre-units SDD retains the original
+#   `<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`, and exits. A pre-units SDD retains the original
 #   one-directory-per-part behavior. A product with no SDD gets its language frames from the card
 #   alone, and no part directory. No `claude`, no `--agent`, no `--permission-mode`, no prompt, and
 #   therefore no completion watcher and no `--keep-awake` — the commit is the one thing it does that
@@ -244,13 +247,10 @@ pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
 TEMPLATES_ROOT="${LAUNCH_PRODUCT_SKELETON_TEMPLATES_ROOT:-$CORE_DIR/templates/skeleton-templates}"
 GIT="${LAUNCH_PRODUCT_SKELETON_GIT:-git}"
 
-# --- resolve the instance root (the caller's cwd) and cd there ----------------------
-#   The instance is the caller's cwd; --instance-root overrides. The card this launcher reads
-#   (system/projects/<project>/project.md) is always resolved against THIS root, never CORE_DIR.
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+# Project cards resolve under the instance root selected by pin_instance_root.
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root product-skeleton "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 die() { echo "product-skeleton: $*" >&2; exit 1; }
 
@@ -362,6 +362,10 @@ from kensai.domain.skeleton_plan import (
     UnitKind,
     legacy_crate_tree,
     union_rule_text,
+)
+from kensai.domain.skeleton_unit_paths import (
+    ends_in_dot_segment,
+    is_rust_unit_at_the_root,
 )
 
 
@@ -659,30 +663,6 @@ def is_bare_relative_path(path: str) -> bool:
     """True when path is one bare value relative to the product root: it matches LIVES_IN_RE and
     no segment of it is a parent reference. The one rule for Lives in, Language roots and units."""
     return bool(LIVES_IN_RE.fullmatch(path)) and ".." not in path.split("/")
-
-
-# The language, lowercased as its tree is looked up, whose tree makes the product root's manifest
-# a virtual one, so that no crate can be placed there.
-VIRTUAL_ROOT_MANIFEST_LANGUAGE = "rust"
-
-
-# Not `normpath`, which turns "" into "." and would also fold a `.` segment inside a deeper path.
-def is_product_root(unit: str) -> bool:
-    """True when a unit path, its leading and trailing `/` already dropped, names the product root:
-    it is empty or every segment of it is `.`."""
-    return not unit or set(unit.split("/")) == {"."}
-
-
-def is_rust_unit_at_the_root(unit: str, language: str) -> bool:
-    """True when a unit of this language, at this normalized path, sits where the language's tree
-    puts a virtual manifest, so that no crate can be placed there."""
-    return language.lower() == VIRTUAL_ROOT_MANIFEST_LANGUAGE and is_product_root(unit)
-
-
-def ends_in_dot_segment(unit: str) -> bool:
-    """True when the last `/`-separated segment of a unit path, its leading and trailing `/`
-    already dropped, is `.`, which names nothing a package could be called after."""
-    return unit.split("/")[-1] == "."
 
 
 malformed = [
@@ -1075,9 +1055,35 @@ def render_gitignore(base: str, additions: list[tuple[str, list[str]]]) -> str:
     return out
 
 
+from pathlib import Path
+from kensai.adapters.quality_support import LocalQualitySource, LocalQualityTarget
+from kensai.domain.quality_support import QualitySupport
+from kensai.domain.code_quality.scope import EXTENSIONS
+from kensai.ports.quality_support import SupportCollision
+quality_roots = {}
+if units is None:
+    for language in languages:
+        if language in EXTENSIONS:
+            quality_roots.setdefault(language, set()).add(language_roots.get(language, "") or ".")
+else:
+    for unit, language, _kind in scoped_units:
+        if language in EXTENSIONS:
+            quality_roots.setdefault(language, set()).add(unit or ".")
+quality_service = QualitySupport(source=LocalQualitySource(core=Path(tools_dir).parent),
+                                 target=LocalQualityTarget(root=Path(product_path)))
+try:
+    quality_plan = quality_service.plan(tuple((name, tuple(sorted(roots)))
+        for name, roots in sorted(quality_roots.items()))) if quality_roots else None
+except SupportCollision as exc:
+    die(f"Code-quality support generation did not complete. Diagnostic: {exc}")
+
 # --- phase 2: apply, or list under --dry-run ----------------------------------------------------
 if dry_run:
     print("DRY RUN — would create:")
+    if quality_plan:
+        print("Planned: add one combined code-quality command, scope configuration, pinned prerequisites, instructions and CI job.")
+        for path, _content in quality_plan.files:
+            print(f"  file: {path}")
     for relpath, _content in sorted(files_to_write):
         print(f"  file: {relpath}")
     for rel_dir in sorted(dirs_needed):
@@ -1103,6 +1109,13 @@ if dry_run:
     elif external:
         print(f"  {GITATTRIBUTES}: already carries {UNION_RULE}")
     sys.exit(0)
+
+if quality_plan is not None:
+    quality_service.apply(quality_plan)
+    if quality_plan.files:
+        print("Code-quality support installed. Follow the generated instructions to install prerequisites and run the measurement.")
+    else:
+        print("Matching code-quality support is already present. No changes were needed.")
 
 for kind, lang in lang_reports:
     if kind is FrameOutcome.COPY:
@@ -1150,6 +1163,8 @@ for rel_dir in part_dirs_skipped_existing:
 # `.gitkeep` inside it is what git can hold, and a part that got no marker was one a written file
 # already lands in.
 touched = [relpath for relpath, _content in files_to_write]
+if quality_plan is not None:
+    touched.extend(path for path, _content in quality_plan.files)
 if gitignore_plan:
     touched.append(GITIGNORE)
 if union_text is not None:
@@ -1174,7 +1189,7 @@ PYEOF
 #   this one spawns nothing, so the tree it wrote sat uncommitted until someone remembered — which
 #   is exactly what happened on the first two live runs (2026-09-03).
 #
-#   THROUGH THE BUILDER, NEVER `git commit`. `<CORE>/tools/commit_builder.py` is the one place a
+#   THROUGH THE BUILDER, NEVER `git commit`. `<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py` is the one place a
 #   commit's trailer block is constructed (`commit_format.md`), and it stages what it is told to
 #   stage. Two of its values are this launcher's own: `Surface: product-skeleton`, and NO
 #   `Co-Authored-By:` at all — no model authored these bytes, and the absence says so.
@@ -1224,7 +1239,9 @@ else
 fi
 
 # One flag, every path — `--add` carries action=extend, so the whole set rides one flag.
-if ! "$CORE_DIR/tools/locked_python.sh" "$CORE_DIR/tools/commit_builder.py" --repo "$product_path" commit \
+if ! "$CORE_DIR/tools/locked_python.sh" \
+        "$CORE_DIR/tools/kensai/entrypoints/commit_builder/commit_builder.py" \
+    --repo "$product_path" commit \
     --add "${paths[@]}" \
     --subject "skeleton: $summary" \
     --body "$body" \

@@ -3,7 +3,7 @@ name: first-what-left
 description: CPO-posture skill that writes a product's first what-left file, docs/what_left.md, once the project's finish line is settled. One run checks eight conditions in a fixed order, and the first that holds stops it with no file written. Otherwise it reads the finish line and the PRD, keeps each want the product's code can be shown not to do at the tip of main and drops each want only the owner's judgement can pass, writes the file in the shape of the what-left template, and makes one commit of that file in the product's repository. Never edits an existing list. Halts outside CPO posture. Run once for a project whose product has no what-left file yet.
 license: MIT
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
 ---
 
 # first-what-left
@@ -108,7 +108,7 @@ Re-check `test -e <product>/docs/what_left.md` just before writing, and `main`'s
 sentence of that state if the file has appeared. Write `<product>/docs/` first if it is missing, then
 write only that one file.
 
-Make **exactly one commit** through `<CORE>/tools/commit_builder.py`, following
+Make **exactly one commit** through `<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`, following
 `<CORE>/doctrine/governance/commit_via_builder.md`: `--repo` is the product's repository
 (`<checkout>`), `--add` is that one file's path relative to `<checkout>`,
 **`--actor cpo`**, **`--skill first-what-left`**, the runtime's surface and identity, and

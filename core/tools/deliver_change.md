@@ -1,5 +1,5 @@
 ---
-version: "1.6.0"
+version: "1.6.3"
 ---
 
 # Deliver a development-path contract
@@ -7,11 +7,11 @@ version: "1.6.0"
 This document defines the caller interface for `core/tools/deliver_change.py` and supplies
 two complete temporary-repository recipes.
 The executable accepts a development-path contract, per-repository merge metadata and a caller's
-seal action (`core/tools/deliver_change.py:L645-L657`, `main`).
+seal action (`core/tools/deliver_change.py:L600-L613`, `main`).
 
 ## Invoke the executable
 
-Use the public command from `core/tools/deliver_change.py:L645-L654`, `main`:
+Use the public command from `core/tools/deliver_change.py:L600-L610`, `main`:
 
 ```sh
 python3 /absolute/core/tools/deliver_change.py \
@@ -22,14 +22,14 @@ python3 /absolute/core/tools/deliver_change.py \
 ```
 
 The brackets mark the optional argument; omit them when invoking the command.
-The default builder is the executable's sibling `commit_builder.py`
-(`core/tools/deliver_change.py:L650-L654`, `main`).
+The default builder is `kensai/entrypoints/commit_builder/commit_builder.py` under the executable's own folder
+(`core/tools/deliver_change.py:L605-L610`, `main`).
 The CLI resolves the three input paths and builder path once against its invocation directory
-(`core/tools/deliver_change.py:L652-L656`, `main`).
+(`core/tools/deliver_change.py:L608-L612`, `main`).
 Place caller input files outside every contract worktree scheduled for removal
-(`core/tools/deliver_change.py:L595-L598`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L550-L553`, `Delivery.deliver`).
 For separate repositories, place the builder outside the product change worktree because product
-cleanup precedes instance delivery (`core/tools/deliver_change.py:L599-L601,L624-L630`,
+cleanup precedes instance delivery (`core/tools/deliver_change.py:L554-L556,L579-L585`,
 `Delivery.deliver`).
 
 ## Supply all contract fields
@@ -37,7 +37,7 @@ cleanup precedes instance delivery (`core/tools/deliver_change.py:L599-L601,L624
 Use the complete object returned by the public `development_path.build_contract` or path resolver;
 the shape belongs to `core/tools/development_path.py:L242-L279`, `Contract` and `build_contract`.
 Every field is required, every field except `delivery_repos` is a nonempty string, and unknown fields
-refuse (`core/tools/deliver_change.py:L327-L346`, `Delivery._contract`).
+refuse (`core/tools/deliver_change.py:L282-L301`, `Delivery._contract`).
 
 | Field | Value |
 | --- | --- |
@@ -58,23 +58,23 @@ refuse (`core/tools/deliver_change.py:L327-L346`, `Delivery._contract`).
 The table's field types and aliases come from
 `core/tools/development_path.py:L242-L279`, `Contract` and `build_contract`;
 the branch, topology and absolute-path restrictions come from
-`core/tools/deliver_change.py:L334-L357`, `Delivery._contract`.
+`core/tools/deliver_change.py:L289-L312`, `Delivery._contract`.
 Relative delivery requires the same repository and change worktree for both roles
-(`core/tools/deliver_change.py:L347-L350`, `Delivery._contract`).
+(`core/tools/deliver_change.py:L302-L305`, `Delivery._contract`).
 Fixed delivery requires distinct repositories and an absolute product path
-(`core/tools/deliver_change.py:L351-L353`, `Delivery._contract`).
+(`core/tools/deliver_change.py:L306-L308`, `Delivery._contract`).
 Aliases and role order must equal the public projection; reversed, duplicate, missing or unknown roles
-refuse (`core/tools/deliver_change.py:L342-L346`, `Delivery._contract`).
+refuse (`core/tools/deliver_change.py:L297-L301`, `Delivery._contract`).
 The repository, source branch `key` and target branch `main` are derived from the contract and cannot
-be overridden in merge metadata (`core/tools/deliver_change.py:L168-L171,L360-L369`,
+be overridden in merge metadata (`core/tools/deliver_change.py:L173-L176,L315-L324`,
 `Processes.builder` and `Delivery._inputs`).
 
 ## Supply merge metadata and a literal seal action
 
 The merges JSON is an object keyed by exactly the contract's delivery roles
-(`core/tools/deliver_change.py:L360-L372`, `Delivery._inputs`).
+(`core/tools/deliver_change.py:L315-L327`, `Delivery._inputs`).
 Each value has the following schema
-(`core/tools/deliver_change.py:L231-L234,L360-L372`, `_REQUIRED_MERGE_FIELDS`,
+(`core/tools/deliver_change.py:L236-L239,L315-L327`, `_REQUIRED_MERGE_FIELDS`,
 `_OPTIONAL_MERGE_FIELDS` and `Delivery._inputs`):
 
 | Fields | Type and requirement |
@@ -85,15 +85,15 @@ Each value has the following schema
 | `branch_commits`, `bump` | Optional arrays of strings, preserving order |
 
 Unknown fields and wrong types refuse before delivery
-(`core/tools/deliver_change.py:L360-L372,L609-L622`, `Delivery._inputs` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L315-L327,L564-L577`, `Delivery._inputs` and `Delivery.deliver`).
 Values, ordered lists and optional absence pass through to the builder without substituted
-attribution or effort (`core/tools/deliver_change.py:L168-L180`, `Processes.builder`).
+attribution or effort (`core/tools/deliver_change.py:L173-L185`, `Processes.builder`).
 Authorization, effort, commit-entry, bump and changelog policy remain the builder's.
 The tool checks every role through `merge --check-only` before the first merge, except an empty
 product change branch, which is not merged
-(`core/tools/deliver_change.py:L415-L423,L609-L619`, `Delivery._check` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L370-L378,L564-L574`, `Delivery._check` and `Delivery.deliver`).
 Supply builder bump entries in its public `path=level` format, with `level` one of
-`patch`, `minor` or `major` (`core/tools/commit_builder.py`'s `BUMP_LEVELS`, `_split_bump` and `_bump_refusal`).
+`patch`, `minor` or `major` (`BUMP_LEVELS`, `split_bump` and `bump_refusal` in `core/tools/kensai/domain/commit_builder/marker_bump.py`).
 
 `user_invisible` declares a role's merge user-invisible, which means the merge changes nothing a
 user sees. Its value is the one-line reason why. When a record carries it, the builder receives
@@ -103,7 +103,7 @@ user sees. Its value is the one-line reason why. When a record carries it, the b
 `## [Unreleased]`, and whose record has no `user_invisible`, is refused at `--check-only`, before
 anything merges in any delivery repository. The delivery then halts `deliver-precondition-failed`.
 A blank or multi-line value is still a string, so it reaches the builder, which refuses it at the
-same check (`core/tools/deliver_change.py:L168-L180`, `Processes.builder`).
+same check (`core/tools/deliver_change.py:L173-L185`, `Processes.builder`).
 
 A relative merges object may be:
 
@@ -126,10 +126,10 @@ For fixed delivery, supply both `product` and `instance` records; the records ma
 attribution. Only the `instance` record carries bumps, and only for paths under `core/`,
 `.claude/`, `skills/` or `system/`: the builder refuses a bump on any other path, which is every
 product path, an internal product's under `products/` included
-(`core/doctrine/governance/versioning.md` § Whose artifacts) (`core/tools/deliver_change.py:L360-L372,L415-L421`,
+(`core/doctrine/governance/versioning.md` § Whose artifacts) (`core/tools/deliver_change.py:L315-L327,L370-L376`,
 `Delivery._inputs` and `Delivery._check`).
 The seal JSON carries exactly one field, `argv`, a nonempty string array whose first element names a
-reachable executable (`core/tools/deliver_change.py:L373-L376,L604-L607`,
+reachable executable (`core/tools/deliver_change.py:L328-L331,L559-L562`,
 `Delivery._inputs` and `Delivery.deliver`):
 
 ```json
@@ -137,11 +137,11 @@ reachable executable (`core/tools/deliver_change.py:L373-L376,L604-L607`,
 ```
 
 The tool executes the argv once, without a shell, in `instance_worktree`
-(`core/tools/deliver_change.py:L111-L121,L182-L183,L624-L630`,
+(`core/tools/deliver_change.py:L116-L126,L187-L188,L579-L585`,
 `Processes.run`, `Processes.seal` and `Delivery.deliver`).
 The caller's action must exit zero and leave a clean registered worktree on `key`, without
 `MERGE_HEAD`, at a new commit extending its recorded tip
-(`core/tools/deliver_change.py:L451-L481`, `Delivery._seal` and `Delivery._live_change`).
+(`core/tools/deliver_change.py:L406-L436`, `Delivery._seal` and `Delivery._live_change`).
 The executable owns no seal content
 (`core/tools/deliver_change.py:L2-L7`, module contract).
 
@@ -149,17 +149,17 @@ The executable owns no seal content
 
 Each primary checkout must be its repository root on `main`, and each change worktree must be a
 registered root owned by that repository on `key`
-(`core/tools/deliver_change.py:L392-L399`, `Delivery._live`).
+(`core/tools/deliver_change.py:L347-L354`, `Delivery._live`).
 Both checkouts must have no unfinished merge
-(`core/tools/deliver_change.py:L400-L400`, `Delivery._live`).
+(`core/tools/deliver_change.py:L355-L355`, `Delivery._live`).
 A change worktree must have no tracked, staged or untracked edits, because nothing but this change
-works in it (`core/tools/deliver_change.py:L404-L406`, `Delivery._live`).
+works in it (`core/tools/deliver_change.py:L359-L361`, `Delivery._live`).
 A primary checkout is shared with every other walk in its repository, so the delivery refuses only
 two kinds of entry there.
 The first is any staged entry, wherever it sits, because a merge commit records the whole index
-(`core/tools/deliver_change.py:L401-L402,L378-L388`, `Delivery._live`).
+(`core/tools/deliver_change.py:L356-L357,L333-L343`, `Delivery._live`).
 The second is a tracked edit or an untracked file whose path collides with a path the merge writes
-(`core/tools/deliver_change.py:L401-L402,L378-L388`, `Delivery._live`).
+(`core/tools/deliver_change.py:L356-L357,L333-L343`, `Delivery._live`).
 The paths the merge writes are every path the change branch changed since it left `main`, plus every
 path named by a `bump` entry in the role's merges object.
 An entry collides when its path equals one of those paths, or when one of the two paths is a folder
@@ -169,60 +169,60 @@ recheck judge the branch as it then stands.
 Any other uncommitted entry in a primary checkout is left on disk unchanged, and no merge commit
 carries it.
 A change branch already contained in `main` refuses instead of becoming a successful delivery, unless it is an empty product change branch on a fixed delivery
-(`core/tools/deliver_change.py:L487-L489,L613-L619`, `Delivery._merge` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L442-L444,L568-L574`, `Delivery._merge` and `Delivery.deliver`).
 A product change branch is empty when `main` contains it and its reflog, the log Git keeps of the updates made to the branch, holds exactly one entry: the branch's creation, whose message begins `branch: Created from` and whose commit is the branch's current tip
-(`core/tools/deliver_change.py:L209-L218,L236,L409-L413`, `Processes.reflog`, `_CREATION_MESSAGE` and `Delivery._empty_branch`).
+(`core/tools/deliver_change.py:L214-L223,L241,L364-L368`, `Processes.reflog`, `_CREATION_MESSAGE` and `Delivery._empty_branch`).
 Containment alone cannot tell an empty branch from a branch fast-forwarded into `main` by hand, because both point at a commit `main` contains, so the reflog decides
-(`core/tools/deliver_change.py:L613-L616`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L568-L571`, `Delivery.deliver`).
 A contained product change branch whose reflog is missing, holds any other entry (a commit, a reset, or a fast-forward made by hand), or records its creation at a commit other than its tip refuses like any other contained branch
-(`core/tools/deliver_change.py:L409-L413,L613-L616`, `Delivery._empty_branch` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L364-L368,L568-L571`, `Delivery._empty_branch` and `Delivery.deliver`).
 The exception is the product role's alone
-(`core/tools/deliver_change.py:L614`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L569`, `Delivery.deliver`).
 An instance change branch contained in `main` refuses whatever its reflog holds, on a relative delivery and on a fixed one
-(`core/tools/deliver_change.py:L487-L489,L613-L616`, `Delivery._merge` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L442-L444,L568-L571`, `Delivery._merge` and `Delivery.deliver`).
 An empty product change branch is still held to the clean-worktree rule above, so one whose change worktree holds a tracked, staged or untracked edit refuses
-(`core/tools/deliver_change.py:L392-L406,L612`, `Delivery._live` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L347-L361,L567`, `Delivery._live` and `Delivery.deliver`).
 Readable invocation-local Git Trace2 EVENT capability is required before delivery
-(`core/tools/deliver_change.py:L425-L433,L608-L608`, `Delivery._trace_preflight` and
+(`core/tools/deliver_change.py:L380-L388,L563-L563`, `Delivery._trace_preflight` and
 `Delivery.deliver`).
 
 Relative delivery runs seal → instance merge → instance cleanup
-(`core/tools/deliver_change.py:L624-L630`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L579-L585`, `Delivery.deliver`).
 Fixed delivery runs product merge → product cleanup → seal → instance merge → instance cleanup
-(`core/tools/deliver_change.py:L624-L630`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L579-L585`, `Delivery.deliver`).
 
 With an empty product change branch, fixed delivery runs product cleanup → seal → instance merge → instance cleanup
-(`core/tools/deliver_change.py:L624-L630`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L579-L585`, `Delivery.deliver`).
 An empty product change branch is not merged, and the builder's check does not run on it
-(`core/tools/deliver_change.py:L613-L618,L625-L626`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L568-L573,L580-L581`, `Delivery.deliver`).
 Product cleanup removes its change worktree and its branch and leaves the product repository's `main` where it was
-(`core/tools/deliver_change.py:L541-L585,L627`, `Delivery._cleanup` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L496-L540,L582`, `Delivery._cleanup` and `Delivery.deliver`).
 Its merges record is still required and validated, and a `bump` it carries applies to no merge
-(`core/tools/deliver_change.py:L360-L372,L612`, `Delivery._inputs` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L315-L327,L567`, `Delivery._inputs` and `Delivery.deliver`).
 
 The tool rechecks each role and builder inputs at its merge boundary
-(`core/tools/deliver_change.py:L483-L492`, `Delivery._merge`).
+(`core/tools/deliver_change.py:L438-L447`, `Delivery._merge`).
 A landing requires a changed `main` tip whose two ordered parents are the prior `main` tip and the
 intended branch tip, with no `MERGE_HEAD`
-(`core/tools/deliver_change.py:L491-L512`, `Delivery._merge`).
+(`core/tools/deliver_change.py:L446-L467`, `Delivery._merge`).
 Process exit alone is insufficient proof
-(`core/tools/deliver_change.py:L522-L537`, `Delivery._merge`).
+(`core/tools/deliver_change.py:L477-L492`, `Delivery._merge`).
 
 Cleanup refuses tracked or untracked leftover content in the change worktree, rechecks the primary
 checkout by the rule above, removes ignored content with the worktree
 exactly as non-force removal does (a suite's caches never halt a landed delivery), uses non-force
 worktree removal and safe
 branch deletion, then independently observes disk, registration and ref absence
-(`core/tools/deliver_change.py:L185-L190,L220-L224,L541-L585`,
+(`core/tools/deliver_change.py:L190-L195,L225-L229,L496-L540`,
 `Processes.remove_worktree`, `Processes.delete_branch`, `Delivery._survivors` and `Delivery._cleanup`).
 A cleanup failure reports every observed survivor or unavailable evidence and stops later steps
-(`core/tools/deliver_change.py:L541-L585,L624-L636`, `Delivery._survivors`,
+(`core/tools/deliver_change.py:L496-L540,L579-L591`, `Delivery._survivors`,
 `Delivery._cleanup` and `Delivery.deliver`).
 
 ## Read the terminal result and retained recovery state
 
 Successful delivery exits 0 and prints exactly this block for relative delivery
-(`core/tools/deliver_change.py:L660-L669`, `main`):
+(`core/tools/deliver_change.py:L616-L625`, `main`):
 
 ```text
 delivery: complete
@@ -231,9 +231,9 @@ cleanup: complete
 ```
 
 For fixed success, the delivered line is `delivered: product,instance`
-(`core/tools/deliver_change.py:L624-L631,L663-L666`, `Delivery.deliver` and `main`).
+(`core/tools/deliver_change.py:L579-L586,L619-L622`, `Delivery.deliver` and `main`).
 A fixed delivery whose product change branch was empty, as § *Validate targets, observe landing, then remove only delivered worktrees* defines it, exits 0 and prints exactly this block
-(`core/tools/deliver_change.py:L631-L632,L660-L669`, `Delivery.deliver` and `main`):
+(`core/tools/deliver_change.py:L586-L587,L616-L625`, `Delivery.deliver` and `main`):
 
 ```text
 delivery: complete
@@ -243,11 +243,11 @@ cleanup: complete
 ```
 
 The `empty: product` line says the product change branch carried no commits of its own and was removed without a merge
-(`core/tools/deliver_change.py:L664-L665`, `main`).
+(`core/tools/deliver_change.py:L620-L621`, `main`).
 No other success block and no halt block carries an `empty:` line
-(`core/tools/deliver_change.py:L631-L636,L664-L665`, `Delivery.deliver` and `main`).
+(`core/tools/deliver_change.py:L586-L591,L620-L621`, `Delivery.deliver` and `main`).
 A delivery halt exits 1 and prints this block, with its actual code and observed roles
-(`core/tools/deliver_change.py:L660-L669`, `main`):
+(`core/tools/deliver_change.py:L616-L625`, `main`):
 
 ```text
 delivery: halt
@@ -258,19 +258,19 @@ cleanup: incomplete
 
 Delivered roles are comma-separated in observed landing order, or `none`; `cleanup: incomplete`
 also covers a halt before cleanup was attempted
-(`core/tools/deliver_change.py:L508-L512,L663-L666`, `Delivery._merge` and `main`).
+(`core/tools/deliver_change.py:L463-L467,L619-L622`, `Delivery._merge` and `main`).
 A halt after an empty product change branch was removed prints the halt block above, with `delivered:` naming only the roles whose merge landed
-(`core/tools/deliver_change.py:L440-L449,L633-L636`, `Delivery._halt` and `Delivery.deliver`).
+(`core/tools/deliver_change.py:L395-L404,L588-L591`, `Delivery._halt` and `Delivery.deliver`).
 That halt keeps its own code and is never reported as `instance-merge-after-product`, because no product merge landed
-(`core/tools/deliver_change.py:L443-L445`, `Delivery._halt`).
+(`core/tools/deliver_change.py:L398-L400`, `Delivery._halt`).
 Captured child output and actionable diagnostics go to stderr, leaving one terminal block on stdout
-(`core/tools/deliver_change.py:L435-L449,L660-L668`, `Delivery._capture`,
+(`core/tools/deliver_change.py:L390-L404,L616-L624`, `Delivery._capture`,
 `Delivery._halt` and `main`).
 Argparse usage errors retain argparse's own interface
-(`core/tools/deliver_change.py:L645-L651`, `main`).
+(`core/tools/deliver_change.py:L600-L607`, `main`).
 
 The six public codes and their decisions come from
-`core/tools/deliver_change.py:L41-L47,L440-L449,L466-L467,L514-L537,L582-L585,L620-L636`,
+`core/tools/deliver_change.py:L46-L52,L395-L404,L421-L422,L469-L492,L537-L540,L575-L591`,
 `Halt`, `Delivery._halt`, `Delivery._seal`, `Delivery._merge`, `Delivery._cleanup` and
 `Delivery.deliver`:
 
@@ -284,19 +284,19 @@ The six public codes and their decisions come from
 | `delivery-failed` | Seal failure, process/evidence failure, or unproved merge outside the preceding classes |
 
 `seal-failed` is a diagnostic cause, not a seventh halt code
-(`core/tools/deliver_change.py:L41-L47,L466-L467`, `Halt` and `Delivery._seal`).
+(`core/tools/deliver_change.py:L46-L52,L421-L422`, `Halt` and `Delivery._seal`).
 Partial delivery diagnostics retain the underlying cause, landed product merge SHA and instance
-recovery worktree (`core/tools/deliver_change.py:L440-L449`, `Delivery._halt`).
+recovery worktree (`core/tools/deliver_change.py:L395-L404`, `Delivery._halt`).
 Teardown failure keeps its own code even after product landing
-(`core/tools/deliver_change.py:L443-L445`, `Delivery._halt`).
+(`core/tools/deliver_change.py:L398-L400`, `Delivery._halt`).
 A verified merge may be counted as delivered even when its process later fails or trace becomes
 unreadable; that halt keeps recovery state and does not proceed to cleanup
-(`core/tools/deliver_change.py:L508-L527`, `Delivery._merge`).
+(`core/tools/deliver_change.py:L463-L482`, `Delivery._merge`).
 The tool neither aborts failed merges nor rolls back product landing, retries a seal, joins audits,
 advances branches, edits journey content or serializes competing callers
-(`core/tools/deliver_change.py:L587-L636`, `Delivery.deliver`).
+(`core/tools/deliver_change.py:L542-L591`, `Delivery.deliver`).
 Callers own those policies and any later recovery, outside the operation in
-`core/tools/deliver_change.py:L587-L636`, `Delivery.deliver`.
+`core/tools/deliver_change.py:L542-L591`, `Delivery.deliver`.
 
 ## Run a complete one-repository recipe
 
@@ -314,7 +314,7 @@ import tempfile
 from pathlib import Path
 
 tools = Path("core/tools").resolve()
-builder = tools / "commit_builder.py"
+builder = tools / "kensai/entrypoints/commit_builder/commit_builder.py"
 delivery = tools / "deliver_change.py"
 key = "example-delivery"
 roles = ["instance"]
@@ -364,6 +364,7 @@ with tempfile.TemporaryDirectory(prefix="delivery-example-") as directory:
         "surface": "Codex", "actor": "pm",
         "co_authored_by": "gpt-6.1-sol <noreply@openai.com>",
         "reasoning_effort": "high",
+        "user_invisible": "example delivery, no changelog entry",
     } for role in roles}
 
     recorder = root / "record-builder.py"
@@ -465,7 +466,7 @@ import tempfile
 from pathlib import Path
 
 tools = Path("core/tools").resolve()
-builder = tools / "commit_builder.py"
+builder = tools / "kensai/entrypoints/commit_builder/commit_builder.py"
 delivery = tools / "deliver_change.py"
 key = "example-delivery"
 roles = ["product", "instance"]
@@ -515,6 +516,7 @@ with tempfile.TemporaryDirectory(prefix="delivery-example-") as directory:
         "surface": "Codex", "actor": "pm",
         "co_authored_by": "gpt-6.1-sol <noreply@openai.com>",
         "reasoning_effort": "high",
+        "user_invisible": "example delivery, no changelog entry",
     } for role in roles}
 
     recorder = root / "record-builder.py"

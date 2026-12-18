@@ -14,6 +14,7 @@ field** — the project is implied by which project's `journey/tobiishi/` this s
 **Behaviour:** <preserving | changing>   <!-- set by the PM; changing if the FDR-level contract (the behaviours the suite pins, or for a product with no code what its documents state), any public name, or what one accepts or returns changes or is added to; touching nothing existing does not make a change preserving — and, for nfdr, if what an enforcement command reports changes: a check that gains a rule, a new check, or a new CI job is changing even where no product behaviour moves -->
 **Lane:** <small | full>   <!-- set by the PM at open: small only when all six clauses of `<CORE>/doctrine/flow/development_flow.md` § The small lane hold together, full otherwise; the chain reads the first word, and every value but small walks the full lane -->
 **Classified because:** <the station or request line the two labels rest on>
+**Size:** <fits | does not fit | not shown> — <the largest piece that must land whole, and why; for not shown, what is missing, the estimated files and the sealed change they were set beside>   <!-- set by the PM at open, by `<CORE>/prompts/pm_right_size.md` § The PM's size check; a record for later readers, which no step halts on -->
 
 ---
 

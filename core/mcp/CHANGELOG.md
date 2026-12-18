@@ -11,3 +11,8 @@ Each entry records a change to what a user of a fresh clone installs, runs, type
 ### Changed
 
 - **mcp** — The server has a second client: before the change chain's plan step, the agent runner starts it with `--role tech-lead` and no seat stamp, fetches the Tech Lead's two skills and closes the connection, so a server that fails to start now stops the plan step. The header of `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py` says so. (`4d03d1630`)
+
+### Fixed
+
+- **mcp** — `read_journey` now reads a picked seed's stations by kensaiapp's checklist item grammar, the reading the commit checks use. A station is an open or ticked item in the seed's `## Stations` section, named by its slug, or by its name where it has no slug. So a station's name no longer ends in a stray dash, an item wrapped onto two lines is one station, and a withdrawn item, an item whose box holds any other mark and a box line outside that section are no station. The tool's description in the server's tool list says so. (`a37287fcd`, `03c472288`, `948f9318d`, `7ee46024a`)
+- **mcp** — The header of `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py` now names `product-card` among the skills a seat owns that the server's moves leave out. (`6055b65a3`)

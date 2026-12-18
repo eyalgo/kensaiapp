@@ -2,7 +2,7 @@
 
 **Status:** Settled
 **Owner:** CPO
-**Version:** 6 — the setup script's Codex choice puts every step that can run on Codex on Codex and keeps the steps that run only on Claude Code on Claude Code
+**Version:** 8 — four tool groups, exact-version analyzer checks and optional analyzer setup offers
 
 > The PRD is the product source of truth: the product-facing **what and why**, read cold
 > by the CTO, the CDO, Principal PM, and Principal Architect. It is updated in place with
@@ -29,18 +29,18 @@ that installs them. They live in a folder of their own, `onboarding/`, at the re
 moved there from `core/tools/` and the root (the owner's accepted answer: `trail/prd/cycle-1.md`
 § 1.1).
 
-Why now: the public release's first steps are to be rewritten around this script (the owner's
-accepted answer: `trail/prd/cycle-1.md` § 1.5), and the script does not exist. Until it does, the
-first thing a newcomer meets is a list of things to do by hand.
+The script makes the public release's first setup one guided run instead of a list of tasks for
+the newcomer to assemble (the owner's accepted answers: `trail/prd/cycle-1.md` §§ 1.3–1.5).
+The release prerequisite for that run is recorded under Gates & External Dependencies.
 
 ## Problem Statement
 
-A newcomer sets a clone up by hand today: installing tools with Homebrew, copying the providers
-file, adding the journey server with its own registration line, and setting up telemetry, with no
-script tying them together (the owner's accepted answer: `trail/prd/cycle-1.md` § 1.3; verified:
-`README.md` § The context cap, the telemetry install done by hand; verified: `.providers.toml.example`,
-its header, the providers file copied by hand). Every newcomer meets this once, on their first
-clone, and it is their first impression of KensaiApp.
+Before onboarding, a newcomer set a clone up by hand: installing tools with Homebrew, copying the
+providers file, adding the journey server with its own registration line, and setting up telemetry,
+with no script tying them together (the owner's accepted answer: `trail/prd/cycle-1.md` § 1.3).
+The setup script brings those tasks into one guided run (verified: `onboarding/setup.sh`,
+`setup_main`; correction confirmed by the stand-in, not the owner: `trail/prd/cycle-7.md` § 4.1).
+Every newcomer meets setup once on their first clone, and it is their first impression of KensaiApp.
 
 The check that existed misled them. Before onboarding changed it, the doctor failed when any of six
 tools was missing (verified: `onboarding/doctor.sh` at commit `6df9837c3`, before onboarding changed
@@ -65,8 +65,9 @@ answer, not the owner's: `trail/prd/cycle-4.md` § 4.1).
 
 ## Why This
 
-- **Doing it by hand, from the README.** What a newcomer does today. It works for someone who
-  already knows KensaiApp's words; it fails the person this product is for, who knows none of them.
+- **Doing it by hand, from the README.** The alternative the script replaces (the owner's accepted
+  answer: `trail/prd/cycle-1.md` § 1.3). It works for someone who already knows KensaiApp's words;
+  it fails the person this product is for, who knows none of them.
 - **Asking a coding-agent session to set the clone up** *(added — not in the input)*. A session
   started before uv exists does run, but without the guards and context the instance gives it: every
   one of the instance's session hooks is started through a script that needs uv (verified:
@@ -77,8 +78,8 @@ answer, not the owner's: `trail/prd/cycle-4.md` § 4.1).
   runs unattended, and costs no model run, because it starts no agent run (the owner's accepted
   answer: `trail/prd/cycle-1.md` § 1.5; the alternative and its reason, the stand-in's answer, not
   the owner's: `trail/prd/cycle-2.md` § 2.10).
-- **Doing nothing.** The doctor keeps reporting false gaps, and the public release's first steps stay
-  a list.
+- **Doing nothing about manual setup.** Leaves the newcomer to assemble the steps themselves
+  (the owner's accepted answer: `trail/prd/cycle-1.md` § 1.3).
 
 ## Target Users
 
@@ -100,9 +101,9 @@ answer, not the owner's: `trail/prd/cycle-4.md` § 4.1).
 
 **The full ambition, stated once** *(added — not in the input)*: setup in one step on every system
 KensaiApp supports, with the public release's first steps reduced to clone, run, ask. This version
-is the interactive script on a Mac, its unattended form on a Mac and on Linux, the doctor's three
-groups and the folder (the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.10; three
-groups, the stand-in's answer, not the owner's: `trail/prd/cycle-5.md` § 4.1).
+is the interactive script on a Mac, its unattended form on a Mac and on Linux, the doctor's four
+groups and the folder (the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.10;
+four groups, changed, verified: `onboarding/doctor.sh`, `DOCTOR_INVENTORY` and `_report`).
 
 **What it costs and how it pays** *(added — not in the input)*: it has no revenue story, because it
 is a part of KensaiApp and not sold on its own. It has no running cost of its own: it runs on the
@@ -144,14 +145,14 @@ suite, the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.8.)
 ## Key Use Cases
 
 1. **First setup.** A newcomer runs the setup script on a fresh clone. It checks what the clone
-   needs, says what it found in the three groups, asks before each change and says what each one
-   does, and ends with a working clone.
+   needs, says what it found in the four groups, asks before each change and says what each one
+   does, and ends with a working clone (four groups, changed, verified: `onboarding/setup.sh`,
+   `setup_survey`).
 2. **A check, later.** The owner runs the script again on a clone that is already set up. It keeps
    what the clone holds, says so, and finds nothing to do.
 3. **The doctor.** A person runs the doctor and sees each tool in its group — required, needed by
-   the product, optional — and a verdict that fails only for a required tool *(changed — the input
-   lists a fourth group, needed by nothing; the stand-in's answer, not the owner's:
-   `trail/prd/cycle-5.md` § 4.1)*.
+   the product, needed by the code-quality step, optional — and a verdict that fails only for a
+   required tool *(changed; verified: `onboarding/doctor.sh`, `_report`)*.
 4. **Unattended.** CI and the release suite run the script's unattended form, which takes the
    defaults and asks nothing.
 5. **The way on.** When the setup ends, the person is told the next step in plain words — such as
@@ -161,7 +162,7 @@ suite, the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.8.)
 
 ## Core Features
 
-**The three groups.** Every tool and part the setup knows about is in exactly one group, and the
+**The four groups.** Every tool and part the setup knows about is in exactly one group, and the
 doctor and the script read the same list, so there is one statement of what KensaiApp needs.
 
 - **Required** — a coding-agent command (Claude Code or Codex), git and uv. Every run is a
@@ -170,6 +171,11 @@ doctor and the script read the same list, so there is one statement of what Kens
   they run in a macOS virtual machine; and the browser a product's behaviour scenarios open, when
   they open one *(changed — the input does not place the browser; the stand-in's answer, not the
   owner's: `trail/prd/cycle-2.md` § 2.1)*.
+- **Needed by the code-quality step** — the analyzers that step pins, each accepted only at its
+  exact pinned version. A missing analyzer or one at another version does not fail the doctor's
+  verdict, and declining its installation is a finished setup *(changed; verified:
+  `onboarding/doctor.sh`, `DOCTOR_INVENTORY` and `_report`; `onboarding/setup_tool_offers.sh`,
+  `setup_quality_tools`)*.
 - **Optional** — the security step's three scanners, the journey server, the telemetry package
   the context cap uses, and the notifier, which sends the person a message when a run finishes (the
   owner's answer, recorded in its slot as their own words: `trail/prd/cycle-3.md` § 4.1). Saying no
@@ -183,7 +189,9 @@ stand-in's answer, not the owner's: `trail/prd/cycle-5.md` § 4.1)*.
 
 - Runs from a fresh clone, on a Mac that has nothing but git and Claude Code; it does not rely on any
   tool it is there to install.
-- Checks first and says what it found, group by group, each item present, missing or too old.
+- Checks first and says what it found, group by group: present, missing or too old for tools with
+  minimum versions; present, missing or wrong version for code-quality analyzers with exact pins
+  *(changed; verified: `onboarding/doctor.sh`, `_report`; `onboarding/setup.sh`, `setup_survey`)*.
 - Stops until the required tools are there. When Homebrew, which installs them, is itself missing,
   it asks, and on a yes installs it. Once Homebrew is installed, it asks before adding the line to
   the person's shell setup that lets a new shell find Homebrew, and on a no says the next shell will
@@ -195,6 +203,15 @@ stand-in's answer, not the owner's: `trail/prd/cycle-5.md` § 4.1)*.
 - When the product's behaviour scenarios open a browser, offers to install it through the product's
   own browser tooling, asking first; the browser does not come from the install list *(added — not
   in the input; the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.1)*.
+- Offers to install missing code-quality analyzers through Homebrew when the doctor's inventory
+  gives that install route. For the other missing analyzers it names their install commands.
+  For an analyzer at another version it names the version required and points to the product's
+  code-quality instructions for installing that release. Declining an offer leaves setup complete
+  *(changed; verified: `onboarding/setup_tool_offers.sh`, `setup_quality_tools`)*.
+- If Homebrew installs a code-quality analyzer at another version, setup names the mismatch and
+  the required version, points to the product's code-quality instructions, and continues. A
+  finished setup does not mean the analyzer is ready for the code-quality step *(changed;
+  verified: `onboarding/setup.sh`, `setup_brew_install`)*.
 - Offers the optional parts.
 - Asks before each change and says what the change does: installing a tool, writing the providers
   file (with Claude Code for every step, Codex wherever a step can run on it, or the example as it
@@ -214,8 +231,9 @@ stand-in's answer, not the owner's: `trail/prd/cycle-5.md` § 4.1)*.
   - it keeps everything already present; writes the providers file from the example as it is when
     there is none; switches on the commit hooks; and installs no tool and adds no optional part;
   - when a required tool is missing, it stops at once, naming it, with a failing result;
-  - a missing tool needed by the product, or a missing optional part, is reported and does not fail
-    the run — the same rule as the doctor's verdict;
+  - a missing tool needed by the product, a missing or wrong-version code-quality analyzer, or a
+    missing optional part, is reported and does not fail the run — the same rule as the doctor's
+    verdict *(changed; verified: `onboarding/setup.sh`, `_setup_leave_out_tools`)*;
   - run from outside a clone's root, it changes nothing and fails.
 - Never waits for an answer when no one is there: a run with no one to answer that was not started
   in the unattended form stops with a failing result and names the unattended form *(added — not in
@@ -231,9 +249,13 @@ the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.7)*.
 
 **The doctor.**
 
-- Reports each tool in its group, with present, missing or too old against its minimum version. A
-  tool with no minimum version — the browser — is reported present or missing only *(added — not in
+- Reports tools with minimum versions as present, missing or too old against those minimums
+  *(changed; verified: `onboarding/doctor.sh`, `_report`)*. A tool with no minimum version — the
+  browser — is reported present or missing only *(added — not in
   the input; the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.1)*.
+- Code-quality analyzers have exact pins instead of minimum versions. Each reads present, missing
+  or wrong version: a newer version is not accepted merely for being newer *(changed; verified:
+  `onboarding/doctor.sh`, `_report`)*.
 - Reports the browser, under *Needed by the product*, only when the clone holds a product whose
   behaviour scenarios open one; for any other clone, a clone with no project yet included, it gives
   the browser no line at all. The condition is the browser's alone: Podman and Tart are reported on
@@ -246,6 +268,10 @@ the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.7)*.
 **The install list** installs the required tools and the ones needed by the product, except the
 browser, which comes from the product's own browser tooling *(added — not in the input; the
 stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 2.1)*, and not gh.
+It also installs the code-quality analyzers whose install route in the doctor's inventory is
+Homebrew. Those installs do not guarantee the pinned version; the doctor reports a mismatch
+*(changed; verified: `onboarding/Brewfile`, the `scc` and `shellcheck` entries;
+`onboarding/doctor.sh`, `DOCTOR_QUALITY_INSTALL` and `_report`)*.
 
 **The folder.** The script, the doctor, the install list and their tests live in `onboarding/` at
 the repository root, with nothing of them left under `core/tools/` or at the root. onboarding has its
@@ -266,7 +292,9 @@ The path, end to end:
    required tools are there.
 4. It asks about the product's tools when the clone has a project, and otherwise says they may be
    needed and for what.
-5. It offers the optional parts, one at a time.
+5. It offers the code-quality analyzers it can install, names how to install the others, and then
+   offers the optional parts, one at a time *(changed; verified: `onboarding/setup.sh`,
+   `setup_main`; `onboarding/setup_tool_offers.sh`, `setup_quality_tools`)*.
 6. It asks before each change to the clone, and says what each one does.
 7. It ends with a short account of what it changed and what it kept, and the next step.
 
@@ -280,7 +308,13 @@ The states the person can land in *(added — not in the input; the stand-in's a
 - **Declined an optional part.** A finished setup; the closing words say the part can be added by
   running the script again.
 - **A tool too old.** Treated as missing for its group: a required one is offered an upgrade, and
-  the others are reported.
+  the others are reported. Code-quality analyzers are checked against exact pins instead
+  *(changed; verified: `onboarding/doctor.sh`, `_report`)*.
+- **An analyzer missing, declined or at the wrong version.** Setup offers the supported install
+  or names how to obtain the required release. Declining an offer leaves setup complete. A
+  Homebrew install at another version is reported and setup continues *(changed; verified:
+  `onboarding/setup_tool_offers.sh`, `setup_quality_tools`; `onboarding/setup.sh`,
+  `setup_brew_install`)*.
 - **No Homebrew.** The script says Homebrew installs the tools, asks before installing it, and on a
   no stops, naming what it would need.
 - **Homebrew installed, the shell not set up to find it.** The script asks before adding the line,
@@ -298,15 +332,19 @@ The states the person can land in *(added — not in the input; the stand-in's a
   tool; it never waits for an answer.
 - **Unattended, with a tool needed by the product or an optional part missing.** It reports it and
   passes.
+- **Unattended, with an analyzer missing or at the wrong version.** It reports it and passes
+  *(changed; verified: `onboarding/setup.sh`, `_setup_leave_out_tools` and
+  `setup_unattended_walk`)*.
 
-The doctor's output reads as three labelled groups and one verdict line, so a person sees at a glance
-whether anything they need is missing.
+The doctor's output reads as four labelled groups and one verdict line, so a person sees at a glance
+whether anything they need is missing *(changed; verified: `onboarding/doctor.sh`, `_report`)*.
 
 ## Scope (In)
 
 - One setup script: the check, the questions, the changes, the closing words, and its unattended
   form.
-- The doctor, sorted into the three groups, failing only for a required tool.
+- The doctor, sorted into the four groups, failing only for a required tool *(changed; verified:
+  `onboarding/doctor.sh`, `_report`)*.
 - The install list, without gh and without the browser.
 - The folder `onboarding/` at the repository root holding all three and their tests, moved from
   `core/tools/` and the root.
@@ -379,8 +417,8 @@ whether anything they need is missing.
 
 ## Risks
 
-- **The public release does not carry the folder.** Then the fresh-clone proof cannot be run, and the
-  release's first steps cannot be rewritten around the script.
+- **A release omits the folder.** The fresh-clone proof needs a release carrying `onboarding/`;
+  the performed release step is recorded under Gates & External Dependencies.
 - **The groups go stale.** A tool gaining a use elsewhere in KensaiApp — gh, say — while the doctor
   does not check it at all, puts the doctor back to misleading.
 - **The old place is still followed.** Anyone, or any document, that runs the doctor from
@@ -400,7 +438,11 @@ None.
 
 - **The public release carries `onboarding/`** — gates the fresh-clone success bar, and with it the
   project's finish line; it does not gate building the script or the doctor. Owner: the owner,
-  through the presence instance, which cuts the public repository. Not yet performed. Contingency:
-  until the release carries the folder, the fresh-clone bar has no release to be read on and the
-  finish line waits. Non-blocking because the product is defined whether or not the release carries
-  it yet (confirmed as a gate, the stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 3.1).
+  through the presence instance, which cuts the public repository (confirmed as a gate, the
+  stand-in's answer, not the owner's: `trail/prd/cycle-2.md` § 3.1). **Performed for the recorded
+  public release 0.7.1** (verified:
+  `system/projects/onboarding/docs/fresh-clone-run/2026-12-04_v0.7.1/1_clone_and_setup.txt:L6-L7,L356-L376`,
+  "KensaiApp 0.7.1" and "This clone is set up."). This establishes the release prerequisite,
+  not the whole fresh-clone success bar: the recorded run contains projects and does not establish
+  the no-project case (same transcript, L370-L372, "Not asked about"; correction confirmed by the
+  stand-in, not the owner: `trail/prd/cycle-7.md` § 4.1).

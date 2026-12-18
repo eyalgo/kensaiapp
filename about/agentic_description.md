@@ -24,8 +24,9 @@ PM writes a change request. The product owner turns it into a spec. On a product
 person uses, QA then writes the behaviour scenarios the spec asks for, failing first. The architect
 turns the spec into a design and the tech lead into a plan. When the design says the change publishes text, the content editor
 writes its words. The developer writes the code, each test before the code it checks. The
-senior engineer proves the code does what the change intends, and runs the security review. The
-product's whole test suite then runs once on the final code and, on the products QA writes for,
+senior engineer proves the code does what the change intends. A program measures the code's size,
+complexity and duplication, and the senior engineer then runs the security review. The product's
+whole test suite then runs once on the final code and, on the products QA writes for,
 every scenario too. An auditor reviews the spec, the design, the plan, the words and the code, each
 in a run of its own. The PM seals the change by merging it into `main`. Each step is a separate run.
 A change the PM marks small skips the spec, QA's scenarios, the design, the plan and the audit.
@@ -50,6 +51,10 @@ The program's gates read what the runs left:
 - Each task built test-first must have a failing-test commit older than its code, and the
   developer's closing commit must say which language rules it followed. Otherwise the walk halts.
 - The senior engineer's report must declare `Integrity: pass`. Otherwise the walk halts.
+- The code-quality measurement must not fail. Where the product says so, a file the change touched
+  and left over its size budget, and no smaller than before, fails it, and so does an analyzer that
+  is not installed. Before it, and again at the close, the change branch must pass the size guard and
+  the moved-tests check. A first refusal goes back to the developer, and a second halts the walk.
 - The security report must declare `clean`, `fixed` or `reported`. `stopped`, or no such line, halts
   the walk.
 - On a product with code that a person uses, QA's new scenarios must fail on the code before the
@@ -157,8 +162,11 @@ on branches of their own and joined into the change at the seal. The PM reads th
 refines the station, with the code-integrity and security reports. A product issue among them goes
 back into the plan: the stations that follow can be re-cut, parked or dropped, or work left for the
 Principal PM. A finding about a skill is raised to improve that skill
-([Where what the checks find goes](what-is-in-it.md#where-what-the-checks-find-goes)). No step sends a sealed change back to be reworked from its findings. One loop-back is built: the developer and the architect may each send the walk back to QA's step
-once, saying why. Other retry and loop-back
+([Where what the checks find goes](what-is-in-it.md#where-what-the-checks-find-goes)). No step sends a sealed change back to be reworked from its findings. Three loop-backs are built.
+The developer and the architect may each send the walk back to QA's step once, saying why. The
+developer and the senior engineer may send it back to the architect once on a change, for an import
+cycle between two parts. And a change branch the size guard or the moved-tests check refuses goes back
+to the developer once. Other retry and loop-back
 routing is recorded in `core/doctrine/flow/folder_state_handoff.md` as forward design, not as built.
 So the audit is not the evaluator-optimizer loop Anthropic describes, where one call generates and
 another gives feedback "in a loop".
@@ -232,8 +240,16 @@ without being looked up, and the rules for replying to you
 Each index is read from its source file when the hook runs, so it cannot drift from it.
 
 The developer's run, which can be long, is given a context cap. Past it, a hook tells the run to finish the task it is on, commit, and stop. The program then
-starts a fresh developer run from the next task. What carries over is on disk: the plan and the
-commits.
+starts a fresh developer run from the next task. What carries over is on disk: the plan, the saved
+review and the commits.
+
+The developer is not handed the change's documents whole. A program,
+`core/tools/kensai/entrypoints/task_slice.py`, hands it each task of the plan with only the parts of
+the design and the spec that task cites. Another, `phase_prompt.py` beside it, hands it the
+instructions for each phase of its work only once it is in that phase, and a commit hook refuses a
+task commit made in a phase whose instructions it was never handed. The developer reviews the plan
+once, and a later run of the same change reuses the saved review while the plan, the design and the
+spec are unchanged.
 
 One rule keeps the written context small: a fact has one owner, and every other file points at it
 rather than repeating it (`core/doctrine/governance/single_source.md`).

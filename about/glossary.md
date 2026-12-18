@@ -17,7 +17,7 @@ ends.
 - **The journey:** [Journey](#journey) · [Nemawashi](#nemawashi) · [Seedbed](#seedbed) · [Seed](#seed) · [Shukuba](#shukuba) · [Station](#station) · [Reached-when](#reached-when) · [Tobiishi](#tobiishi) · [Change](#change) · [Change request](#change-request) · [Cut](#cut) · [Pick](#pick) · [Unpick](#unpick) · [Open](#open) · [Refine](#refine) · [Next moves](#next-moves) · [Seal](#seal) · [Small lane](#small-lane) · [Park](#park) · [Close](#close) · [Retire](#retire) · [Drop](#drop) · [Trail](#trail)
 - **The roles:** [PM](#pm) · [Principal PM](#principal-pm) · [Scrum Master](#scrum-master) · [CPO](#cpo) · [CTO](#cto) · [CDO](#cdo) · [Content Manager](#content-manager) · [Principal Architect](#principal-architect) · [Product Owner](#product-owner) · [PO](#po) · [Architect](#architect) · [Tech Lead](#tech-lead) · [Content Editor](#content-editor) · [Developer](#developer) · [Senior Engineer](#senior-engineer) · [Auditor](#auditor) · [QA](#qa) · [Teacher](#teacher) · [Delegate](#delegate) · [Brief](#brief)
 - **The documents:** [PRD](#prd) · [SRS](#srs) · [UXD](#uxd) · [DESIGN](#design) · [CONTENT](#content) · [SDD](#sdd) · [FDR](#fdr) · [NFDR](#nfdr) · [ADR](#adr) · [Companion](#companion) · [Answering run](#answering-run) · [Seat](#seat) · [Settled](#settled) · [What-left file](#what-left-file) · [CHANGELOG](#changelog) · [Code skeleton](#code-skeleton)
-- **The runs and their settings:** [Launcher](#launcher) · [Chain](#chain) · [Documents chain](#documents-chain) · [Change chain](#change-chain) · [Spine](#spine) · [Walk](#walk) · [Pipeline](#pipeline) · [Ask](#ask) · [Spec](#spec) · [Design](#design-1) · [Plan](#plan) · [Content](#content-1) · [Build](#build) · [Changelog line](#changelog-line) · [Prove](#prove) · [Security](#security) · [Audit](#audit) · [Queue](#queue) · [Companion sweep](#companion-sweep) · [Seven ends](#seven-ends) · [Halt report](#halt-report) · [Pin](#pin) · [Context cap](#context-cap) · [Provider](#provider) · [Intelligence](#intelligence) · [Tier](#tier) · [Language packet](#language-packet) · [Gate](#gate) · [Gate environment](#gate-environment) · [Finding](#finding) · [Panel](#panel) · [Journey page](#journey-page) · [Journey server](#journey-server) · [Setup script](#setup-script) · [Notifier](#notifier) · [Receiver](#receiver) · [ID](#id) · [Kaizen](#kaizen) · [Lens](#lens) · [Cold read](#cold-read) · [Fix packet](#fix-packet) · [Fix-author](#fix-author) · [Fixer](#fixer) · [Ratify](#ratify)
+- **The runs and their settings:** [Launcher](#launcher) · [Chain](#chain) · [Documents chain](#documents-chain) · [Change chain](#change-chain) · [Spine](#spine) · [Walk](#walk) · [Pipeline](#pipeline) · [Ask](#ask) · [Spec](#spec) · [Design](#design-1) · [Plan](#plan) · [Content](#content-1) · [Build](#build) · [Changelog line](#changelog-line) · [Prove](#prove) · [Code quality](#code-quality) · [Security](#security) · [Audit](#audit) · [Queue](#queue) · [Companion sweep](#companion-sweep) · [Seven ends](#seven-ends) · [Halt report](#halt-report) · [Pin](#pin) · [Context cap](#context-cap) · [Provider](#provider) · [Intelligence](#intelligence) · [Tier](#tier) · [Language packet](#language-packet) · [Gate](#gate) · [Gate environment](#gate-environment) · [Size budget](#size-budget) · [Finding](#finding) · [Panel](#panel) · [Journey page](#journey-page) · [Journey server](#journey-server) · [Setup script](#setup-script) · [Notifier](#notifier) · [Receiver](#receiver) · [ID](#id) · [Kaizen](#kaizen) · [Lens](#lens) · [Cold read](#cold-read) · [Fix packet](#fix-packet) · [Fix-author](#fix-author) · [Fixer](#fixer) · [Ratify](#ratify)
 - **The journey, told two ways:** [The journey in KensaiApp's terms](#the-journey-in-kensaiapps-terms) · [The journey in industry, ticketing and Jira terms](#the-journey-in-industry-ticketing-and-jira-terms)
 
 ## Instance
@@ -292,7 +292,8 @@ dropped instead.
 
 The small lane is the short path for a small change. The PM marks a change small when it opens it,
 with `**Lane:** small` in the change request. Its walk skips the spec, red-behaviour, the design, the
-plan and the audit, and keeps the build, the changelog, Prove, Security, the close and the seal.
+plan and the audit, and keeps the build, the changelog, Prove, Code quality, Security, the close and
+the seal.
 When Prove does not confirm it as small, the change is marked full and walks every step from the
 start.
 
@@ -414,14 +415,17 @@ the Content Editor also writes the change's CHANGELOG entry, with `changelog-lin
 
 The Developer builds each change from the Tech Lead's plan, within the spec's scope. It implements
 each task from its failing tests, and runs the tests that reach that task. The whole suite runs once,
-at the close.
+at the close. A program hands it each task, with the parts of the design and the spec the task
+cites, never the documents whole. It reviews the plan once, and a later run of the same change
+reuses that review while the plan, the design and the spec are unchanged.
 
 ## Senior Engineer
 
 The Senior Engineer reviews the Developer's code and proves that it does what the change intends. It
 adds the tests the intent implies and nobody wrote, corrects a test that was read off the code
 instead of the intent, and fixes the code where a correct test fails. Its step, code-integrity,
-leaves `code-integrity-report.md`. The Senior Engineer then runs the security step, which comes
+leaves `code-integrity-report.md`. It also splits a file the change touched and left over its size
+budget. The Senior Engineer then runs the security step, which comes after the code-quality step and
 before the audit and the seal.
 
 ## Auditor
@@ -507,7 +511,8 @@ SRS and the SDD, after the SDD settles. It is kept as `docs/fdr.md`.
 The NFDR, Non-Functional Design Requirements, is the FDR's pair: the rules a later change must not
 break, such as quality floors, architectural invariants and the imports a module is forbidden. The
 Principal Architect writes it from the settled SRS, SDD and FDR and keeps it as `docs/nfdr.md`. Each
-entry names the upstream fact it comes from.
+entry names the upstream fact it comes from. The product's trust boundaries and threat classes are
+kept beside it, in `docs/threats.md`, which the NFDR points at.
 
 ## ADR
 
@@ -604,8 +609,9 @@ reason, such as `settled`, `sealed` or `stopped`.
 ## Pipeline
 
 The pipeline is the fixed sequence every change goes through: specs, red-behaviour, design, plan,
-content, implementation, changelog, code-integrity, security, the close, audit and seal. Each step is
-a separate agent run, in its own role, except the close, which the program runs itself. A program,
+content, implementation, changelog, code-integrity, code-quality, security, the close, audit and
+seal. Each step is a separate agent run, in its own role, except code-quality and the close, which
+the program runs itself. A program,
 not a model, decides which step runs next. Red-behaviour only does work on a product with code that a
 person uses ([QA](#qa)). The close runs the product's whole test suite once, and on such a product
 every behaviour scenario too. A small change skips some steps ([Small lane](#small-lane)). The section
@@ -645,8 +651,6 @@ text. It is not CONTENT, the product's content standard.
 Build is Under the hood's name for the implementation step: the Developer writes the code, each test
 before the code it checks, and makes the closing commit.
 
-## Prove
-
 ## Changelog line
 
 Changelog line is the pipeline's step after Build, and runs for every change: the Content Editor,
@@ -659,10 +663,22 @@ CHANGELOG, removes from the what-left file what the change wholly builds, and le
 Prove is Under the hood's name for the code-integrity step: the Senior Engineer proves that the code
 does what the change intends, and leaves `code-integrity-report.md`.
 
+## Code quality
+
+Code quality is the pipeline's step after Prove, on every change. A program runs it, and no model:
+it measures the product's files and functions, their size, length, complexity and duplication, and
+ShellCheck's findings on Shell code. A product gets the same measurement as a command of its own,
+with a CI job and the list of analyzers to install. An analyzer that is not installed halts the walk
+here, unless the walk runs on your own Mac with `--gate-owners-mac`. Of what it measures, only the
+size budget can fail the step, and only where the product's `code-quality.json` sets
+`"size_budget": "fail"` ([Size budget](#size-budget)). Every other finding is reported. A product
+with no `code-quality.json` is measured by core's default, which sets `"fail"`.
+
 ## Security
 
-Security is the pipeline's step after Prove: the Senior Engineer runs the product's dependency audit
-and reads the change's code for security holes, with `development-security`. It fixes what its rules
+Security is the pipeline's step after Code quality: the Senior Engineer runs the product's dependency audit
+and reads the change's code for security holes, with `development-security`. It reads the product's
+trust boundaries and threat classes from `docs/threats.md`. It fixes what its rules
 allow, writes an exception for an advisory the product does not reach, and reports the rest for the
 PM. It leaves `security-report.md`, whose first line is `clean`, `fixed`, `reported` or `stopped`.
 Only `stopped` halts the walk: a fix needs a move the step may not make, and the questions go to you.
@@ -770,8 +786,19 @@ report declaring `Integrity: pass`. A failed one halts the walk.
 A gate environment is where a product's tests and other gates run. The product's CI decides it: a
 Podman container when the CI runs on Linux, a macOS guest under Tart when it runs on macOS or the
 product holds Swift, and your own Mac for a product with no CI. Where the CI runs a matrix, each
-version gets an environment of its own. `--gate-owners-mac` on a change chain, or on `build-idea`,
+version gets an environment of its own. A project card's `Gate image:` line can name one container
+for all of a product's gates instead. `--gate-owners-mac` on a change chain, or on `build-idea`,
 asks for your Mac instead.
+
+## Size budget
+
+A size budget is how long a file may grow: 400 counted lines for a production file and 800 for a
+test file, in every language with a packet. A change that touches a file over its budget leaves it
+smaller than it found it, by moving at least one piece out, and the piece's tests move with it. The
+commit hooks hold this for KensaiApp and for every repository whose hooks route to its core: the
+size guard refuses a commit that leaves a touched file over its budget and no smaller, and the
+moved-tests check refuses a piece moved out while its tests stay behind. The code-quality step judges
+by the same rule ([Code quality](#code-quality)).
 
 ## Finding
 
@@ -887,7 +914,7 @@ hold the gate.
 4. Walk the station through the pipeline. The building inside a station runs as one or more
    Tobiishi, which are change units. The PM opens each with `tobiishi-open`, and the chain carries it
    end to end: specs → design → plan → content → implementation → changelog → code-integrity →
-   security → audit → seal. A station may take several Tobiishi before its reached-when is met.
+   code-quality → security → audit → seal. A station may take several Tobiishi before its reached-when is met.
 5. Seal each change unit. Each change unit is sealed by `tobiishi-seal`, and it lands sealed on
    `main`.
 6. Refine the route. After each change unit lands, the PM runs `shukuba-refine`. It re-reads the

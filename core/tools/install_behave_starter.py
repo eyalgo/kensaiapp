@@ -35,7 +35,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
 
-__version__ = "1.0.0"
+# `_how` moved out to shrink this file; the name stays importable from here.
+from kensai.domain.porcelain_code import _how
+from kensai.entrypoints.commit_builder.program_path import builder_program
+
+__version__ = "1.0.1"
 
 
 # ── what crosses the committer port ──────────────────────────────────────────
@@ -256,23 +260,6 @@ class GitCli(Git):
 
 
 _IGNORED = "!!"
-
-
-def _how(code: str) -> tuple[str, ...]:
-    """What a two-letter porcelain status code says git holds uncommitted about a path."""
-    if code == "??":
-        return ("untracked",)
-    if "U" in code or code in ("AA", "DD"):
-        return ("unmerged",)
-    staged, worktree = code[0], code[1]
-    how = []
-    if staged != " ":
-        how.append("staged")
-    if worktree in ("M", "T"):
-        how.append("modified")
-    if worktree == "D":
-        how.append("deleted")
-    return tuple(how)
 
 
 class BuilderCommitter(Committer):
@@ -520,7 +507,7 @@ def _one_line(text: str) -> str:
 EXIT_STOP = 1
 EXIT_UNEXPECTED = 1
 EXIT_USAGE = 2
-BUILDER = Path(__file__).resolve().parent / "commit_builder.py"
+BUILDER = Path(builder_program(str(Path(__file__).resolve().parents[1])))
 
 
 def build_installer(

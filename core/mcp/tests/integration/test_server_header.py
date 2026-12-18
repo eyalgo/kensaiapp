@@ -48,7 +48,7 @@ LAUNCHER_OUTPUTS = (
     "stderr",
 )
 PREVIEW_OUTPUTS = tuple(name for name in LAUNCHER_OUTPUTS if name != "outcome")
-SEAT_OWNED_WITH_NO_TOOL = ("tobiishi-seal", "nemawashi-unpick", "nemawashi-drop")
+SEAT_OWNED_WITH_NO_TOOL = ("tobiishi-seal", "nemawashi-unpick", "nemawashi-drop", "product-card")
 
 
 def test_the_header_holds_a_claude_code_and_a_codex_add_command_in_a_relative_and_a_user_scope_form(

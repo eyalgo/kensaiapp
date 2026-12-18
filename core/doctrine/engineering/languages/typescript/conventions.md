@@ -1,5 +1,5 @@
 ---
-version: "1.2.0"
+version: "2.1.0"
 ---
 
 # TypeScript — conventions
@@ -106,3 +106,15 @@ language to say which comment form carries that exception
   it is the only comment form that belongs on an export.
 - **A `@param` or `@returns` tag that restates the signature is deleted.** The signature is checked
   by the type gate and the tag is not, so the two drift in one direction only.
+
+## File and function budget
+
+A production file is at most 400 counted lines, and a function is at most 50 lines, counted as the definitions below say. Each is a ceiling: a file or a function at the number is within budget, and one line more is over.
+
+- A counted line is one physical line of the file, the count scc reports as `Lines`, which counts code, comment and blank lines alike. It is the same count for all six registered languages, so a reader checks it by counting the lines of the file.
+- A function is what rust-code-analysis emits as a function space, and its size is the inclusive span of physical lines from its first line to its last. A lambda or closure counts as part of its enclosing function, as that collector defines it.
+- A test file is a file whose path has a folder named `tests/` at any depth, or whose file name ends in `*.test.ts`, `*.spec.ts`, `*.test.tsx` or `*.spec.tsx`; its content never decides. That covers `tests/unit/<module>.test.ts` and layer 5's `tests/e2e/<flow>.spec.ts`.
+- A test file is at most 800 counted lines, counted as a production file's are, and a test file at 800 is within its budget. No line of test code counts toward a production file's size.
+- The budget binds every production file of this language in a product KensaiApp manages and in KensaiApp's own tree, its tools, launchers, hooks and scripts. A file of no registered language has no budget: Markdown, YAML, JSON, TOML and a template are not counted.
+
+What a unit and a split are is `developer_standards.md` § *One job, within a budget* and § *Topology and layout*. The `code-quality` step reports these sizes (`quality_gates.md` § *Measured, not gated*). Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget, fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that changes a production file or a test file and leaves it over its budget with no fewer counted lines than at its base. The rule it holds a commit to, and what the base is, are `developer_standards.md` § *One job, within a budget*. A function over its budget fails nothing.

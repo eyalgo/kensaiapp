@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 import check_record_privacy
+from kensai.domain.acceptance_record import ACCEPTANCE_HOME
 
 HOME = "/Users/morgan"
 LOGIN = "mlovelace"
@@ -151,6 +152,24 @@ def test_a_docs_record_anywhere_is_read(
 
     assert status == 1
     assert f"{record}:1: [home-path]" in err
+
+
+@pytest.mark.parametrize(
+    ("path", "read"),
+    [
+        (f"{ACCEPTANCE_HOME}/docs/r.txt", True),
+        (f"{ACCEPTANCE_HOME}/team/docs/r.txt", True),
+        (f"{ACCEPTANCE_HOME}/r.txt", False),
+        (f"{ACCEPTANCE_HOME}/team/r.txt", False),
+        (f"{ACCEPTANCE_HOME}/docs", False),
+    ],
+)
+def test_within_the_acceptance_home_only_a_record_under_a_docs_folder_is_read(
+    path: str, read: bool
+) -> None:
+    # `acceptance_records.md` § The five values a record holds: the hook reads a record under a
+    # `docs` folder within the home, and a record elsewhere in the home is outside it.
+    assert check_record_privacy.is_record(path) is read
 
 
 @pytest.mark.parametrize(

@@ -49,7 +49,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from kensai_mcp.ports.journey import JourneyFiles, LauncherProcess
+from kensai_mcp.domain.journey.launcher_call import LauncherProcess
+from kensai_mcp.ports.journey import JourneyFiles
 
 _REPORT_SUFFIX = "_report.md"
 _SEED_FILE = "seed.md"

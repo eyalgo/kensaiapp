@@ -1,5 +1,5 @@
 ---
-version: "2.0.0"
+version: "2.1.0"
 ---
 
 # development-security — the Senior Engineer's security lens, on a change's branch
@@ -31,7 +31,8 @@ the rest.**
    it."
 
 **What is left is the PM's.** An unfixed hole, a reached advisory with no allowed fix, a dependency
-audit that did not run, an exception written under the default window or one the audit does not read:
+audit that did not run, a scanner that did not run, a threats file that is missing or does not state a
+part, an exception written under the default window or one the audit does not read:
 the report carries each one, and the PM reads it and decides what to do —
 the owner's words: "The part that the PM looks at it and decides what to do." You do not rank it, route
 it or decide its fate, and nothing you leave holds the seal. The report's verdict line says that
@@ -129,10 +130,12 @@ reader can tell the two apart.
 ### First, decide which threats this product has
 
 The threat classes **follow the product's artifact class and are not assumed**
-(`<CORE>/templates/product-templates/nfdr_template.md` § 2). Read the product's NFDR § 2 *Security* and
-§ 3 *Authentication & access control* first: the trust boundaries they name are where you look, and
-the threat classes they name are the ones you look for. Where the NFDR is silent, read the artifact
-class off the product itself.
+(`<CORE>/templates/product-templates/nfdr_template.md` § 2). First read the product's threats file,
+`<Product path>/docs/threats.md`, as it stands on the change's branch. The trust boundaries under its
+`## Trust boundaries` are where you look, and the threat classes under its `## Threat classes` are the
+ones you look for. A part that holds the one line `None.`, or that the file does not state, is read
+off the product's artifact class, by the lists below. Which state a part is in, and the line a part not
+stated leaves for the PM, are `SKILL.md` § 3's.
 
 - **Code that serves, stores or processes input** — the OWASP Top 10:2025 is the list, and Anthropic's
   five categories are its sharpest corners:
@@ -169,9 +172,11 @@ A product with both kinds of artifact gets both lists, each over its own files.
 
 ### The three phases
 
-1. **Context.** Read the product's security model before the change: the NFDR's boundaries, the
-   validation, escaping, permission and quoting patterns the code already follows, and the libraries
-   it already trusts for them.
+1. **Context.** Read the product's security model before the change: the trust boundaries under the
+   threats file's `## Trust boundaries` and the threat classes under its `## Threat classes` (read off
+   the product's artifact class for a part stated as `None.` or not stated), the validation, escaping,
+   permission and quoting patterns the code already follows, and the libraries it already trusts for
+   them.
 2. **Comparison.** Read the change against those patterns. A new entry point, a new place where
    outside data arrives, a new tool grant, and a departure from a pattern the rest of the code keeps
    are where holes are.

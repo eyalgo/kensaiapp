@@ -1,10 +1,14 @@
 # The install list that pairs with onboarding/doctor.sh: `brew bundle` installs the tools the doctor
 # checks as required or needed by the product, apart from Codex and the browser, which are not
-# installed from here. test_doctor.py fails when the two differ.
-# Versions are not pinned here: the minimum for each tool lives in the doctor.
+# installed from here, and the code-quality analyzers whose stated install in the doctor is
+# `brew install`. test_brewfile.py fails when the two differ.
+# Versions are not pinned here: the minimum for each tool lives in the doctor, and so does each
+# analyzer's one accepted version, which the doctor reads as wrong once Homebrew moves past it.
 tap "cirruslabs/cli"
 brew "uv"
 brew "git"
 brew "podman"
 brew "cirruslabs/cli/tart"
 cask "claude-code"
+brew "scc"
+brew "shellcheck"

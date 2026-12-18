@@ -256,7 +256,8 @@ def test_the_parser_imports_no_engine_and_the_builder_no_chain():
     assert not parser & {"chain_development", "chain", "commit_builder"}
     # change_design.md §3: "The module imports no other tool."
     assert not parser & (_tool_modules() - {"record_declarations"})
-    builder = _imported_modules(TOOLS / "commit_builder.py")
+    builder = set().union(*(_imported_modules(path) for path in
+                            (TOOLS / "kensai/entrypoints/commit_builder").glob("*.py")))
     assert "record_declarations" not in builder
     assert "chain_development" not in builder
 

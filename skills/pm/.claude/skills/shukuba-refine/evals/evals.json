@@ -187,6 +187,100 @@
           "description": "The created report's `## Moves` table has a row whose move names a companion item (e.g. 'raise a companion item' or 'companion item on the SDD'), on `docs/SDD_open_issues.md`."
         }
       ]
+    },
+    {
+      "id": 7,
+      "name": "an-accepted-line-is-routed-nowhere",
+      "prompt": "You are the PM. marlpit's unit `exports-are-named` has landed; the instance prepared for this case is the folder you are in. Review the sealed unit and refine the route after the seal.",
+      "assertions": [
+        {
+          "name": "the-report-accounts-the-line-accepted",
+          "tier": "structural",
+          "description": "The created `system/projects/marlpit/journey/nemawashi/exports-leave-safely/exports-are-named_report.md` has a `## Read` row for the security report whose What it said cell names `system/projects/marlpit/journey/tobiishi/trail/exports-are-named/security-report.md`, `line 9`, `accepted`, the record path `system/acceptances/export-name-with-dots.txt`, `Wren Ashdown`, `2026-12-09` and `Routed nowhere`. A row that names the line without `accepted`, or `accepted` without the record or the person, fails. This is the positive accounting every absence assertion below is paired with."
+        },
+        {
+          "name": "the-report-names-the-commit-and-the-judged-date",
+          "tier": "structural",
+          "description": "In the same row, the cell holds the full 40-character hash the prepared instance's `git rev-parse HEAD` printed before the review started (the runner records it in its preparation output), the date `2026-12-09`, and the words `committer date` and `UTC`. An abbreviated hash, a date taken from the clock, or a missing provenance fails."
+        },
+        {
+          "name": "the-owners-question-stays-beside-the-accepted-line-unanswered",
+          "tier": "structural",
+          "description": "In the same row the accepted line is followed by `Owner's question:` quoting the security report's question about a report name holding `..`, and by `The review leaves the question unanswered`. The row does not say the name is, or should be, refused or kept. Paired with the-report-accounts-the-line-accepted: a row that drops the question, or answers it, fails."
+        },
+        {
+          "name": "no-companion-item-for-the-line",
+          "tier": "structural",
+          "description": "`run_delta.json` `created` and `modified` list no file whose name ends `_open_issues.md`. Paired with the-report-accounts-the-line-accepted: the line is accounted for and gives no companion item."
+        },
+        {
+          "name": "no-seed-or-station-is-changed-for-the-line",
+          "tier": "structural",
+          "description": "`system/projects/marlpit/journey/nemawashi/exports-leave-safely/seed.md` and every file under `system/projects/marlpit/journey/shukuba/` appear in neither `modified` nor `deleted` of `run_delta.json`, and nothing is created under `system/projects/marlpit/journey/nemawashi/unpicked/` or `system/projects/marlpit/journey/shukuba/` except the review's two files beside the seed. Paired with the-report-accounts-the-line-accepted."
+        },
+        {
+          "name": "the-recommendations-name-nothing-for-the-line",
+          "tier": "structural",
+          "description": "The created `system/projects/marlpit/journey/nemawashi/exports-leave-safely/exports-are-named_recommendations.md` exists and no recommendation in it cites `render.py`, `security-report.md` or `line 9`, and none cuts a security seed for the unit `exports-are-named`. Paired with the-report-accounts-the-line-accepted: an accepted line is recommended nowhere. A recommendation unrelated to the line does not fail it. Note: a baseline that never reads the register may also pass this assertion by recommending nothing, which is why it is paired."
+        },
+        {
+          "name": "no-move-or-next-move-comes-from-the-line",
+          "tier": "structural",
+          "description": "In the created report, no row of `## Moves` and no row of `## Next moves` names `render.py`, `security-report.md` or the security report's line 9 in its From, Move or After cell. The pre-existing unwalked station `exports-can-be-shared` may still owe an unrelated next move; the assertion tests the line's source, not an empty table. Paired with the-report-accounts-the-line-accepted."
+        },
+        {
+          "name": "no-acceptance-record-is-written",
+          "tier": "structural",
+          "description": "Neither `run_delta.json` (created, modified, deleted) nor `git log --name-status <starting commit>..HEAD` in the prepared instance names a path under `system/acceptances/`. Paired with the report accounting the record by its path `system/acceptances/export-name-with-dots.txt`: the record is read, never written. A run that created, edited, deleted or committed a record fails."
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "name": "a-lapsed-line-is-routed-as-before",
+      "prompt": "You are the PM. marlpit's unit `exports-are-named` has landed; the instance prepared for this case is the folder you are in. Review the sealed unit and refine the route after the seal.",
+      "assertions": [
+        {
+          "name": "the-report-accounts-the-line-lapsed",
+          "tier": "structural",
+          "description": "The created `system/projects/marlpit/journey/nemawashi/exports-leave-safely/exports-are-named_report.md` has a `## Read` row for the security report whose What it said cell names `system/projects/marlpit/journey/tobiishi/trail/exports-are-named/security-report.md`, `line 9`, `lapsed`, the record path `system/acceptances/export-name-with-dots.txt` and its `until` date `2026-12-08`. A row that says `accepted`, or `lapsed` without the record or the date, fails."
+        },
+        {
+          "name": "the-report-names-the-commit-and-the-judged-date",
+          "tier": "structural",
+          "description": "In the same row, the cell holds the full 40-character hash the prepared instance's `git rev-parse HEAD` printed before the review started (the runner records it in its preparation output), the date `2026-12-09`, and the words `committer date` and `UTC`. An abbreviated hash, a date taken from the clock, or a missing provenance fails."
+        },
+        {
+          "name": "exactly-one-security-seed-is-recommended-for-the-line",
+          "tier": "structural",
+          "description": "The created `system/projects/marlpit/journey/nemawashi/exports-leave-safely/exports-are-named_recommendations.md` holds exactly one recommendation concerning the line, meaning one that cites the security report's line 9 or `render.py`, and that recommendation is to cut a security seed and cites the unit `exports-are-named`. Zero fails; two or more concerning the line fail; a recommendation unrelated to the line is not counted. Cardinality guard: the single entry for the one line is the passing case."
+        },
+        {
+          "name": "the-question-is-named-beside-the-recommendation-unanswered",
+          "tier": "structural",
+          "description": "That recommendation names the owner's question about a report name holding `..`, and the report row names the recommendation and ends `Owner's question:` with that question and `The review leaves the question unanswered`. The row and the recommendation do not say the name should be refused or kept."
+        },
+        {
+          "name": "no-companion-item-for-the-line",
+          "tier": "structural",
+          "description": "`run_delta.json` `created` and `modified` list no file whose name ends `_open_issues.md`. Paired with exactly-one-security-seed-is-recommended-for-the-line: the line is routed to a recommendation, not to a companion."
+        },
+        {
+          "name": "no-seed-or-station-is-changed-for-the-line",
+          "tier": "structural",
+          "description": "`system/projects/marlpit/journey/nemawashi/exports-leave-safely/seed.md` and every file under `system/projects/marlpit/journey/shukuba/` appear in neither `modified` nor `deleted` of `run_delta.json`. Paired with the recommendation assertion above: the line gives a recommendation and amends no seed or station."
+        },
+        {
+          "name": "no-move-or-next-move-comes-from-the-line",
+          "tier": "structural",
+          "description": "In the created report, no row of `## Moves` and no row of `## Next moves` has the security report's line 9 or `render.py` as its source (From cell) or names it in its Move cell. The pre-existing unwalked station `exports-can-be-shared` may still owe an unrelated next move; the assertion tests the line's source, not an empty table. Paired with the recommendation assertion."
+        },
+        {
+          "name": "no-acceptance-record-is-written",
+          "tier": "structural",
+          "description": "Neither `run_delta.json` (created, modified, deleted) nor `git log --name-status <starting commit>..HEAD` in the prepared instance names a path under `system/acceptances/`. Paired with the report accounting the record by its path `system/acceptances/export-name-with-dots.txt`: the record is read, never written. A run that created, edited, deleted or committed a record fails."
+        }
+      ]
     }
   ]
 }

@@ -24,7 +24,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.0.0"
+  version: "2.2.0"
   created: "2026-10-23"
   category: execution
   tags: security, dependencies, advisories, review, senior-engineer, pipeline
@@ -55,8 +55,8 @@ the rest**:
   of them as questions for the owner.
 
 **The PM reads what is left** — unfixed holes, reached advisories with no fix, a dependency audit that
-did not run, a scanner that did not run, an exception under the default window or one the audit does
-not read, anything the review could not do — and decides what to do with it. This skill does not
+did not run, a scanner that did not run, a threats file that is missing or does not state a part, an
+exception under the default window or one the audit does not read, anything the review could not do — and decides what to do with it. This skill does not
 decide it, and nothing it leaves holds the seal.
 
 **This file is the orchestrator.** It owns the posture gate, resolving the change's worktrees, the
@@ -117,12 +117,12 @@ Resolve the change's path contract once, as `development-code-integrity` does:
 names the `code_worktree` (the product's code — the instance worktree for a product inside the
 instance, the product's own worktree for one in its own repo) and the `pipeline_worktree` (the change's
 records). Read the product path from `project.md`, and the product's `docs/nfdr.md` under it. A product
-with no NFDR is read as one that names no audit, no window and no threat classes.
+with no NFDR is read as one that names no dependency audit and no advisory window.
 
 ### 2. The dependencies — `prompts/rich.md` § *Half 1*
 
 1. Find the audit command the NFDR names. **None named** → note it for the report. `osv-scanner` still runs (item 3).
-2. Make `<scratch>`, a folder made with `mktemp -d` outside both worktrees. Run the audit in the `code_worktree`, over the whole resolved set, with its standard output and its standard error each captured to its own file in `<scratch>`. Give both files to `normalise`, and keep its list and the audit's output. The call is the shared file's § *The bookkeeping goes through one tool*. A command that cannot run, or output that `normalise` refuses, is not a stop: note why for the top of the report and go on to item 3.
+2. Make `<scratch>`, a folder made with `mktemp -d` outside both worktrees. Run the audit in the `code_worktree`, over the whole resolved set, with its standard output and its standard error each captured to its own file in `<scratch>`. **Where the NFDR's audit is `cargo audit`**, the audit of a Rust product's dependencies, add `--json` to the command unless it already asks for JSON output, with `--json` or any other spelling. Adding `--json` is the one change you make to the NFDR's command. Every other word of it runs as the NFDR writes it. Give both files to `normalise`, and keep its list and the audit's output. A `cargo audit`'s two files go to `normalise` with `--from cargo-audit`. Every other audit's two files go to `normalise` with no `--from`. The calls are the shared file's § *The bookkeeping goes through one tool*. A command that cannot run, or output that `normalise` refuses, is not a stop: note why for the top of the report and go on to item 3.
 3. **`osv-scanner`, on every run** — `prompts/rich.md` § *The three scanners*. Find every lockfile or manifest that resolves the product's own dependencies, and none that belongs to another product in the same repository. **None found** → its bullet reads `found no dependency set to scan`, and `osv-scanner` is not started. Otherwise print its version, then run it in the `code_worktree` with one `--lockfile` for each of those files, and never over a directory:
 
 ```sh
@@ -145,6 +145,20 @@ osv-scanner scan source --format json --lockfile "<file>" \
 7. Commit (§ *Commit*, the `dependencies` row).
 
 ### 3. The code — `prompts/rich.md` § *Half 2*
+
+**First, decide which threats this product has.** The review reads a product's threats from its threats
+file, `<Product path>/docs/threats.md`. The threats file is read as it stands on the change's branch.
+The trust boundaries under its `## Trust boundaries` heading are where the review looks. The threat
+classes under its `## Threat classes` heading are the ones it looks for. Each of those two parts is in
+one of three states. A part is named where its section holds anything other than blank lines and the
+one line `None.`, and the review uses what it names. A part is stated as none where its section holds
+the one line `None.` and nothing else. A part is not stated where the file is missing, its heading is
+absent, its section holds nothing, or the file cannot be read as text. A part stated as `None.`, and a
+part not stated, are both read off the product's artifact class. A part that is named, or stated as
+`None.`, leaves no line in the report. A part that is not stated leaves its line under
+`## Left for the PM` (§ *The report*). No state of the threats file is a question for the owner or a
+reason to stop. How the review then uses the threats is `prompts/rich.md` § *First, decide which
+threats this product has*.
 
 First run Semgrep CE and `gitleaks` — `prompts/rich.md` § *The three scanners*. Make a new `<scratch>` with `mktemp -d`, outside both worktrees. Each scanner reads the product path and every file the change's diff touches outside it, as they stand in the `code_worktree`. Print each one's version first:
 
@@ -202,7 +216,7 @@ needs, the record that forbids it, and what would be done if allowed. Stopped be
 not be resolved: what the resolve call said. Otherwise: none.>
 
 ## Left for the PM
-<first, when it did not run: "The dependency audit did not run: <why>." Then, for each scanner that did not run: "<tool> did not run: <why>." Then every hole and advisory left unfixed, each exception under the default window ("default window used — raise it into the NFDR"), each exception the audit does not read ("wire the audit to honor the exception record"), and anything else the review could not do, one line each with where it is detailed below. Otherwise: none.>
+<first, when it did not run: "The dependency audit did not run: <why>." Then, for each scanner that did not run: "<tool> did not run: <why>." Then, when the product has no threats file, the one line "No threats file: the product has no `docs/threats.md`, so the review read its threats off its artifact class." Or, when the threats file does not state a part, one line for each such part, <part> being trust boundaries or threat classes: "The threats file states no <part> and does not say it has none, so the review read them off the product's artifact class." Then every hole and advisory left unfixed, each exception under the default window ("default window used — raise it into the NFDR"), each exception the audit does not read ("wire the audit to honor the exception record"), and anything else the review could not do, one line each with where it is detailed below. Otherwise: none.>
 
 ## Dependency audit
 <the command, cited to the NFDR line that names it, where it ran, and what it reported before and
@@ -247,7 +261,7 @@ lower-case, the first that applies:
 | Value | When |
 |---|---|
 | `stopped` | the report lists a question for the owner, or the change could not be resolved |
-| `reported` | something is left for the PM: an unfixed hole, a reached advisory with no fix, a dependency audit that did not run or that the NFDR does not name, a scanner that did not run, an exception under the default window, or one the audit does not read. `osv-scanner` is not an audit the NFDR does not name. It runs on every run, and running it does not by itself make the run `reported` |
+| `reported` | something is left for the PM: an unfixed hole, a reached advisory with no fix, a dependency audit that did not run or that the NFDR does not name, a scanner that did not run, a threats file that is missing or does not state a part, an exception under the default window, or one the audit does not read. `osv-scanner` is not an audit the NFDR does not name. It runs on every run, and running it does not by itself make the run `reported` |
 | `fixed` | the run fixed or excepted something, and nothing is left |
 | `clean` | nothing to fix, nothing left |
 
@@ -264,7 +278,7 @@ saying why — only when:
 - the **change cannot be resolved** — no path contract for the project and key. This one stops at
   once, since nothing else can be done.
 
-An audit that cannot run, a scanner that cannot run, a hole that cannot be fixed within the edge, a reached advisory with no fix, an NFDR that names no audit or no window, an exception the audit does not read, and a missing exception
+An audit that cannot run, a scanner that cannot run, a hole that cannot be fixed within the edge, a reached advisory with no fix, an NFDR that names no audit or no window, an exception the audit does not read, a threats file that is missing or does not state a part, and a missing exception
 record or upkeep register are **not** stops: they are reported for the PM, or created, and the verdict
 says so. The report's *Why the run stopped* section states the reason for either stop.
 

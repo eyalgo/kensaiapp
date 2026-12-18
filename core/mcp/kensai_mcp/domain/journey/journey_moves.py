@@ -36,8 +36,8 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from kensai_mcp.domain.journey.launcher_call import LauncherEnding
-from kensai_mcp.ports.journey import LauncherDeclarations, LauncherProcess
+from kensai_mcp.domain.journey.launcher_call import LauncherEnding, LauncherProcess
+from kensai_mcp.ports.journey import LauncherDeclarations
 
 _COMMENT_START = "<!--"
 _ARGUMENT_NAME = r"[a-z0-9][a-z0-9-]*"

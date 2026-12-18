@@ -5,7 +5,8 @@ WHY THIS EXISTS. Three reds reached `main` on 2026-10-07 (repaired in `b3b64e675
 answer: an ordered list of entries, each a glob over instance-relative paths and the names of the
 suites it guards, and a lookup that turns a set of paths into the suites to run. It runs nothing and
 reads nothing from disk — the commit and merge gates that call it are separate changes, and the
-tests in `test_suite_map.py` hold the map against the tracked tree, so a new path cannot slip by.
+tests in `core/tools/tests/integration/test_suite_map_on_disk.py` hold the map against the tracked
+tree, so a new path cannot slip by.
 
 Patterns match over `/`-separated segments: `*` stays inside one segment and `**` spans any number
 of whole segments, none included — so `core/**` matches `core` itself. The matcher is written here
@@ -19,7 +20,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
-__version__ = "1.5.0"
+__version__ = "1.6.1"
 
 
 class SuiteMapError(ValueError):
@@ -56,8 +57,9 @@ def _pytest(*targets: str) -> tuple[str, ...]:
 
 
 # `skill-local` names each skill directory holding a `test_*.py` — pytest skips the `.claude/`
-# directories those sit in, so `pytest skills/` collects nothing. `test_suite_map.py` derives the
-# list from `git ls-files` and fails when this one drifts from it.
+# directories those sit in, so `pytest skills/` collects nothing.
+# `core/tools/tests/integration/test_suite_map_on_disk.py` derives the list from `git ls-files` and
+# fails when this one drifts from it.
 _SKILL_LOCAL_DIRECTORIES = (
     "skills/experimental/.claude/skills/skill-evals/eval-viewer",
     "skills/experimental/.claude/skills/skill-evals/scripts",
@@ -79,7 +81,7 @@ _SYSTEM_READERS = (
     "core/tools/test_written_forward.py",
     "core/tools/test_check_vendor_neutrality.py",
     "core/tools/test_templates_are_instance_neutral.py",
-    "core/tools/test_journey_status.py",
+    "core/tools/tests/integration/test_journey_status_on_disk.py",
     "core/mcp/tests/unit/test_server.py",
     "core/mcp/tests/integration/test_server_integration.py",
     "core/mcp/tests/e2e/test_server_e2e.py",
@@ -100,6 +102,7 @@ SUITE_MAP = SuiteMap(
         Suite("workflows", ("node", "--test", ".claude/workflows/tests/")),
         Suite("skill-local", _pytest(*_SKILL_LOCAL_DIRECTORIES)),
         Suite("products", _pytest("products/")),
+        Suite("findings", _pytest("-c", "core/findings/pyproject.toml", "core/findings/tests/")),
         Suite("onboarding", _pytest("-c", "core/pytest.ini", "onboarding/")),
         Suite("system-readers", _pytest(*_SYSTEM_READERS)),
         Suite("journey-links", (
@@ -107,10 +110,12 @@ SUITE_MAP = SuiteMap(
     ),
     entries=(
         Entry("core/**", ("tools", "mcp", "launchers", "hooks", "claude-tests", "system-readers")),
+        Entry("core/findings/**", ("findings",)),
         Entry(
             ".claude/**",
             ("tools", "mcp", "launchers", "hooks", "claude-tests", "workflows", "system-readers"),
         ),
+        Entry(".codex/hooks/context_cap.py", ("system-readers",)),
         Entry("skills/**", ("tools", "mcp", "launchers", "hooks", "skill-local", "system-readers")),
         Entry("system/**", ("system-readers", "journey-links")),
         Entry("products/**", ("products",)),

@@ -32,32 +32,13 @@ import pytest
 import chain_development as cd
 import gate_suite
 from test_deliver_change import empty_product
-from test_gate_suite import (
-    CARD_COMMAND,
-    CHECK_INPUTS,
-    CHECK_PATHS,
-    CHECK_RECORD,
-    CHECK_TRACKED,
-    CI_NONE,
-    CI_UNREADABLE,
-    CheckHarness,
-    DOES_NOT,
-    forbidden_host,
-    OWES,
-    PROJECT,
-    RESOLVES,
-    WORKTREE,
-    DASH,
-    Harness,
-    card_text,
-    ci_readable,
-    container_raw,
-    guest_raw,
-    mac_raw,
-    raw_input,
-    source,
-    stage_record,
-)
+from testing.test_gate_suite_checks_support import (
+    CHECK_INPUTS, CHECK_PATHS, CHECK_RECORD, CHECK_TRACKED, CheckHarness, DOES_NOT, forbidden_host,
+    OWES, RESOLVES, stage_record)
+from testing.test_gate_suite_execution_support import (
+    CARD_COMMAND, WORKTREE, DASH, Harness, card_text, container_raw, guest_raw, mac_raw)
+from testing.test_gate_suite_findings_support import (
+    CI_NONE, CI_UNREADABLE, PROJECT, ci_readable, raw_input, source)
 
 CORE_ROOT = Path(__file__).resolve().parent.parent
 RECIPE = CORE_ROOT / "prompts" / "gate_suite.md"
@@ -348,93 +329,8 @@ def test_the_recipe_blocks_are_accepted_for_the_close():
         assert run_adopted(harness, label, "close", raw) == 0, label
 
 
-# ==================================================================================================
-# The developer's skill (development-implementation)
-# ==================================================================================================
-
 DEVELOPER_SKILL = (CORE_ROOT.parent / "skills" / "developer" / ".claude" / "skills"
                    / "development-implementation" / "SKILL.md")
-DEVELOPER_PROMPTS = DEVELOPER_SKILL.parent / "prompts"
-
-
-def developer_files() -> list[Path]:
-    """The developer skill's text: `SKILL.md` and every phase prompt, found on disk."""
-    return [DEVELOPER_SKILL, *sorted(DEVELOPER_PROMPTS.glob("*.md"))]
-
-
-def developer_text() -> str:
-    return "\n".join(path.read_text() for path in developer_files())
-
-
-# --- the developer makes no whole-suite run (CP-2215, CP-2226) ------------------------------------
-
-
-def developer_marker_body() -> str:
-    """The closing marker's body template: the fenced block under the `**Body:**` bullet."""
-    [body] = re.findall(r"- \*\*Body:\*\*\n\n```\n(.*?)\n```", DEVELOPER_SKILL.read_text(),
-                        re.DOTALL)
-    return body
-
-
-def developer_paragraph(opening: str) -> str:
-    """The one paragraph or list line of the developer skill that opens with `opening`."""
-    [paragraph] = [line.strip() for line in developer_text().splitlines()
-                   if line.strip().startswith(opening)]
-    return paragraph
-
-
-def test_developer_skill_issues_no_whole_suite_run():
-    text = developer_text()
-    calls = [block for block in re.findall(r"```(?:sh|bash)[^\n]*\n(.*?)```", text, re.DOTALL)
-             if 'gate_suite.py" run' in block]
-    assert calls == []
-    flat = unwrapped(text)
-    for instruction in ("run the test command", "Run the test command", "Run the test command**",
-                        "the diff and the suite the product already has",
-                        "the closing run goes through the gate tool",
-                        "The closing run goes through the gate tool"):
-        assert instruction not in flat, instruction
-    assert "It never runs the card's whole `Test command:`" in flat
-    for lane_step in ("1. **Baseline green**", "3. **Green again**"):
-        step = developer_paragraph(lane_step)
-        assert "project.md" not in step, lane_step
-    assert "Never run the card's whole `Test command:` here." in developer_paragraph(
-        "1. **Baseline green**")
-
-
-def test_developer_marker_template_declares_no_suite_lines():
-    body = developer_marker_body()
-
-    for prefix in ("Suite:", "Environment:", "Whole-suite run:", "Failing:"):
-        assert not [line for line in body.splitlines() if line.startswith(prefix)], prefix
-    assert "The test command was not run." not in body
-    assert "The environment was not ready." not in body
-    for kept in ("Deferred:", "Language resolution:", "Step 1b review:",
-                 "Developer Review Notes"):
-        assert [line for line in body.splitlines() if line.startswith(kept)], kept
-    assert body.startswith("Deferred:")
-
-
-def test_developer_records_gate_inputs_on_a_change_with_no_plan():
-    paragraph = developer_paragraph("**On a change with no plan, record the gate environment")
-
-    for stated in ("gate_inputs.md", "one `## Gate environment inputs` section",
-                   "one JSON block", "<CORE>/prompts/gate_suite.md` Steps 1, 3 and 4",
-                   "with no owner's ask", '`"guest": null`', "before the closing marker",
-                   "`developer: <key> — gate inputs`",
-                   "On a card reading `Test command: none` write none.",
-                   "A change with a plan written writes none either"):
-        assert stated in paragraph, stated
-
-
-def test_developer_task_gate_is_never_the_whole_suite():
-    paragraph = developer_paragraph("**Where the run holds no unit-tier command, every suite")
-
-    assert "is narrower than the whole suite" in paragraph
-    assert "No task runs the card's whole `Test command:`." in paragraph
-    assert "is not run as written: run the task's own tests by their ids in its place" in paragraph
-    assert "`Task <N> gate narrowed — " in paragraph
-    assert "- Task N gate narrowed — " in developer_marker_body()
 
 
 # ==================================================================================================
@@ -1559,9 +1455,10 @@ def test_adopted_guest_call_refuses_an_unshared_run(gate):
 
 # --- a Linux matrix, through the adopted calls (CP-782 to CP-784) ---------------------------------
 
-from test_gate_suite import (  # noqa: E402
-    CELL_CONTAINERS, CELL_DECLARATIONS, CELL_REFS, CI_FILE, MATRIX_CI_TEXT, failed_line,
-    matrix_harness, matrix_inputs, passed_line)
+from testing.test_gate_suite_findings_support import CI_FILE  # noqa: E402
+from testing.test_gate_suite_matrices_support import (  # noqa: E402
+    CELL_CONTAINERS, CELL_DECLARATIONS, CELL_REFS, MATRIX_CI_TEXT, failed_line, matrix_harness,
+    matrix_inputs, passed_line)
 
 ADOPTERS = (("recipe", RECIPE, "close"),)
 

@@ -17,7 +17,8 @@ from kensai_mcp.domain.journey.journey_moves import (
     declared_moves,
 )
 from kensai_mcp.domain.journey.launcher_call import LauncherEnding
-from kensai_mcp.ports.journey import LauncherDeclarations, LauncherProcess
+from kensai_mcp.domain.journey.launcher_call import LauncherProcess
+from kensai_mcp.ports.journey import LauncherDeclarations
 from server_test_support import _launcher_md
 
 SEATS = {"pm", "principal-pm", "scrum-master"}

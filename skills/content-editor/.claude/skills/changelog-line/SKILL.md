@@ -3,7 +3,7 @@ name: changelog-line
 description: Content-editor-posture skill the change chain runs on a change's branch after implementation and before code integrity. It writes the change's entry under the Unreleased heading of the CHANGELOG.md of each product path the branch changes, with the change's own product path always considered and a change to a root file the structure map lists logged in core/tools/CHANGELOG.md. It removes from docs/what_left.md at the change's own product path only the entries whose whole want the change completes, so a part-complete entry stays. A product path with no CHANGELOG.md loses nothing and the step still finishes, and so does one with no what-left file. It commits on the change's branch in each repository that holds a file it changed, writes changelog-report.md in the change folder as the proof it finished, and never touches main. Halts outside Content Editor posture. Run when a change has implemented work on its branch and its changelog lines and what-left file are not yet brought up to it.
 license: MIT
 metadata:
-  version: "1.4.0"
+  version: "1.4.1"
 ---
 
 # changelog-line
@@ -65,7 +65,7 @@ folder and the branch name). Nothing else is handed over.
 
 ## Workflow
 
-Run from the instance root. The run's own commits go through `<CORE>/tools/commit_builder.py`,
+Run from the instance root. The run's own commits go through `<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`,
 following `<CORE>/doctrine/governance/commit_via_builder.md`. Never `cd` into a repository to run git.
 
 ### 1 — Check the posture

@@ -4,7 +4,7 @@ description: Principal Architect-posture skill that records a product's architec
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.9.0"
+  version: "1.10.0"
   created: "2026-08-30"
   category: product-definition
   tags: adr, nfdr, principal-architect, foundation-step, decision-log, constraint-set
@@ -24,6 +24,9 @@ step; the FDR beside them is the Principal PM's. The sequence is
 `<CORE>/doctrine/setup/setting_up_a_project.md` § *The foundation step*, which owns it and is not
 restated here.
 
+Beside the two records, on a run that writes the NFDR and found no threats file, the run writes the
+product's threats file, `<Product path>/docs/threats.md`, which the NFDR's § 2 points at.
+
 This file is the **orchestrator**: posture, the file loop, path resolution, staging, and the commit.
 **How to author** — the inputs and their authority order, where a decision is found, the three gates
 that decide what earns a record, the ownership test, the constraint bar and its two verification
@@ -32,7 +35,8 @@ and the tone — is the authoring prompt
 **`prompts/rich.md`**, applied at Step 2; a rule referenced
 below by name lives there. The **shapes** are the templates
 **`<CORE>/templates/product-templates/adr_record_template.md`** (one record),
-**`adr_index_template.md`** (the index), **`nfdr_template.md`** (the constraint set) and
+**`adr_index_template.md`** (the index), **`nfdr_template.md`** (the constraint set),
+**`threats_template.md`** (the threats file) and
 **`architecture_open_issues_template.md`** (the companion). None of them is restated here.
 
 **Non-interactive.** The run never blocks on the owner: it derives both records best-effort, writes
@@ -82,6 +86,7 @@ locations (next section); a caller names the **project**, never the paths.
 | `<Product path>/docs/adr/NNNN-slug.md` | One decision record. **Many files, one per decision.** | Permanent and **append-only**. Once its Status reads Accepted the file is never rewritten; the only line that ever changes in it is that Status line, and only to record its supersession. |
 | `<Product path>/docs/adr/README.md` | The index over the records — number, title, status, date. | Permanent, and the one file here that **is** rewritten: it is a projection of the records and is regenerated whenever one lands or changes status. |
 | `<Product path>/docs/nfdr.md` | The constraint set. | Permanent; one document, **revised in place** and versioned, under provenance. |
+| `<Product path>/docs/threats.md` | The product's trust boundaries and threat classes, in `threats_template.md`'s shape, read by its security review (`development-security`). The NFDR's § 2 points at it and does not copy it. | Written once by this run, on the run that writes `nfdr.md` and found no threats file at intake. Never rewritten by it after that: a run that found it leaves it byte for byte as it found it and stages nothing for it. |
 | `<Product path>/docs/architecture_open_issues.md` | The one companion for both records, in the buckets `architecture_open_issues_template.md` defines. Which bucket an item lands in, and how it is led, is the prompt's. | Transient — exists only while something is unresolved. **Its absence is the done signal.** |
 | `<Product path>/docs/trail/architecture/cycle-<N>.md` | Each answered companion, retired whole. | Permanent. |
 | `<Product path>/docs/architecture_decisions.md` | The decisions document: each decision an ADR record or an NFDR entry traces to that no other document the run read states, one entry per decision, headed `## D-<n> — <short title>` and cited as `architecture_decisions.md D-<n>`. Written only for a product missing the SRS, the SDD or both, and only when at least one trace cites it; how an entry is shaped, its status, and which entries go to the owner are the prompt's. | Permanent once written. `<n>` is one higher than the highest entry on disk, and an entry is never renumbered, removed or reused, because a record's or an entry's trace cites it by number. |
@@ -231,6 +236,9 @@ Identify the target project and read:
 - `<Product path>/docs/adr/README.md` — the existing index, if any.
 - `<Product path>/docs/nfdr.md` — the existing constraint set, if any. It is the settled baseline the
   prompt's stability rule holds against re-derivation; none here means this run is a first authoring.
+- `<Product path>/docs/threats.md` — whether it exists at intake. Where it does, it is input, read like
+  the rest of `docs/`, and never output: this run leaves it byte for byte as it found it, whether or
+  not it is committed. Where it does not, Step 2 writes it on a run that writes `nfdr.md`.
 - `<Product path>/docs/architecture_open_issues.md` — the existing companion, if any. **This is the
   loop's re-entry point:** the owner's inline answers are read here.
 - `<Product path>/docs/architecture_decisions.md` — the decisions document, if any. A settled record's
@@ -259,14 +267,20 @@ Step 3, and report CLOSING at Step 4.
 Derive or revise the records by applying the authoring prompt
 **`prompts/rich.md`** (how to think) and the templates
 (the shapes): `adr_record_template.md` for each record, `adr_index_template.md` for the index,
-`nfdr_template.md` for the constraint set. Write the companion from
-`architecture_open_issues_template.md`. This step restates none of the prompt's thinking.
+`nfdr_template.md` for the constraint set, and the threats file from `threats_template.md`, where this
+run writes one. Write the companion from `architecture_open_issues_template.md`. This step restates
+none of the prompt's thinking.
 
 **Order within the step matters, because the second output derives from the first.** Where this run
 writes the decisions document, write it before the records, because a record's trace cites its entry.
 Write or update the records first, then the index over them, then the constraint set — whose entries trace to the
 records this run just wrote. A constraint set written first would trace to records that do not exist
 yet, which is the shape of an invented requirement.
+
+**The threats file.** It is written on a run that writes `nfdr.md` and found no `docs/threats.md` at
+Step 1. Write it from `threats_template.md` by the prompt's § *The threats file*, after the constraint
+set. A run that found one writes nothing to it. On every run that writes `nfdr.md`, that `nfdr.md`'s
+§ 2 holds the template's `**Threats file:**` line, by the same prompt section.
 
 **The append-only rule binds this step**, per *The files and the loop* above: accepted records are
 inputs here, never outputs. A run that would change one writes a superseding record instead.
@@ -329,6 +343,9 @@ directory, `<Product path>/docs` expressed relative to `<repo>`.
 - `--add <D>/adr/README.md` — on any run that wrote or restatused a record, since the index is its
   projection.
 - `--add <D>/nfdr.md` — always, on any run that builds a commit.
+- `--add <D>/threats.md` — only on the run that wrote the file, in the same one `--add` as `nfdr.md`, so
+  the commit that writes the pointer also carries the file. A run that found the file stages nothing
+  for it: it did not write it, and an owner's edits there are not the run's to commit.
 - `--add <D>/architecture_decisions.md` — only if this run wrote or changed the decisions document, in
   the same `--add` as the records and `nfdr.md`, so the commit that adds a trace to one of its entries
   also carries the entry. A run whose every record and entry traces to another document writes none
@@ -362,6 +379,8 @@ Report:
 - the constraint set's path and the record directory, **naming each record this run wrote or
   restatused by number and title**, and the commit SHA (or that the run changed nothing and built no
   commit);
+- on a run that wrote the threats file, its path, `<Product path>/docs/threats.md`, and nothing for it
+  on a run that did not;
 - on any run that consumed an answered companion, the **trail cycle path** —
   `<Product path>/docs/trail/architecture/cycle-<N>.md` — so the owner can verify their answers
   survived without opening the commit;
@@ -380,4 +399,4 @@ Report:
     names there), name where they live, and name the next move: the owner answers inline, commits,
     and re-runs product-architecture.
 
-Do not enumerate downstream steps; authoring these two records is this skill's whole job.
+Do not enumerate downstream steps; authoring the two records, and the threats file beside them on the run that writes it, is this skill's whole job.

@@ -1,10 +1,12 @@
 ---
-version: "2.0.0"
+version: "3.2.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 <!-- The shape of one tl_instruction.md, in document order. development-plan owns every rule about
      what goes in it — which shape a task takes, the exact `#### Implement` markers (§ *Implement
      section rules*), and when a section may be omitted. This file carries the shape only.
+
+     Every task block carries a `**Cites:**` block right after its `**Dependencies:**` line. Its grammar, the zero form and what the command does with it are `development-plan` `prompts/plan.md` § *What a task cites*.
 
      A record names no machine. `tl_instruction.md` is a record, so no line of it names the home folder or the login name of the machine the plan is written on, or the repository's own `<owner>/<name>` address. A product outside the instance whose worktree sits under the home folder is written on the `Product root:` line as `<home>/…`, the rest of the path unchanged. A command or its output pasted into a task is written the same way. The rule is `<CORE>/doctrine/governance/records_name_no_machine.md`. -->
 
@@ -29,8 +31,8 @@ version: "2.0.0"
       __init__.py
       <submodule>.py
   tests/
-    __init__.py
-    test_<module>.py
+    unit/
+      test_<module>.py
 ```
 
 For **existing projects** (mixed "New" / "Modified" in `change_design.md §2`): list only the paths being added or modified. Mark each with `← new` or `← modified`.
@@ -70,13 +72,17 @@ Decisions that diverged from `change_design.md` / `change_spec.md` (each with it
 
 ### Task N: <Module name> (`<path>`)
 
-> `<path>` is a single file, a subpackage directory, or a comma-separated list of files when a module splits across multiple files.
+> `<path>` is a single file, or a comma-separated list of files, each a file `change_design.md` names or one an earlier split or shrink task creates.
 
 **Dependencies:** <the tasks whose output this one uses> (or "None")
+**Cites:**
+- design § 1. Change Summary
+- design § <heading text>
+- spec <rule identifier>
 
 **What to build:** <one-sentence module responsibility>. For modules with multiple entities or non-obvious structure, follow with a brief enumeration of key elements (class names, enum values, exception hierarchy, allowed transitions) — enough for the developer to know what to create without being given implementation code.
 
-#### Behaviours to verify (developer adds tests to `tests/test_<module>.py`)
+#### Behaviours to verify (developer adds tests to the layer folder the resolved guide gives them, e.g. `tests/unit/test_<module>.py`)
 
 - `test_<behaviour>` — layer <1 Unit | 2 Integration | 3 Application | 4 UI | 5 End-to-End> — fakes: <each collaborator faked, and the seam it is handed through | none> — <one-line description of what passes>
 - `test_<edge_case>` — layer <1 Unit | 2 Integration | 3 Application | 4 UI | 5 End-to-End> — fakes: <each collaborator faked, and the seam it is handed through | none> — expects `<ErrorClass>` on `<call_that_raises>()`
@@ -111,6 +117,10 @@ Use the unit-tier command from `project.md` `Unit-tier command:`.
 ### Task N: <what is being changed> (`<path>`)
 
 **Dependencies:** <the tasks whose output this one uses> (or "None")
+**Cites:**
+- design § 1. Change Summary
+- design § <heading text>
+- spec none — <why no rule of the spec bears on this task>
 
 **What to build:** <one-sentence deliverable>.
 
@@ -135,7 +145,7 @@ Use the unit-tier command from `project.md` `Unit-tier command:`.
 
 Pass criteria: every criterion above is met on reading the diff; the unit tier has no new failures.
 
-<!-- The already-green shape — an ordinary task block whose `#### Implement` reads: -->
+<!-- The already-green shape — an ordinary task block, whose `**Cites:**` block is the standard block's, whose `#### Implement` reads: -->
 
 #### Implement
 
@@ -143,7 +153,7 @@ Tests cannot go red.
 
 Reason: <why the subject already satisfies these behaviours — the earlier change unit, the earlier task, or the upstream dependency that landed it>.
 
-<!-- The red-at-baseline shape — an ordinary task block whose gate and `#### Implement` read: -->
+<!-- The red-at-baseline shape — an ordinary task block, whose `**Cites:**` block is the standard block's, whose gate and `#### Implement` read: -->
 
 #### Behaviours to verify (existing tests, red on `main`; this task turns them green and adds none)
 
@@ -157,11 +167,15 @@ Reason: <the earlier change unit, and the `Deferred:` task in its closing marker
 
 <!-- The preserving relocation shape (`Behaviour: preserving`). -->
 
-### Task N: Relocate `<unit>` (`<module>.py`, `__init__.py`[, `tests/<mirrored path>` only if a test references a relocated path])
+### Task N: Relocate `<unit>` (`<module>.py`, `__init__.py`, `tests/<the test file that mirrors each named module>`)
 
 **Dependencies:** None
+**Cites:**
+- design § 1. Change Summary
+- design § 3. Layout Plan
+- spec § Invariants (characterization contract)
 
-**What to move:** the symbols below move from `<source>` into the named module(s) per §3; `__init__.py` stays re-export-only. Matching tests move only if they reference a relocated path — an intra-package move behind the preserved re-export leaves test files put (assertions never change either way).
+**What to move:** the symbols below move from `<source>` into the named module(s) per §3; `__init__.py` stays re-export-only. The tests of each moved symbol move into the test file that mirrors its target module, whether or not `__init__.py` still re-exports the symbol, and their assertions never change. A queued module's split keeps no re-export: every caller names the new path (`<CORE>/tools/unmoved_modules.md`).
 
 | Symbol | → Target module |
 |---|---|
@@ -171,28 +185,32 @@ Reason: <the earlier change unit, and the `Deferred:` task in its closing marker
 
 - Existing tests green: `<the narrowed command, or the test ids, that reach the moved code>` — never the card's whole `Test command:`.
 - Red at baseline: `<test id>` — only a test `change_spec.md` names as red before the change, because this change repairs what it checks; one line each, verbatim from the spec. Omit the line when the spec names none. It must be red before the move and green after.
-- Public surface identical: every symbol importable before the move is importable after, same signature.
+- Public surface identical: every symbol importable before the move is importable after, same signature, a queued module's from the path it moved to.
 - A red existing test is a **reclassification event** — STOP and surface; never edit the test to pass.
 <!-- On a card that names a unit-tier command, in place of the `Existing tests green:` bullet: -->
 - Unit tier green: the card's `Unit-tier command:`, `<the command it names>`.
 
 #### Implement
 
-Restructure per the §3 Layout Plan; move tests to mirror only where they reference a relocated path (production + its mirrored tests move together). **No new tests — TDD under green** (baseline green, or red on exactly the `Red at baseline:` tests → restructure → green; no red phase).
+Restructure per the §3 Layout Plan; move each moved symbol's tests into the test file that mirrors its target module (production and its moved tests move together). **No new tests — TDD under green** (baseline green, or red on exactly the `Red at baseline:` tests → restructure → green; no red phase).
 
 #### Verification gate
 
-Run `<the narrowed command, or the test ids, that reach the moved code>` — never the card's whole `Test command:`. Pass: those tests pass unchanged; no public symbol dropped from any `__init__.py`.
+Run `<the narrowed command, or the test ids, that reach the moved code>` — never the card's whole `Test command:`. Pass: those tests pass with every assertion unchanged, each moved piece's tests in that piece's own test file; no public symbol dropped from any `__init__.py`.
 
 <!-- On a card that names a unit-tier command, in place of the line above: -->
 
-Run the card's `Unit-tier command:`, `<the command it names>`. Pass: the unit tier passes unchanged; no public symbol dropped from any `__init__.py`.
+Run the card's `Unit-tier command:`, `<the command it names>`. Pass: the unit tier passes with every assertion unchanged, each moved piece's tests in that piece's own test file; no public symbol dropped from any `__init__.py`.
 
 <!-- The preserving shape on a product with no code (`Behaviour: preserving`, card `Test command: none`) — <CORE>/doctrine/flow/change_classification.md § A product with no code. One task covers every document a moved statement leaves or enters; a reword confined to one document is a task of its own. -->
 
 ### Task N: Rearrange `<doc>`[, `<doc>`]
 
 **Dependencies:** None
+**Cites:**
+- design § 1. Change Summary
+- design § 3. Layout Plan
+- spec § Invariants (characterization contract)
 
 **What to move:** the invariants below leave, enter or are reworded in the named documents, per §3, with the pointers §3 names and the citation updates §2 names. No statement is added, dropped or weakened.
 

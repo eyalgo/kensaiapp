@@ -11,7 +11,7 @@ description: |
   Do not use for an earlier stage or an interactive hand-driven merge.
 license: MIT
 metadata:
-  version: "5.1.2"
+  version: "5.3.2"
   category: delivery
   risk: safe
 ---
@@ -116,7 +116,7 @@ stable invocation directory and targets the contract's main checkouts. Confirm:
   git -C "$WORKTREE" log main..<key> --format='%s' | grep -q "implementation complete"
   ```
 
-  `development-implementation` `SKILL.md` § *Commit forms*, *The closing commit*, owns that commit and its subject
+  `development-implementation` `prompts/closing_commit.md` § *The closing commit* owns that commit and its subject
   (`developer: <key> — implementation complete`). It is an empty marker commit whose body carries the
   run's whole record — the language resolution, the Step 1b review, and the developer's divergence
   notes — so its absence is not a missing formality but the loss of everything the developer stage
@@ -188,7 +188,7 @@ for every builder call here and for the `reasoning_effort` field of the records 
 advance onto the branch through the builder:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "$WORKTREE" advance --from main --actor pm \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "$WORKTREE" advance --from main --actor pm \
   --surface "<supplied surface>" --co-authored-by "<supplied model identity>" \
   --reasoning-effort "<resolved runtime effort>"
 ```
@@ -240,7 +240,7 @@ directory Step 2 names, outside every delivery worktree:
 
 ```bash
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/seal_audits.py" join \
-  --worktree "$WORKTREE" --key "<key>" --builder "<CORE>/tools/commit_builder.py" --actor pm \
+  --worktree "$WORKTREE" --key "<key>" --builder "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --actor pm \
   --surface "<supplied surface>" --co-authored-by "<supplied model identity>" \
   --reasoning-effort "<resolved runtime effort>" \
   > "/absolute/stable/audit-join.json" 2> "/absolute/stable/audit-join.err"
@@ -254,9 +254,45 @@ A non-zero exit halts the seal with the code at the head of `audit-join.err` (`m
 `merge-hook-failed` or `deliver-precondition-failed`): write `halt_report.md` quoting that line, leave
 every worktree and branch intact, return `status: halt`, and do **not** go on to Step 2.
 
+### Step 1c — Judge the branch as its merge will be judged
+
+Runs on both paths, after Step 1a and Step 1b and before Step 2, in the change's worktree in the
+repository its code lands in (`$WORKTREE` on the one-repo path). Run both commit checks over the
+change branch:
+
+```bash
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/check_size_guard.py" --branch <key> --repo "<code worktree>"
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/check_moved_tests.py" --branch <key> --repo "<code worktree>"
+```
+
+Run the second whatever the first answers. Each writes its refusal lines to standard error and exits
+1 when it refuses. An exit of 1 from either halts the seal `branch-refused`: write `halt_report.md`
+with every line both checks wrote, return `status: halt`, and make no seal commit, no delivery and no
+merge into `main`. The report is not committed, so the seal's next run moves it aside (Step 1). An
+exit of 0 from both goes on to Step 2.
+
+The report reads, `{lines}` being every line both checks wrote, the size guard's first, one line per
+line of the report:
+
+```markdown
+**Halt Reason:** branch-refused
+
+The size guard or the moved-tests check, run with --branch on the change branch after main's advance and the audit join, refused the branch. No seal commit was made, nothing was delivered and nothing was merged into main. Each refusal line follows, as the check wrote it.
+
+{lines}
+
+What is needed to proceed: every line above fixed on the change branch, and then the close and the seal run again. A walk does this itself once, by sending the branch back to the developer through the close.
+```
+
+**Why here.** A refusal caught after the seal commit, or inside the delivery merge, would leave the
+change folder moved to `trail/` on the branch, or a merge in progress in `main`'s checkout, and
+neither the walk's go-back to the developer nor a re-run can walk past either. Checked after the
+advance and the join, the branch is judged as its merge will be judged, and a refusal leaves only an
+uncommitted halt report.
+
 ### Step 2 — Prepare the common delivery invocation
 
-Steps 1/1a/1b must finish before this recipe runs. Its bookkeeping input receives only the ordered
+Steps 1/1a/1b/1c must finish before this recipe runs. Its bookkeeping input receives only the ordered
 `Deferred:` lines already validated in Step 1; acceptance supplies an empty array.
 
 Use one existing absolute directory outside every delivery worktree for the caller configuration
@@ -265,7 +301,7 @@ script, retaining its bytes. The configuration is a JSON object with these field
 
 | Field | Supplied value |
 |---|---|
-| `core` | The executing run's resolved absolute `<CORE>`, outside delivery cleanup; its `tools/deliver_change.py`, `tools/commit_builder.py` and dependencies remain reachable. |
+| `core` | The executing run's resolved absolute `<CORE>`, outside delivery cleanup; its `tools/deliver_change.py`, `tools/kensai/entrypoints/commit_builder/commit_builder.py` and dependencies remain reachable. |
 | `caller_source` | Absolute path of the adopted `SKILL.md` actually read, not an older pinned caller. Preparation extracts its `caller-seal-action` bytes once. |
 | `contract` | The entire resolver JSON object from above. No projection or alias removal. |
 | `merges` | An object keyed by exactly the contract roles: `instance`, or `product` and `instance`. Each record has the public shape below. |
@@ -307,8 +343,12 @@ cases:
 - (i) The change folder's `changelog-report.md` § *Changelog* says the change earns no entry, or
   that the product path keeps no changelog. The reason is that section's reason, on one line.
 - (ii) The role is `instance` in a two-repository delivery, and every path the instance branch
-  changes lies under the change's own `system/projects/<project>/journey/`. Both sides of a rename
-  count as changed paths. The reason is `the instance merge carries only the change's journey record`.
+  changes either lies under the change's own `system/projects/<project>/journey/` or is that
+  project's `system/projects/<project>/contexts/CONTEXT_PM.md`. Both sides of a rename count as
+  changed paths. The PM context counts as part of the change's record because it holds the change's
+  own item. This seal's bookkeeping always flips that item from `Open` to `Sealed` on the branch, and
+  a hand-opened change also has the item written to `Open` there. The reason is
+  `the instance merge carries only the change's journey record`.
 
 In every other case supply no `user_invisible`. That includes a report saying an entry was
 written, over a branch that adds none. Never supply the field on a judgement of your own that no
@@ -417,7 +457,7 @@ instance's existing active folder; if that is absent too, use the existing proje
 Recreate neither a removed worktree nor an active change folder. A report in the worktree's active
 change folder is not committed, so a re-run of this seal moves it aside before its first gate (Step 1). The `Caller._report_directory`
 recipe below implements this order and returns the path actually written. The same placement
-applies to pre-delivery halts in Steps 1/1a/1b, and `Caller.refuse` applies it when preparation
+applies to pre-delivery halts in Steps 1/1a/1b/1c, and `Caller.refuse` applies it when preparation
 refuses before the executable runs.
 
 ## Outputs
@@ -756,7 +796,7 @@ class Caller:
         contract = configuration["contract"]
         directory = self.files.directory()
         core = Path(configuration["core"]).resolve()
-        builder = core / "tools/commit_builder.py"
+        builder = core / "tools/kensai/entrypoints/commit_builder/commit_builder.py"
         delivery = core / "tools/deliver_change.py"
         for name in ("instance_worktree", "product_worktree"):
             value = contract.get(name)

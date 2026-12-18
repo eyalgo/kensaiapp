@@ -119,6 +119,7 @@ _FAKE_CODEX = """#!{python}
 \"\"\"A stand-in `codex app-server`: records its argv and the turn/start params, answers the protocol
 `run_skill` speaks, and completes the turn.\"\"\"
 import json
+import os
 import sys
 
 record = {{"argv": sys.argv[1:]}}
@@ -137,8 +138,9 @@ for line in sys.stdin:
     if message["method"] == "skills/extraRoots/set":
         record["roots"] = message["params"]["extraRoots"]
     # Recorded before answering: the runner terminates the server once the turn completes.
-    with open({record_file!r}, "w") as out:
+    with open({record_file!r} + ".tmp", "w") as out:
         json.dump(record, out)
+    os.replace({record_file!r} + ".tmp", {record_file!r})
     print(json.dumps({{"id": message["id"], "result": answers.get(message["method"], {{}})}}))
     if message["method"] == "turn/start":
         completed = {{"threadId": "thread", "turn": {{"id": "turn", "status": "completed"}}}}
@@ -182,6 +184,71 @@ def test_main_passes_an_otel_exporter_config_to_the_app_server_command(tmp_path,
     assert exit_code == 0
     assert record["argv"] == ["app-server", "--config", exporter]
     assert record["turn"]["effort"] is None
+
+
+def test_native_skill_forwards_inherited_git_config(tmp_path):
+    """Generated CLI settings cross the native runner into the app-server argv."""
+    import json
+    import os
+    import subprocess
+    import sys
+
+    skill = tmp_path / "example" / "SKILL.md"
+    skill.parent.mkdir()
+    skill.write_text("---\nname: example\ndescription: example\n---\nbody\n")
+    home = tmp_path / "home"
+    home.mkdir()
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    record_file = tmp_path / "record.json"
+    fake_codex = fake_bin / "codex"
+    fake_codex.write_text(_FAKE_CODEX.format(
+        python=sys.executable, skill=str(skill), record_file=str(record_file),
+    ))
+    fake_codex.chmod(0o755)
+    bundle = {"GIT_CONFIG_COUNT": "6"}
+    for index, value in enumerate(("", "two words", 'a"quote', "back\\slash",
+                                   "line\nbreak", "/synthetic/hooks")):
+        bundle[f"GIT_CONFIG_KEY_{index}"] = "core.hooksPath" if index == 5 else "test.repeat"
+        bundle[f"GIT_CONFIG_VALUE_{index}"] = value
+    child_env = {"HOME": str(home), "PATH": str(fake_bin),
+                 "UNRELATED_SECRET": "synthetic-only", **bundle}
+    generated = subprocess.run(
+        [sys.executable, "-S", str(Path(agent_run.__file__)), "--provider", "codex",
+         "--prompt", "task", "--skill-name", "example", "--skill-path", str(skill),
+         "--settings", '{"env":{"OTEL_SERVICE_NAME":"synthetic-service"}}', "--print-argv"],
+        cwd=tmp_path, env=child_env, capture_output=True,
+    )
+    assert generated.returncode == 0, generated.stderr
+    command = generated.stdout.decode().rstrip("\0").split("\0")
+    assert command.pop(0) == "env"
+    while "=" in command[0]:
+        name, value = command.pop(0).split("=", 1)
+        child_env[name] = value
+    result = subprocess.run(command, cwd=tmp_path, env=child_env,
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    argv = json.loads(record_file.read_text())["argv"]
+    assert argv[0] == "app-server"
+    entries = [value for flag, value in zip(argv, argv[1:]) if flag == "--config"]
+    prefix = "shell_environment_policy.set."
+    explicit = {}
+    for entry in entries:
+        if entry.startswith(prefix):
+            name, value = entry[len(prefix):].split("=", 1)
+            assert name not in explicit
+            explicit[name] = json.loads(value)
+    assert {key: explicit.get(key) for key in bundle} == bundle
+    # A synthetic sensitive-name filter, not an assertion about the vendor's implementation.
+    filtered = {key: value for key, value in child_env.items()
+                if not any(word in key for word in ("KEY", "TOKEN", "SECRET"))}
+    assert "GIT_CONFIG_KEY_0" not in filtered
+    filtered.update(explicit)
+    assert {key: filtered.get(key) for key in bundle} == bundle
+    assert "UNRELATED_SECRET" not in filtered
+    assert "UNRELATED_SECRET" not in explicit
+    assert all(entry.startswith(prefix) for entry in entries)
 
 
 @pytest.mark.parametrize("instructions", ["Instructions from the selected pin.", None, " \n"])

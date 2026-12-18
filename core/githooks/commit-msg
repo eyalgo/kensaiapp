@@ -3,6 +3,7 @@
 # operation (an ordinary commit and a --no-ff merge) with the path to the
 # commit-message file as $1.
 #
+# Version: 1.2.0 — a launched developer run gets each phase prompt only in its phase
 # Version: 1.1.0 — hooks run on the locked python
 # Version: 1.0.0
 #
@@ -13,11 +14,14 @@
 # `core.hooksPath` to "<resolved-core>/githooks", this hook is invoked *from*
 # core, so its own directory *is* the resolved core — self-location is exact.
 #
-# Performs no checking itself: execs core/tools/locked_python.sh with the pure
-# checker and git's message-file argument, so the checker runs on the Python
+# Performs no checking itself: runs core/tools/locked_python.sh with each pure
+# checker and git's message-file argument, so the checkers run on the Python
 # that `.python-version` names at the root of the instance holding this core
-# (never the machine's own interpreter), and exits with the checker's exit code.
+# (never the machine's own interpreter). The trailer checker runs first, then
+# the phase-prompt check, which refuses a developer commit whose phase prompt
+# the run was never handed; the hook fails when either fails.
 set -euo pipefail
 
 core="$(cd "$(dirname "$0")/.." && pwd)"
-exec "$core/tools/locked_python.sh" "$core/tools/verify_commit_msg.py" "$1"
+"$core/tools/locked_python.sh" "$core/tools/verify_commit_msg.py" "$1"
+"$core/tools/locked_python.sh" "$core/tools/kensai/entrypoints/check_phase_commit.py" "$1"

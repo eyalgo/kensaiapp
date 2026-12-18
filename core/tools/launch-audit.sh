@@ -3,6 +3,7 @@
 # launch-audit.sh — deterministic, pollution-proof launcher for a kaizen-audit run over one
 # snapshotted evidence round of any skill, chaining fail-closed into launch-fix-author.sh.
 #
+# Version: 1.10.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.9.1 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.9.0 — launchers run on the locked Python
 # Version: 1.8.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -69,13 +70,13 @@
 #   continuing when absent (non-macOS).
 #
 # USAGE
-#   <CORE>/tools/launch-audit.sh <skill> [version] [--dry-run] [--instance-root <dir>]
+#   <CORE>/tools/launch-audit.sh [--instance-root <dir>] <skill> [version] [--dry-run]
 #                                 [--keep-awake] [--audit-only] [--surfaces-owner-work]
 #                                                                       (run from the instance root)
+#     --instance-root <dir>   override the instance root (default: cwd); must come first
 #     <skill>                a skill with an evidence vault, e.g. product-prd
 #     [version]              e.g. 3.17.0 — omitted means the NEWEST evidence/v*/ with no audit.md
 #     --dry-run               print the exact claude command, but do not launch
-#     --instance-root <dir>   override the instance root (default: cwd)
 #     --keep-awake            keep the Mac awake (caffeinate) across the foreground watch
 #     --audit-only             stop after the audit lands — never chain into launch-fix-author.sh
 #     --surfaces-owner-work   this round's evidence surfaces the owner's own work (never inferred
@@ -117,10 +118,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=/dev/null
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root launch-audit "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 # HOST_ROOT is the instance whose core this one binds: the parent of the absolute `CORE=` in the
 # instance's own `.env` (shared_core_instance.md § What is shared). An instance that carries its own
 # core binds it relatively, or not at all, and is its own host, so nothing is added for it.
@@ -149,10 +149,12 @@ PROVIDERS_TOOL="$SCRIPT_DIR/providers.py"
 RUN_INTELLIGENCE="$SCRIPT_DIR/run_intelligence.py"
 
 die() { echo "launch-audit: $*" >&2; exit 1; }
+usage="usage: launch-audit.sh <skill> [version] [--dry-run] [--keep-awake] [--audit-only] [--surfaces-owner-work]"
 
 # --- args ----------------------------------------------------------------------------
 skill="${1:-}"
 version=""
+version_given=""   # an empty word fills the version slot too, so `$version` cannot say it is filled
 dry_run=""
 keep_awake=""
 audit_only=""
@@ -163,10 +165,15 @@ for a in "${@:2}"; do
     --keep-awake)            keep_awake=1 ;;
     --audit-only)            audit_only=1 ;;
     --surfaces-owner-work)   surfaces_owner_work=1 ;;
-    *)                       version="$a" ;;
+    -*)                      die "$(pin_argument_refusal "$a")" ;;
+    *)
+      [ -z "$version_given" ] || die "$(pin_argument_refusal "$a")"
+      version="$a"
+      version_given=1
+      ;;
   esac
 done
-[ -n "$skill" ] || die "usage: launch-audit.sh <skill> [version] [--dry-run] [--instance-root <dir>] [--keep-awake] [--audit-only] [--surfaces-owner-work]"
+[ -n "$skill" ] || die "$usage"
 
 # --- the provider: this launcher's entry in .providers.toml at the instance root ---
 #   Read before the skill is looked at, so a launch the file cannot serve is refused before
@@ -192,7 +199,7 @@ case $rc in
   0) skill_dir="$resolved" ;;
   3) die "no skill at $INSTANCE_ROOT (is '$skill' a real skill?)" ;;
   4) die "'$skill' is ambiguous — $(cat "$resolved_err")" ;;
-  *) die "usage: launch-audit.sh <skill> [version] [--dry-run] [--instance-root <dir>] [--keep-awake] [--audit-only] [--surfaces-owner-work]" ;;
+  *) die "$usage" ;;
 esac
 rm -f "$resolved_err"
 evidence="$skill_dir/evidence"

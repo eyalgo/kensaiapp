@@ -1,5 +1,5 @@
 ---
-version: "5.4.0"
+version: "5.6.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 

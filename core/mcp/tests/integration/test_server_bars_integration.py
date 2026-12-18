@@ -16,6 +16,7 @@ import re
 import subprocess
 from pathlib import Path
 
+from server_path_check_support import GitIgnore, PathOutcome, path_report, _dead, _tokens
 from server_test_support import (
     DOMAIN_FOLDER,
     ENTRY,
@@ -23,14 +24,9 @@ from server_test_support import (
     PACKAGE,
     PACKAGE_FOLDER,
     REPO_ROOT,
-    GitIgnore,
-    PathOutcome,
     licence_problems,
-    path_report,
     read_header,
     server_files,
-    _dead,
-    _tokens,
 )
 
 PORT_AND_ADAPTER_FILES = (

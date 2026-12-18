@@ -20,7 +20,7 @@ description: |
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.5.0"
+  version: "1.5.1"
   created: "2026-09-19"
   category: journey
   risk: safe
@@ -101,7 +101,7 @@ printed paths, and whether the context was marked.
 ### Step 3 — Commit on main
 
 Per `<CORE>/docs/journey_move.md` § *The commit* and `<CORE>/doctrine/governance/commit_via_builder.md`, through
-`<CORE>/tools/commit_builder.py` with `--repo .`:
+`<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py` with `--repo .`:
 
 - **The move is already staged**, so declare it with `--staged`, naming **both halves** of every path
   `apply` printed. `CONTEXT_PM.md` rides `--add` **only when `apply` said it was marked** — adding it

@@ -146,18 +146,6 @@ def test_no_move_tool_is_read_only_and_each_carries_the_four_hints():
         assert tool.annotations == MOVE_ASKING_HINTS
 
 
-@pytest.mark.parametrize("move", MOVES, ids=lambda move: move.skill)
-def test_a_description_says_the_tool_asks_the_launcher_and_does_not_wait(move):
-    tool = _tool(MoveDeclaration(move.skill, move.seat, ()), _asker())
-
-    assert f"the {move.seat} agent" in tool.description
-    assert "asks the skill launcher" in tool.description
-    assert "to start the " + move.skill + " skill" in tool.description
-    assert "without waiting for the run" in tool.description
-    assert "started" in tool.description
-    assert "refused" in tool.description
-
-
 def test_the_output_schema_names_every_key_of_the_result_and_its_outcome_enum():
     asker = _asker()
     asker.ask.return_value = STARTED

@@ -16,12 +16,17 @@ WHY THIS EXISTS
     one owner.
 
 THE ROUTE AND ITS DIGEST
-    The route is the seed's section whose heading begins `## Stations`. Its digest is taken over
-    that section's station items alone — each `- [ ]` or `- [x]` line, at any indent, with the
-    indented lines that continue it, up to a blank line or a line at column 0 — with every `- [x]`
-    read as `- [ ]`. So writing the mark, ticking a station, and the divergence lines and notes a cut
-    writes beside the items change nothing, and re-cutting, adding or re-wording a station, on its
-    first line or a continuation, changes it.
+    The route is the seed's section whose heading begins `## Stations`. Its items are read as
+    `kensai/domain/seed_items.py` reads them. The digest covers each item whose tick is open or
+    ticked: the item's first line with its tick read as open, then its following lines up to its
+    first blank line, each with trailing whitespace dropped and any `**Route:**` line skipped. So
+    ticking or unticking an item, writing or moving the mark, editing an item's note or a line
+    outside every item, and adding, editing or removing an item that is withdrawn or whose brackets
+    hold another character change nothing, except adding or removing one among the lines the digest
+    covers for another item. An item added there takes over the covered lines below it, so the
+    digest stops covering them and changes. An item removed from there leaves the lines below it to
+    the item above, so the digest covers them and changes. Adding, removing or withdrawing an open
+    or ticked item, or editing a line the digest covers, changes it.
 
 THE MARKS
     The seed: one line directly under the route's heading, written by `stations-from-seed`
@@ -136,11 +141,18 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import itertools
 import re
 import sys
 from enum import Enum
+from pathlib import Path
 
-__version__ = "1.3.0"
+from kensai.adapters.filesystem import DiskFileSystem
+from kensai.domain.labelled_line import bare_line, labelled_value
+from kensai.domain.seed_items import Tick, parse_items, with_box
+from kensai.ports.filesystem import FileSystem
+
+__version__ = "1.5.1"
 
 ROUTE_LABEL = "**Route:**"
 FINDINGS_LABEL = "**Findings:**"
@@ -155,9 +167,6 @@ REVIEW_SUFFIX = "_review.md"
 SEPARATOR = " — "
 
 _STATIONS = "## Stations"
-_TICKED = re.compile(r"^([ \t]*- )\[x\]")
-_ITEM = re.compile(r"^[ \t]*- \[[ x]\]")
-_CONTINUATION = re.compile(r"^[ \t]+\S")
 _DIGEST = re.compile(r"^[0-9a-f]{16}$")
 
 
@@ -207,23 +216,6 @@ class ReviewMismatch(ValueError):
                          "spec again with change-blind-review before folding")
 
 
-def _bare(line: str) -> str:
-    """A line read past any indent, a list dash, and any backticks around it."""
-    bare = line.strip()
-    if bare.startswith("- "):
-        bare = bare[2:]
-    return bare.strip().strip("`").strip()
-
-
-def _labelled(lines: list[str], label: str) -> str | None:
-    """The value of the first of `lines` that carries `label`, or `None`."""
-    for line in lines:
-        bare = _bare(line)
-        if bare.startswith(label):
-            return bare[len(label):].strip().strip("`").strip()
-    return None
-
-
 def _route_bounds(lines: list[str]) -> tuple[int, int] | None:
     """The route section's heading index and the index just past its last line, or `None`."""
     start = next((i for i, line in enumerate(lines) if line.startswith(_STATIONS)), None)
@@ -241,23 +233,20 @@ def _route_lines(seed_text: str) -> list[str]:
 
 def route_line(seed_text: str) -> str | None:
     """The value of the route section's `**Route:**` line, or `None` when it carries none."""
-    return _labelled(_route_lines(seed_text), ROUTE_LABEL)
+    return labelled_value(_route_lines(seed_text), ROUTE_LABEL)
 
 
 def route_digest(seed_text: str) -> str:
     """The route's digest (§ THE ROUTE AND ITS DIGEST)."""
-    kept, inside = [], False
-    for line in _route_lines(seed_text):
-        if _bare(line).startswith(ROUTE_LABEL):
-            continue  # The mark is not the route, and `mark` moves it out from wherever it sat.
-        if _ITEM.match(line):
-            inside = True
-            kept.append(_TICKED.sub(r"\1[ ]", line.rstrip()))
-        elif inside and _CONTINUATION.match(line):
-            kept.append(line.rstrip())
-        else:
-            inside = False
-    return hashlib.sha256("\n".join(kept).encode("utf-8")).hexdigest()[:16]
+    # The mark goes before the parse: at column 0 inside an item it would end that item.
+    unmarked = "\n".join(
+        line for line in seed_text.split("\n") if not bare_line(line).startswith(ROUTE_LABEL))
+    kept = []
+    for item in parse_items(unmarked):
+        if item.tick in (Tick.OPEN, Tick.TICKED):
+            paragraph = itertools.takewhile(str.strip, item.lines[1:])
+            kept += [line.rstrip() for line in (with_box(item, Tick.OPEN.value), *paragraph)]
+    return document_digest("\n".join(kept))
 
 
 def _mark_parts(seed_text: str) -> list[str] | None:
@@ -308,7 +297,7 @@ def is_folded(seed_text: str, review_text: str | None) -> bool:
 
 def review_digest(review_text: str) -> str | None:
     """The review's `**Route digest:**`, when it is one."""
-    value = _labelled(review_text.splitlines(), DIGEST_LABEL)
+    value = labelled_value(review_text.splitlines(), DIGEST_LABEL)
     return value if value is not None and _DIGEST.match(value) else None
 
 
@@ -323,7 +312,7 @@ def mark(seed_text: str, today: datetime.date, *, folded: str | None = None) -> 
     start, end = bounds
     words = [f"{CUT_WORD} {today.isoformat()}"] + ([f"{FOLDED} {folded}"] if folded else [])
     line = f"{ROUTE_LABEL} {SEPARATOR.join(words + [route_digest(seed_text)])}\n"
-    body = [kept for kept in lines[start + 1:end] if not _bare(kept).startswith(ROUTE_LABEL)]
+    body = [kept for kept in lines[start + 1:end] if not bare_line(kept).startswith(ROUTE_LABEL)]
     while body and not body[0].strip():
         body.pop(0)
     return "".join(lines[:start + 1] + ["\n", line, "\n"] + body + lines[end:])
@@ -331,7 +320,7 @@ def mark(seed_text: str, today: datetime.date, *, folded: str | None = None) -> 
 
 def _spec_digest(review_text: str) -> str | None:
     """The review's `**Spec digest:**`, when it is one."""
-    value = _labelled(review_text.splitlines(), SPEC_DIGEST_LABEL)
+    value = labelled_value(review_text.splitlines(), SPEC_DIGEST_LABEL)
     return value if value is not None and _DIGEST.match(value) else None
 
 
@@ -346,12 +335,7 @@ def check_review(review_text: str, found: str) -> None:
 
 def _is_mark(line: str) -> bool:
     """Whether the line carries the folded label, read past indent, a dash and backticks."""
-    return _bare(line).startswith(FOLDED_LABEL)
-
-
-def _mark_value(line: str) -> str:
-    bare = _bare(line)
-    return bare[len(FOLDED_LABEL):].strip().strip("`").strip()
+    return bare_line(line).startswith(FOLDED_LABEL)
 
 
 def _without_marks(lines: list[str]) -> list[str]:
@@ -406,21 +390,20 @@ def document_folded(text: str, review_text: str | None) -> bool:
     if review_text is None:
         return False
     named = review_hash(review_text)
-    return any(_is_mark(line) and _DIGEST.match(_mark_value(line)) and _mark_value(line) == named
-               for line in text.splitlines())
+    return any(labelled_value([line], FOLDED_LABEL) == named for line in text.splitlines())
 
 
 def describes(seed_text: str, review_text: str | None) -> bool:
     """Whether the review describes the route as it stands: its `**Route digest:**` line is the
     route's digest now."""
     return (review_text is not None
-            and _labelled(review_text.splitlines(), DIGEST_LABEL) == route_digest(seed_text))
+            and labelled_value(review_text.splitlines(), DIGEST_LABEL) == route_digest(seed_text))
 
 
 def findings(review_text: str) -> int | None:
     """The review's finding count: `0` for `none`, the number written, or `None` when the review
     carries no `**Findings:**` line or one that is neither."""
-    value = _labelled(review_text.splitlines(), FINDINGS_LABEL)
+    value = labelled_value(review_text.splitlines(), FINDINGS_LABEL)
     if value is None:
         return None
     value = value.strip("*` ").lower()
@@ -431,7 +414,7 @@ def findings(review_text: str) -> int | None:
 
 def being_walked(seed_text: str) -> bool:
     """Whether the route carries a ticked station item."""
-    return any(_TICKED.match(line) for line in _route_lines(seed_text))
+    return any(item.tick is Tick.TICKED for item in parse_items(seed_text))
 
 
 def owed(seed_text: str, review_text: str | None) -> RouteMove | None:
@@ -488,12 +471,13 @@ def seed_name(seed_entry: str) -> str:
     return name[:-3] if name.endswith(".md") else name
 
 
-def _read(path: str) -> str | None:
+def _read(files: FileSystem, path: Path) -> str | None:
+    """The file's text with every line ending read as `\\n`, or `None` when it cannot be read."""
     try:
-        with open(path, encoding="utf-8") as handle:
-            return handle.read()
+        text = files.read(path)
     except OSError:
         return None
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 _USAGE = ("usage: seed_route.py mark <seed-file> [--folded <review-file>] | digest <seed-file> | "
@@ -502,21 +486,27 @@ _ARITY = {"mark": (2, 4), "digest": (2, 2), "current": (3, 3), "owed": (2, 3)}
 
 
 def main(argv: list[str] | None = None, today: datetime.date | None = None) -> int:
-    """§ THE COMMAND LINE. Exit 64 on a usage error, 1 on a seed it cannot read or mark."""
+    """The command on the real files, working directory and day; `today`, when given, wins."""
+    files, cwd, real_day = _wiring()
     args = list(sys.argv[1:] if argv is None else argv)
+    return run(args, files=files, cwd=cwd, today=today or real_day)
+
+
+def run(args: list[str], *, files: FileSystem, cwd: Path, today: datetime.date) -> int:
+    """§ THE COMMAND LINE. Exit 64 on a usage error, 1 on a seed it cannot read or mark."""
     arity = _ARITY.get(args[0]) if args else None
     if arity is None or not arity[0] <= len(args) <= arity[1] or (
             args[0] == "mark" and len(args) != 2 and (len(args) != 4 or args[2] != "--folded")):
         print(_USAGE, file=sys.stderr)
         return 64
-    seed = _read(args[1])
+    seed = _read(files, cwd / args[1])
     if seed is None:
         print(f"seed_route: cannot read {args[1]}", file=sys.stderr)
         return 1
     if args[0] == "mark":
         folded = None
         if len(args) == 4:
-            review = _read(args[3])
+            review = _read(files, cwd / args[3])
             folded = (review_hash(review)
                       if review is not None and review_digest(review) is not None else None)
             if folded is None:
@@ -524,23 +514,26 @@ def main(argv: list[str] | None = None, today: datetime.date | None = None) -> i
                       "a fold names the review it folded", file=sys.stderr)
                 return 1
         try:
-            marked = mark(seed, today or datetime.date.today(), folded=folded)
+            marked = mark(seed, today, folded=folded)
         except NoRoute as refused:
             print(f"seed_route: {refused}", file=sys.stderr)
             return 1
-        with open(args[1], "w", encoding="utf-8") as handle:
-            handle.write(marked)
+        files.write(cwd / args[1], marked)
         print(route_line(marked))
         return 0
     if args[0] == "digest":
         print(route_digest(seed))
         return 0
-    review = _read(args[2]) if len(args) == 3 else None
+    review = _read(files, cwd / args[2]) if len(args) == 3 else None
     if args[0] == "current":
         return 0 if describes(seed, review) else 1
     move = owed(seed, review)
     print(move.value if move else "none")
     return 0
+
+
+def _wiring() -> tuple[FileSystem, Path, datetime.date]:
+    return DiskFileSystem(), Path.cwd(), datetime.date.today()
 
 
 if __name__ == "__main__":

@@ -5,8 +5,8 @@ could not be started, with the operating system's reason. The ending counts as s
 exit status is 0. The two streams are kept apart, and each is decoded as UTF-8, with any byte that
 is not UTF-8 replaced by U+FFFD.
 
-The port that returns an ending is `LauncherProcess` in ports.py, and `SubprocessLauncherProcess`
-in adapters.py runs the program, directly with no shell, with the server's environment and standard
+The abstraction that returns an ending is `LauncherProcess`, declared below beside the ending it
+returns, and `SubprocessLauncherProcess` in adapters/journey.py runs the program, directly with no shell, with the server's environment and standard
 input from the null device, its two streams going to temporary files so that the call returns when
 the program itself exits and waits for nothing it left running. This module knows nothing of moves,
 skills or the protocol. It uses Python's standard library alone.
@@ -15,6 +15,7 @@ skills or the protocol. It uses Python's standard library alone.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from pathlib import Path
 
 
 @dataclass(frozen=True)
@@ -30,3 +31,11 @@ class LauncherEnding:
     @property
     def started(self) -> bool:
         return self.exit_status == 0
+
+
+class LauncherProcess:
+    """The abstraction that runs one program and reports how it ended."""
+
+    def run(self, argv: tuple[str, ...], cwd: Path) -> LauncherEnding:
+        """Start `argv[0]` in `cwd` and return when that program exits, whatever it left running."""
+        raise NotImplementedError

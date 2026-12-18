@@ -2,6 +2,7 @@
 #
 # launch-fix-author.sh — deterministic, pollution-proof launcher for a fix-packet authoring run.
 #
+# Version: 1.11.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.10.1 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.10.0 — launchers run on the locked Python
 # Version: 1.9.1 — launchers and launch scripts take a portable mktemp template, so they run on Linux
@@ -103,10 +104,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=/dev/null
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root launch-fix-author "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 # HOST_ROOT is the instance whose core this one binds: the parent of the absolute `CORE=` in the
 # instance's own `.env` (shared_core_instance.md § What is shared). An instance that carries its own
 # core binds it relatively, or not at all, and is its own host, so nothing is added for it.
@@ -138,6 +138,7 @@ die() { echo "launch-fix-author: $*" >&2; exit 1; }
 # --- args ----------------------------------------------------------------------------
 skill="${1:-}"
 version=""
+version_given=""   # an empty word fills the version slot too, so `$version` cannot say it is filled
 dry_run=""
 settle=""
 keep_awake=""
@@ -146,7 +147,12 @@ for a in "${@:2}"; do
     --dry-run)    dry_run=1 ;;
     --settle)     settle=1 ;;
     --keep-awake) keep_awake=1 ;;
-    *) version="$a" ;;
+    -*)           die "$(pin_argument_refusal "$a")" ;;
+    *)
+      [ -z "$version_given" ] || die "$(pin_argument_refusal "$a")"
+      version="$a"
+      version_given=1
+      ;;
   esac
 done
 [ -n "$skill" ] || die "usage: launch-fix-author.sh <skill> [version] [--settle] [--dry-run] [--keep-awake]"

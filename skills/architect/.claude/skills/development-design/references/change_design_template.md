@@ -1,5 +1,5 @@
 ---
-version: "2.9.0"
+version: "2.12.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -13,6 +13,12 @@ version: "2.9.0"
 **Needs a plan:** <yes — why | no — why>
 <!-- Decided by the owner's test of 2026-11-21: `yes` when the build has to be ordered across several parts or layers, `no` when this design already says plainly what to build. The reason after the dash is one sentence, on both words. The chain reads the first word, which must be exactly `yes` or `no`: `yes` runs the plan step, and `no` passes it, so the developer builds from this design. -->
 **Language resolution:** <language | none resolved> — <the resolution-chain step that answered> — <packet README.md opened | floor>; one entry per language
+**Cites:**
+- design § 1. Change Summary
+- design § <heading text>
+- design § Records this change makes false
+- spec <rule identifier>
+<!-- Keep the block only on `Needs a plan: no`: it names what the one piece of work cites, in the grammar of development-plan's prompts/plan.md § What a task cites. On `yes`, delete it, because the plan names each task's citations. -->
 
 ---
 
@@ -29,6 +35,14 @@ version: "2.9.0"
 | Module | Status | What changes |
 |---|---|---|
 | ... | ... | ... |
+
+**Files inside each part**
+
+<!-- One row per production file and per test file the change creates or touches inside a part it touches. A production file's budget is its language's file budget, and a test file's is its language's test file budget. A file over its budget at the base carries its shrink in the Budget cell. A file of no registered language is named with no budget. Omit the table on a product with no code. -->
+
+| Part | File | Job (one sentence, no "and") | Budget |
+|---|---|---|---|
+| ... | ... | ... | ... |
 
 ---
 

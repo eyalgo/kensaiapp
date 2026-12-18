@@ -1,0 +1,18 @@
+name: Code-quality measurements
+on: [push, pull_request]
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    container:
+      image: CI_IMAGE
+    steps:
+      - uses: actions/checkout@v4
+      - shell: bash
+        run: |
+INSTALLATION
+          python3 tools/code_quality.pyz --config code-quality.json --output artifacts/code-quality
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: code-quality
+          path: artifacts/code-quality

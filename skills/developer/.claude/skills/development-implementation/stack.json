@@ -9,6 +9,8 @@
     "skills/developer/.claude/skills/development-implementation/prompts/build.md",
     "skills/developer/.claude/skills/development-implementation/prompts/pause.md",
     "skills/developer/.claude/skills/development-implementation/prompts/ask_qa.md",
-    "skills/developer/.claude/skills/development-implementation/prompts/close.md"
+    "skills/developer/.claude/skills/development-implementation/prompts/ask_architect.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/close.md",
+    "skills/developer/.claude/skills/development-implementation/prompts/closing_commit.md"
   ]
 }

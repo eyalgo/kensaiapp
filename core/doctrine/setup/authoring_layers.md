@@ -1,5 +1,5 @@
 ---
-version: "1.15.1"
+version: "1.16.0"
 ---
 
 # Authoring the machinery
@@ -87,6 +87,9 @@ section of its `SKILL.md` declares which prompt holds which phase. That is how s
 `SKILL.md` governs orchestration (posture, file loop, commit mechanics and routing), and the prompt
 governs thinking. Two prompts that disagree are a defect of the split, to be fixed rather than ruled
 on; until it is fixed, the prompt the routing section names for the phase the run is in governs.
+Text that several phases are handed may stand once in a shared file under the skill's `prompts/`,
+which is no phase's prompt and which the program that hands the prompts out puts into each phase's
+output.
 
 **The launcher** — hands the run what only the launcher knows: which skill or lens, which file, which
 version, which of N parallel readers, where to write. Never the method. **Not a length rule:**

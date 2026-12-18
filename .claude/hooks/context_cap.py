@@ -30,6 +30,12 @@ WHY THIS EXISTS
     there can supply the package, a set cap prints one line on stdout saying the cap needs the
     telemetry package and this run is not capped, and the hook exits 0.
 
+    **It also records that it fired.** When it tells the run to pause and the run carries
+    `KENSAIAPP_PHASE_LEDGER`, it adds one cap-fired line to that ledger, so the program that hands
+    a developer run its phase prompts can see that `pause` is now the run's phase. The line's format
+    is `kensai/domain/phase_ledger.py`'s, imported from the resolved core like the gateway. A
+    failed append is silence: the notice is already printed.
+
     **Fails open on every other path** — any error is silence and exit 0, as
     `written_forward_guard.py` does: a hook that raises must not break a session.
 """
@@ -43,13 +49,15 @@ import re
 import subprocess
 import sys
 from collections.abc import Callable, Mapping
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 CAP_VARIABLE = "KENSAIAPP_CONTEXT_CAP"
+LEDGER_VARIABLE = "KENSAIAPP_PHASE_LEDGER"
 PAUSE_SUBJECT = "developer: <key> — implementation paused after task <N>"
 VENV_RELATIVE = Path(".kensaiapp") / "venv"
 
@@ -63,6 +71,8 @@ _MESSAGE = (
 # Runs a child process: (argv, stdin bytes, environment) → (exit status, stdout text).
 ChildRunner = Callable[[list[str], bytes, Mapping[str, str]], tuple[int, str]]
 GatewayLoader = Callable[[], ModuleType | Any]
+# Adds the cap-fired line to the ledger at the given path.
+CapRecorder = Callable[[str], None]
 
 
 def _cap_from(raw: str) -> int | None:
@@ -85,6 +95,20 @@ def _load_gateway() -> ModuleType:
     return importlib.import_module("telemetry_gateway")
 
 
+def _record_cap_in_ledger(ledger_path: str) -> None:
+    """The wiring: add one cap-fired line to the ledger, in the format `phase_ledger` owns,
+    imported from the resolved core. Raises whatever fails; `_handle` turns it into silence."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import resolve_core
+
+    core = resolve_core._resolve(resolve_core._project_dir())
+    sys.path.insert(0, os.path.join(core, "tools"))
+    phase_ledger = importlib.import_module("kensai.domain.phase_ledger")
+    line = phase_ledger.cap_fired_line(datetime.now(timezone.utc))
+    with open(ledger_path, "a", encoding="utf-8") as ledger:
+        ledger.write(line)
+
+
 def _run_child(argv: list[str], stdin: bytes, environ: Mapping[str, str]) -> tuple[int, str]:
     """Run `argv` with `stdin` byte for byte, its streams captured; return its status and stdout."""
     done = subprocess.run(
@@ -105,8 +129,11 @@ def _is_inside_venv(prefix: str, home: Path) -> bool:
     return os.path.realpath(prefix) == os.path.realpath(home / VENV_RELATIVE)
 
 
-def _handle(payload: Any, cap: int, telemetry: Any) -> None:
-    """Say so, once, when the payload's transcript is over `cap`. Silent otherwise."""
+def _handle(
+    payload: Any, cap: int, telemetry: Any, ledger_path: str, record_cap: CapRecorder
+) -> None:
+    """Say so, once, when the payload's transcript is over `cap`, and record it in the run's
+    ledger when it has one. Silent otherwise."""
     size = telemetry.current_context(Path(payload["transcript_path"]), telemetry.files)
     if size is None or size <= cap:
         return
@@ -116,6 +143,11 @@ def _handle(payload: Any, cap: int, telemetry: Any) -> None:
             "additionalContext": _MESSAGE.format(size=size, cap=cap),
         }
     }))
+    if ledger_path:
+        try:
+            record_cap(ledger_path)
+        except Exception:
+            return  # the notice is out; a ledger that cannot be written is silence
 
 
 def _without_the_package(
@@ -148,6 +180,7 @@ def run(
     run_child: ChildRunner = _run_child,
     prefix: str = sys.prefix,
     home: Path | None = None,
+    record_cap: CapRecorder = _record_cap_in_ledger,
 ) -> None:
     """The hook's whole behaviour, with every collaborator given. Raises whatever fails;
     `main` turns every failure into silence."""
@@ -168,7 +201,7 @@ def run(
             run_child=run_child, prefix=prefix, home=home or Path(os.path.expanduser("~")),
         )
         return
-    _handle(payload, cap, telemetry)
+    _handle(payload, cap, telemetry, environ.get(LEDGER_VARIABLE, ""), record_cap)
 
 
 def main(stdin: bytes | None = None, environ: Mapping[str, str] | None = None, **wiring) -> None:

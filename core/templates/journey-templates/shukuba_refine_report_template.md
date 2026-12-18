@@ -1,5 +1,5 @@
 ---
-version: "1.11.0"
+version: "1.12.1"
 ---
 <!-- The version above is template-file metadata; it is not copied into the report. Nor is this block.
 
@@ -51,10 +51,10 @@ Station `<station-slug>` (<root | trail/ | parked/>). Seed `<seed-slug>`.*
 |---|---|---|
 | flow findings | <path, one row per step, or "absent — <why>"> | <blocking / change-local / skill-general counts, and what each blocking one names> |
 | code-integrity report | <path, or "absent — <why>"> | <verdict, and anything it surfaced but did not fix> |
-| security report | <path, or "absent — <why>"> | <verdict, and each line of § Left for the PM with what it became: a companion item on the NFDR, a security seed recommended, or the route line that carries it> |
+| security report | <path, or "absent — <why>"> | <verdict, and each line of § Left for the PM with its report path and starting line number and what it became: accepted (the covering record, who accepted it, until when, routed nowhere), or — lapsed with its record and until when, or uncovered — a companion item on the NFDR, a security seed recommended, the route line that carries it, or, for a line about the threats file, the outcome of the route review's threats file check that carries it (its `## Absent` line, its `## Considered, not moved` row or its companion item); an owner's question named beside an accepted line when both concern the same hole; and, when the report leaves any left line, the full starting commit read and its committer date in UTC as the judged date> |
 | developer's closing commit | <SHA, or "absent — <why>"> | <its divergence notes, in a line> |
 | deferred decisions | <path, or "absent — <why>"> | <each entry and whether it still has an owner> |
-| the closing commit's `Deferred:` lines | <SHA, or "absent — <why>"> | <each line and where the refine routed it: (a) the companion item raised, (b) the next change's spec, or read as a (c) finding> |
+| the closing commit's `Deferred:` lines | <SHA, or "absent — <why>"> | <each line and where the refine routed it: (a) the companion item raised, (b) the next change's spec, or read as a (c) finding; or, for a line about the threats file, the outcome of the route review's threats file check that carries it> |
 | corrections owed | <`tl_instruction.md` § Corrections owed while there, or `change_design.md` § Records this change makes false — the design reads Needs a plan: no, or "absent — <why>", the why naming the source looked for> | <on a plan, each *Owed outside this change's reach* line, and the companion item or non-move it became; on a design, each entry with its class: `edited by the unit (<short SHA>[, <short SHA>…])`, `already said`, or `owed outside this change's reach` with the companion item raised> |
 | work handed on | <`change_spec.md` § Out of Scope, or "absent — <why>"> | <each piece of work handed on, and where on the route it now lands> |
 

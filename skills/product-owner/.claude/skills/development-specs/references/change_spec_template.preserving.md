@@ -1,5 +1,5 @@
 ---
-version: "1.6.0"
+version: "1.7.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -25,7 +25,7 @@ The behaviours that MUST remain true after this change — the existing contract
 
 Characterize from the request/diagnosis, `docs/fdr.md`, the public export surface, and any check `nfdr.md`, `SDD.md` or an ADR requires of this change only — **never sourced from implementation bodies.** If an invariant describes how something is done internally (atomic-write strategy, internal counter names, on-disk file format), it is mechanism the change is free to alter — drop it; the suite already covers it. **This binds where an invariant comes *from*, never what you may read to check one.** An invariant sourced as above is then verified against the tree like any other claim about existing code — bodies included — which is § *Verified Claims* below and Step 6's *Claims about existing code (both modes)* pass. Sourcing an invariant from a body invents a contract out of an implementation detail; reading that same body to confirm a contract sourced properly is what stops the claim being a guess — except a claim about what a command decides, which § *Verified Claims* requires be run, never read.
 
-- **The existing test suite passes unchanged** — the suite *is* the characterization contract. Do not re-transcribe the scenarios it guards.
+- **The existing test suite passes with every assertion unchanged, each moved piece's tests in that piece's own test file** — the suite *is* the characterization contract. Do not re-transcribe the scenarios it guards.
 - **Public interface:** <importable symbols / signatures that stay identical>
 - <a further behaviour to protect — only if the request names one explicitly, or a check `nfdr.md`, `SDD.md` or an ADR requires of this change, citing that record and item>
 

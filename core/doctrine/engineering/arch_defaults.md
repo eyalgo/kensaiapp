@@ -1,5 +1,5 @@
 ---
-version: "2.2.1"
+version: "2.3.0"
 ---
 
 # Architectural Defaults
@@ -80,6 +80,16 @@ Language-agnostic, and the spelling of each is the language overlay's:
 
 ---
 
+## The modules inside one unit form no import cycle
+
+**The modules inside one unit form no import cycle, in every registered language.** A registered language is a row of `languages/README.md` § *The language registry*. A unit is what the language packages as one: a Rust crate, a Python top-level package, a JavaScript or TypeScript package, or a Swift target. A Shell unit is what `languages/shell/testing.md` § *The cycle rule (layer 6)* states. An import cycle is a chain of imports, each from one module of the unit to another module of the same unit, that leads back to the module it started from. Each language guide's `testing.md` § *The cycle rule (layer 6)* states what a unit, a module and one import are in that language, and the command that checks the rule.
+
+**This rule binds without being chosen.** It binds every product with code, and KensaiApp's own code, whatever shape the product's SDD chose. The opening of this file says its defaults bind a product only once its SDD has chosen a shape they serve. That sentence does not cover this rule.
+
+The required architecture test proves the rule for a product (`testing_doctrine.md` § *The required architecture test*). A cycle whose modules all lie inside one part is the developer's to break, because the files inside a part are layout (`languages/developer_standards.md` § *Topology and layout*). A cycle whose modules lie in two or more parts is topology, and it goes back to the architect (`<CORE>/doctrine/flow/development_flow.md` § *Iteration (every change, whatever its Category)*, the paragraph "An ask of the architect").
+
+---
+
 ## The four layers
 
 A shape a product's SDD may draw on when the product's code reaches the machine — a process, the
@@ -89,8 +99,8 @@ only once that SDD has chosen it.
 | Layer | Holds | May import |
 |---|---|---|
 | `domain` | the decisions — parsing, rules, state machines, building a command — and the flow § *Application Layer* orchestrates | `domain`, `ports`, the language's pure standard library |
-| `ports` | one abstraction per external capability: a process runner, a filesystem, a clock, a network client | `domain` types, the language's pure standard library |
-| `adapters` | the concrete implementation of each port; the only code that touches the machine | `ports`, `domain` types, and the libraries that reach the machine |
+| `ports` | one abstraction per external capability: a process runner, a filesystem, a clock, a network client | `ports`, the language's pure standard library |
+| `adapters` | the concrete implementation of each port; the only code that touches the machine | `ports`, `domain` types, `wire`, and the libraries that reach the machine |
 | `entrypoints` | the composition root per program: reads its arguments, builds the adapters and wires them into the domain | everything |
 
 **The dependency rule:** `domain` and `ports` reach no process, no network, no filesystem, no
@@ -100,9 +110,7 @@ other path to the machine exists, so a test that hands a double in through each 
 everything the unit can touch (`testing_doctrine.md` § *A unit test hands its unit fakes and touches
 nothing real*, where "fake" means any double).
 
-**`domain` and `ports` import each other.** Where a language's units of packaging may not depend on
-each other in a cycle, as Rust's crates and Swift's targets may not, the two share one unit;
-elsewhere each may be its own, and `adapters` and `entrypoints` may each be their own anywhere.
+**`ports` imports nothing of `domain`.** `domain` imports `ports`, and the edge runs that one way. A value a port's own signature carries is declared in `ports`, beside the port. An abstraction whose signature has to carry a `domain` type is declared in `domain`, beside the code it is handed to. Read for layers that share one unit, the *May import* column above forms no import cycle. So each layer may be its own unit in every language, Rust's crates and Swift's targets included.
 
 **An adapter is the concrete implementation § *Dependency Graph Rules* speaks of**, so only the
 composition root imports one. The handler § *Application Layer* keeps logic-free sits in
@@ -111,6 +119,22 @@ composition root imports one. The handler § *Application Layer* keeps logic-fre
 A product records its own layers and their forbidden imports in `docs/nfdr.md` § 1.2, as
 § *Dependency Graph Rules* says. Each language guide's `conventions.md` states its form of the layers
 and of the dependency rule, and points here.
+
+---
+
+## Wire and DTO types
+
+**Every wire type of a unit lives in one home, named `wire`.** A wire type, also called a DTO, is a type that mirrors another so that a boundary can carry it: across an FFI, in an HTTP request or response, or on a command line. The `wire` home is a module, or a folder of modules, in the language's own word, and it holds wire types alone. So the unit's wire schema has one home.
+
+`wire` imports none of the four layers. It imports only the language's pure standard library and the library that encodes its types. `adapters` and `entrypoints` may import `wire`. `domain` and `ports` may not. Because `wire` imports no layer, no import cycle can run through it.
+
+The translation between a `domain` type and its `wire` mirror lives in the adapter or the entry point that crosses the boundary. `domain` stays free of the wire schema.
+
+---
+
+## A part is not a file
+
+**A part is not a file.** A part, a row of a product's parts table (`docs/SDD.md` § 3), may hold many files. How a part's code is spread across its files is layout, as `languages/developer_standards.md` § *Topology and layout* defines layout.
 
 ---
 

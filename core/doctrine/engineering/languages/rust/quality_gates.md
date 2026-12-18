@@ -1,5 +1,5 @@
 ---
-version: "1.1.1"
+version: "1.6.0"
 ---
 
 # Rust — quality gates
@@ -165,3 +165,7 @@ agree with the only evidence there is rather than generalizing past it.
 versions are used as when the existing `Cargo.lock` file was originally generated" and exits with an
 error otherwise (same page). A gate that is allowed to re-resolve dependencies is a gate run against
 a tree nobody reviewed.
+
+## Measured, not gated
+
+Rust source (`.rs`) is measured for per-file size by scc 4.1.0, for per-function size and cyclomatic complexity by rust-code-analysis 0.0.25, a function being what that collector natively emits as a function space, and for duplication by jscpd 5.4.3 at its own default detection settings (exact clones of at least 5 lines and 50 tokens), which needs Node 18 or later. A closure keeps the collector's native behaviour. These are reported by the `code-quality` program step (`flow/development_flow.md` § Stage 7q). A function's size, its cyclomatic complexity and a duplicated block never fail a build. Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget (`conventions.md` § *File and function budget*), fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that touches a production file or a test file over its budget and does not leave it with fewer counted lines than at its base (`<CORE>/doctrine/engineering/languages/developer_standards.md` § *One job, within a budget*). Every tool is required. One that is not installed leaves its measurements reported as not measured and fails the step, whatever the setting, except on a walk run with `--gate-owners-mac`. Where the setting is `"fail"`, a production file whose size was not measured fails the step, with the same exception. The command, the report schema and each counting definition belong to `core/tools/kensai/entrypoints/code_quality.py` and `core/tools/kensai/domain/code_quality/`, and this page does not restate them.

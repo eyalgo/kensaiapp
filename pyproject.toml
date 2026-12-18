@@ -7,4 +7,5 @@ dependencies = [
     "pytest-xdist==3.8.0",
     "pytest-timeout==2.4.0",
     "pyyaml==6.0.4",
+    "import-linter==2.17",
 ]

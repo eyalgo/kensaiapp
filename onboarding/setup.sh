@@ -2,12 +2,13 @@
 #
 # setup.sh — checks this system and this clone, and sets the clone up, in one of two forms. The
 # interactive form, on a Mac, asks before each change: the tools kensaiapp runs on, the providers
-# file, the commit hooks, the tools a project in the clone needs, the scanners, Node, the journey
-# server and the telemetry package. It ends in one of three ways: set up, set up without the parts
+# file, the commit hooks, the tools a project in the clone needs, the code-quality analyzers, the
+# scanners, Node, the journey server and the telemetry package. It ends in one of three ways: set up, set up without the parts
 # you said no to, or stopped. The unattended form, started with --unattended on a Mac or on Linux,
 # is for a run with no one to answer, such as in CI: it asks nothing, reads no input and installs
 # nothing. It ends in one of two ways: finished, naming what it did not install or add, or stopped.
 #
+# Version: 1.1.0 — offers Homebrew for a missing scc or shellcheck, names the install of every other analyzer, and goes on when an optional one lands past its pin
 # Version: 1.0.0 — checks this Mac and this clone, asks before each change and sets the clone up, in one fixed order
 #
 # USAGE
@@ -43,8 +44,10 @@
 #   (a test sources it to call one function), and a sourced `set -e` would change the options of
 #   whatever sourced it.
 #
-#   The doctor is sourced from the folder this file is in, taken from this file's path as given and
-#   never resolved, so a script linked into another clone reads that clone's doctor.
+#   The doctor, the telemetry part, setup_telemetry.sh, and the offers of the code-quality analyzers
+#   and the optional tools, setup_tool_offers.sh, are sourced from the folder this file is in, taken
+#   from this file's path as given and never resolved, so a script linked into another clone reads
+#   that clone's doctor and parts.
 #
 #   Bash 3.2 has no associative arrays, and under `set -u` it takes an empty array's expansion for an
 #   unset variable. The lists below are indexed arrays, and a function reads one by name through an
@@ -55,6 +58,20 @@
 case "${BASH_SOURCE[0]}" in
   */*) source "${BASH_SOURCE[0]%/*}/doctor.sh" ;;
   *) source "./doctor.sh" ;;
+esac
+
+# --- the telemetry part --------------------------------------------------------------------------
+# shellcheck source=/dev/null
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/setup_telemetry.sh" ;;
+  *) source "./setup_telemetry.sh" ;;
+esac
+
+# --- the offers a setup is complete without --------------------------------------------------------
+# shellcheck source=/dev/null
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/setup_tool_offers.sh" ;;
+  *) source "./setup_tool_offers.sh" ;;
 esac
 
 # --- the state a run keeps ----------------------------------------------------------------------
@@ -313,8 +330,9 @@ setup_tool_state() {
 }
 
 # _setup_note_tool <group> <label> <rest-of-line>: reads one tool's state from the text the doctor
-# printed after its label, `present (<version>)`, `missing…` or `too old (<version>, needs <floor> or
-# later)`, and appends it to the survey.
+# printed after its label, `present (<version>)`, `missing…`, `too old (<version>, needs <floor> or
+# later)` or, for a code-quality analyzer, `wrong version (<version>, needs exactly <pin>)`, and
+# appends it to the survey. The last is the state wrong_version, its minimum the pin.
 _setup_note_tool() {
   local group="$1" label="$2" rest="$3" state="missing" tool_version="" minimum="" inner
   case "$rest" in
@@ -334,6 +352,13 @@ _setup_note_tool() {
       tool_version="${inner%%, needs *}"
       minimum="${inner##*needs }"
       minimum="${minimum% or later}"
+      ;;
+    "wrong version"*)
+      state="wrong_version"
+      inner="${rest#wrong version (}"
+      inner="${inner%)}"
+      tool_version="${inner%%, needs exactly *}"
+      minimum="${inner##*needs exactly }"
       ;;
   esac
   SETUP_TOOL_GROUPS+=("$group")
@@ -361,18 +386,6 @@ _setup_journey_server_state() {
   fi
 }
 
-# _setup_telemetry_state: sets SETUP_TELEMETRY_STATE to present when the package's dist-info is in the
-# home folder's virtual environment. A plain file test, no process.
-_setup_telemetry_state() {
-  local folder
-  SETUP_TELEMETRY_STATE="missing"
-  for folder in "$SETUP_HOME"/.kensaiapp/venv/lib/python*/site-packages/ka_telemetry-*.dist-info; do
-    if [ -d "$folder" ]; then
-      SETUP_TELEMETRY_STATE="present"
-    fi
-  done
-}
-
 # setup_survey: runs the doctor's own report against the run's PATH, reads each tool's group and state
 # from its lines, and builds the text to print: the doctor's lines less its verdict, with a journey
 # server line and a telemetry line after the last optional tool. It prints nothing, so it can run
@@ -394,6 +407,7 @@ setup_survey() {
       "Verdict:"*) continue ;;
       "Required:") group="required" ;;
       "Needed by the product:") group="product" ;;
+      "Needed by the code-quality step:") group="quality" ;;
       "Optional:")
         group="optional"
         has_optional=1
@@ -812,6 +826,16 @@ setup_brew_install() {
   fi
   if [ "$setup_state" = "too_old" ]; then
     _setup_stop_failed "Setup stopped: $setup_tool_name was upgraded, but the $setup_tool_name this Mac finds first is still $setup_version, older than $setup_minimum."
+    return 1
+  fi
+  if [ "$setup_state" = "wrong_version" ] && [ "$required" -eq 0 ]; then
+    # An optional analyzer Homebrew carries past its pin: the setup is complete without it, as the
+    # offer said, so it is named with its pin and the run goes on.
+    SETUP_NOT_ASKED+=("$setup_tool_name $setup_version, which Homebrew installed but the code-quality step does not accept: it needs exactly $setup_minimum. A product's docs/code-quality.md gives the commands that install the pinned release on a Mac.")
+    return 0
+  fi
+  if [ "$setup_state" = "wrong_version" ]; then
+    _setup_stop_failed "Setup stopped: $setup_tool_name was installed, but the $setup_tool_name this Mac finds first is $setup_version, and the code-quality step accepts only $setup_minimum."
     return 1
   fi
   SETUP_CHANGED+=("$past $setup_tool_name")
@@ -1511,58 +1535,6 @@ setup_product_tools() {
   return 0
 }
 
-# --- the optional tools ---------------------------------------------------------------------------------------
-# Each missing optional tool of the doctor's list is offered in its order, installed by `brew install` under its
-# Brewfile name or, for a label the Brewfile does not carry, under the label. A tool that is too old is named
-# for the closing words, not offered: the script offers only optional tools that are missing.
-
-# _setup_optional_why <label>: sets setup_why to the sentence that says what the tool is for.
-_setup_optional_why() {
-  case "$1" in
-    osv-scanner) setup_why="osv-scanner is missing. It is one of the three scanners kensaiapp's security review runs: it looks for known security holes in the packages a product depends on." ;;
-    semgrep) setup_why="semgrep is missing. It is one of the three scanners kensaiapp's security review runs: it looks for risky patterns in a product's code." ;;
-    gitleaks) setup_why="gitleaks is missing. It is one of the three scanners kensaiapp's security review runs: it looks for passwords and keys written into a product's files." ;;
-    node) setup_why="Node is missing. It is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests." ;;
-    *) setup_why="$1 is missing. It is optional." ;;
-  esac
-}
-
-# setup_optional_tools: walks the optional group of the report in the doctor's order. Returns 1 when the run
-# is stopped.
-setup_optional_tools() {
-  local index=0 label state status asked
-  local setup_tool_name setup_why
-  while [ "$index" -lt "${#SETUP_TOOL_LABELS[@]}" ]; do
-    label="${SETUP_TOOL_LABELS[$index]}"
-    state="${SETUP_TOOL_STATES[$index]}"
-    if [ "${SETUP_TOOL_GROUPS[$index]}" = "optional" ] && [ "$state" != "present" ]; then
-      _setup_tool_name "$label"
-      if [ "$state" = "too_old" ]; then
-        SETUP_NOT_ASKED+=("$setup_tool_name ${SETUP_TOOL_VERSIONS[$index]}, older than ${SETUP_TOOL_MINIMUMS[$index]}: the script offers only optional tools that are missing. To upgrade it: brew upgrade $label")
-      elif ! _setup_homebrew_blocked "$setup_tool_name" 0 "$state"; then
-        _setup_optional_why "$label"
-        _setup_say "" "$setup_why" "The setup is complete without it."
-        asked=0
-        setup_ask_yes_no "Install $setup_tool_name with Homebrew?" || asked=$?
-        if [ "$asked" -eq 2 ]; then
-          return 1
-        fi
-        if [ "$asked" -eq 0 ]; then
-          status=0
-          setup_brew_install "$label" "$state" 0 || status=$?
-          if [ "$status" -eq 1 ]; then
-            return 1
-          fi
-        else
-          SETUP_DECLINED+=("$setup_tool_name")
-        fi
-      fi
-    fi
-    index=$((index + 1))
-  done
-  return 0
-}
-
 # --- the journey server ---------------------------------------------------------------------------------------
 # Offered when the report's line reads missing and a coding-agent command is present. Two questions with
 # numbered choices: this clone or every session, then, when both commands are present, which of them. The
@@ -1672,48 +1644,6 @@ setup_journey_server() {
   return 0
 }
 
-# --- the telemetry package ---------------------------------------------------------------------------------
-# Offered last, when the report's line reads missing. It goes into a virtual environment under the person's
-# home folder, made with uv when it is not there, never into the clone.
-
-# _setup_keep_telemetry_package: names the telemetry package as kept. Both forms record it here.
-_setup_keep_telemetry_package() {
-  SETUP_KEPT+=("The telemetry package, already installed in ~/.kensaiapp/venv")
-}
-
-# setup_telemetry_package: the telemetry offer. A package already installed is named as kept; a no counts as
-# declined. An existing environment is kept and installed into. Returns 1 when the run is stopped.
-setup_telemetry_package() {
-  local venv="$SETUP_HOME/.kensaiapp/venv" status=0
-  if [ "$SETUP_TELEMETRY_STATE" = "present" ]; then
-    _setup_keep_telemetry_package
-    return 0
-  fi
-  _setup_say "" \
-    "The telemetry package (ka-telemetry) is missing. kensaiapp's context cap uses it: when a run's conversation grows past a size you set, the cap has the run finish its task and leave the rest to a fresh run. Without it, kensaiapp still runs and nothing is capped." \
-    "It installs ka-telemetry 0.3.0 in ~/.kensaiapp/venv, in your home folder, not in this clone."
-  setup_ask_yes_no "Install it?" || status=$?
-  if [ "$status" -eq 2 ]; then
-    return 1
-  fi
-  if [ "$status" -eq 1 ]; then
-    SETUP_DECLINED+=("The telemetry package")
-    return 0
-  fi
-  if [ ! -e "$venv/bin/python" ]; then
-    if ! "$SETUP_UV" venv "$venv" </dev/null; then
-      _setup_stop_failed "Setup stopped: the telemetry package could not be installed."
-      return 1
-    fi
-  fi
-  if ! "$SETUP_UV" pip install --python "$venv/bin/python" ka-telemetry==0.3.0 </dev/null; then
-    _setup_stop_failed "Setup stopped: the telemetry package could not be installed."
-    return 1
-  fi
-  SETUP_CHANGED+=("Installed the telemetry package, ka-telemetry 0.3.0, in ~/.kensaiapp/venv")
-  return 0
-}
-
 # setup_pick_agent_command: sets SETUP_AGENT_COMMAND, the command the next-step line names, from the last
 # survey: Claude Code when it is present, Codex when it is the only one present, Claude Code when neither is.
 setup_pick_agent_command() {
@@ -1736,6 +1666,8 @@ setup_pick_agent_command() {
 _setup_gap_line() {
   if [ "$2" = "too_old" ]; then
     setup_gap_line="$1: too old ($3, needs $4 or later)"
+  elif [ "$2" = "wrong_version" ]; then
+    setup_gap_line="$1: wrong version ($3, needs exactly $4)"
   else
     setup_gap_line="$1: missing"
   fi
@@ -1783,15 +1715,15 @@ _setup_unattended_hooks() {
   return 0
 }
 
-# _setup_leave_out_tools: names as left out each tool needed by the product, and each optional tool,
-# that the report shows missing or too old. It reads the survey's own arrays, so a tool the report
+# _setup_leave_out_tools: names as left out each tool needed by the product, each code-quality
+# analyzer and each optional tool, that the report shows missing, too old or at the wrong version. It reads the survey's own arrays, so a tool the report
 # gave no line is never named.
 _setup_leave_out_tools() {
   local index=0 state setup_tool_name setup_gap_line
   while [ "$index" -lt "${#SETUP_TOOL_LABELS[@]}" ]; do
     state="${SETUP_TOOL_STATES[$index]}"
     case "${SETUP_TOOL_GROUPS[$index]}" in
-      product | optional)
+      product | quality | optional)
         if [ "$state" != "present" ]; then
           _setup_tool_name "${SETUP_TOOL_LABELS[$index]}"
           _setup_gap_line "$setup_tool_name" "$state" "${SETUP_TOOL_VERSIONS[$index]}" "${SETUP_TOOL_MINIMUMS[$index]}"
@@ -1810,16 +1742,6 @@ _setup_unattended_journey_server() {
     _setup_keep_journey_server
   else
     SETUP_LEFT_OUT+=("The journey server: missing")
-  fi
-}
-
-# _setup_unattended_telemetry_package: an installed telemetry package is kept and named, and a
-# missing one is named as left out. This form installs none.
-_setup_unattended_telemetry_package() {
-  if [ "$SETUP_TELEMETRY_STATE" = "present" ]; then
-    _setup_keep_telemetry_package
-  else
-    SETUP_LEFT_OUT+=("The telemetry package: missing")
   fi
 }
 
@@ -1926,7 +1848,7 @@ setup_main() {
     if [ "$SETUP_UNATTENDED" -eq 1 ]; then
       setup_unattended_walk || true
     else
-      setup_required_tools _setup_offer_required && setup_providers_file && setup_commit_hooks && setup_product_tools && setup_optional_tools && setup_journey_server && setup_telemetry_package || true
+      setup_required_tools _setup_offer_required && setup_providers_file && setup_commit_hooks && setup_product_tools && setup_quality_tools && setup_optional_tools && setup_journey_server && setup_telemetry_package || true
     fi
     setup_pick_agent_command
   fi

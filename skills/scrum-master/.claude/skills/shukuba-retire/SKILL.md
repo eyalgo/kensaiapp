@@ -21,7 +21,7 @@ description: |
   Trigger phrases: "close this shukuba", "retire this station", "the station is reached", "shukuba-retire".
 license: MIT
 metadata:
-  version: "2.18.0"
+  version: "2.18.1"
   category: journey
   risk: safe
   created: "2026-07-30"
@@ -207,7 +207,7 @@ Pass `--reasoning-effort` exactly as the run's bootstrap names the level, and om
 bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<shukuba>/<YYYY-MM-DD>_<slug>.md" "<shukuba>/trail/<YYYY-MM-DD>_<slug>.md" \
   --add "<nemawashi>/<seed>.md" \
   --subject "close shukuba: <YYYY-MM-DD>_<slug> → trail/, item <n> ticked" \

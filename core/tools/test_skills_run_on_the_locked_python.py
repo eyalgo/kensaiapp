@@ -272,7 +272,8 @@ def _failure_lines(root: Path) -> list[str]:
 )
 def test_fenced_agent_commands_are_reported(tmp_path, group, name):
     path = _skill(group, name)
-    command = 'python3 "<CORE>/tools/commit_builder.py" --repo . commit'
+    command = ('python3 "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py"'
+               ' --repo . commit')
     body = (
         "# Skill\n\nRun:\n\n"
         f"```bash\n{command} \\\n  --subject x\n```\n\n"
@@ -438,7 +439,8 @@ def test_shebangs_converted_commands_and_noncommands_pass(tmp_path):
         "#!/usr/bin/env python3\n"
         "```\n\n"
         "```bash\n"
-        '"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo .\n'
+        '"<CORE>/tools/locked_python.sh" '
+        '"<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo .\n'
         "/usr/bin/python3 --version\n"
         "python3.15 script.py\n"
         "python3-config --includes\n"

@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.1.1"
 ---
 
 # Ask — QA's scenarios
@@ -30,7 +30,8 @@ Exit 0 means QA's step applied, and the run may ask. Exit 1 means it did not, so
   --instance-root "<instance-repo>" --project <project>
 ```
 
-`<instance-repo>` is the main checkout, as `SKILL.md` § *Ask the chain before the marker is committed* defines it, and never `$WORKTREE`. Given the change worktree, the command exits 2 and prints no path. The run composes no path for the ask of its own. Leave the ask uncommitted. The chain reads it when the run ends.
+<!-- closing commit text -->
+Given the change worktree, the command exits 2 and prints no path. The run composes no path for the ask of its own. Leave the ask uncommitted. The chain reads it when the run ends.
 
 **When that command exits non-zero, the run leaves no ask.** It writes the reason at no other path. It records the command's message in `Developer Review Notes` and goes on as a run that left no ask.
 

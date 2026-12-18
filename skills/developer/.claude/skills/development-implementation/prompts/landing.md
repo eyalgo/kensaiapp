@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.1.1"
 ---
 
 # Landing — the completion check and a task's suite runs
@@ -23,5 +23,3 @@ version: "1.1.0"
 **A task earns a landing commit only when its whole resolved contract is delivered.** Before writing that commit, compare the implementation and proof with the task's responsibility and each required assertion or review criterion, then run its verification gate. Read the assertions themselves: an absent test cannot fail, and a correctly named test can still omit the required check. Record the requirement-to-proof mapping in the landing commit body, using tests or reviewed code as appropriate to the lane. Structural and preserving tasks keep their own gate; do not invent new tests for them.
 
 **An incomplete task returns to `prompts/build.md` § *Work and repair*.** If an earlier commit claimed it landed, retain that history and record the correction with its evidence in the marker's `Developer Review Notes` (`prompts/resume.md`'s reopened-task note is this); apply the current completion check before declaring it delivered.
-
-**A deferral must not hide delivered work.** Ordinarily a deferred task has no landing subject. If it has one, the closing marker's Developer Review Notes must identify that commit, the unmet contract requirement, and the code or proof that falsifies the claim. A reader checking the deferral verifies that evidence against the current tree; an assertion that the old commit was wrong is not enough. A task that now satisfies the completion check cannot remain deferred.

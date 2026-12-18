@@ -7,7 +7,7 @@ description: |
 license: MIT
 argument-hint: <project>
 metadata:
-  version: "4.27.0"
+  version: "4.28.0"
   category: product
   risk: safe
   created: "2026-07-05"
@@ -89,7 +89,8 @@ Resolve `system/projects/<project>/` and read, in this order of importance:
    make true and its **guardrail** is what that change must not break. Then
    **`journey/nemawashi/`** — the active seed at the root (the same filename rule as § *Name the one
    determined next move* below, `<YYYY-MM-DD>_<slug>.md` or the folder form) and its station checklist,
-   which say where this station sits on the route and what comes after it; and `unpicked/` as secondary
+   which say where this station sits on the route and what comes after it, and whose note under this
+   station's item, where it has one, names the changes the station would take; and `unpicked/` as secondary
    context.
 2. **`finish_line.md` — the destination.** The product's "done"; the change opened here points toward it.
 3. **`project.md`** — take `Product path:` (relative → in-instance, absolute → external) to locate the
@@ -123,13 +124,19 @@ A command failure is not an empty array: report the error and stop without writi
 
 **A station is open — derive, and ask nothing.** The change is the one that reaches this station's
 **reached-when** without crossing its **guardrail**. Read both, and write the change that makes the
-reached-when true. Where the station needs more than one change to reach it — `<CORE>/docs/michi_agari.md`
-§ *How we work — walking a project's journey* step 3 allows that — take the **next** one: the smallest
-honest merge that leaves the product better and moves the reached-when closer, given what the station's
-already-sealed Tobiishi in `journey/tobiishi/trail/` have delivered. Right-size it by
+reached-when true. Begin from one change that does all the station still asks for, given what its
+already-sealed Tobiishi in `journey/tobiishi/trail/` have delivered. Where the station's item on the
+seed carries a note of its changes, begin instead from the next one not yet sealed. Right-size it by
 `<CORE>/prompts/pm_right_size.md` § *Right-size to one honest merge*, which owns the test. Carry its
-sizing decision into the request so the next seat can check the same boundary. Then go to Step 5;
-Step 4 does not fire.
+sizing decision into the request so the next seat can check the same boundary.
+
+**Then size it, before you write it.** Apply the same file's § *The PM's size check*, at the moment
+*Before the change request is written*, and open the places the change will touch to do it. Check a
+change taken from the note again too, because the note was written before those places were opened.
+Where either test divides the change, the request carries the part that can land first, and the rest
+stays with the station for its later changes, which `<CORE>/docs/michi_agari.md` § *How we work —
+walking a project's journey* step 3 allows. Keep the answer for the change the request carries, for its
+`**Size:**` line (Step 5). Then go to Step 5; Step 4 does not fire.
 
 **No station is open — route, and write nothing.** There is no route to derive from, so no change is
 opened here and none is invented. What that state does have is one determined next move, and naming it
@@ -250,11 +257,14 @@ Create `system/projects/<project>/journey/tobiishi/<key>/change_request.md` from
   as a seam it permits only where a test needs one, stays out of the request and out of the lane,
   and Stage 7's lane check catches it if the developer makes it. Write exactly
   one `**Lane:**` line, and never leave the template's `<small | full>` in it.
+- **Size — yours to write, every time.** One `**Size:**` line carries the answer Step 3 kept, opening with
+  `fits`, `does not fit` or `not shown` and holding what that check says an answer is written with.
 - **No `Project:` field** — the project is implied by which `journey/tobiishi/` this sits in.
 
 **Also overwrite the PM context.** The per-project PM context
 `system/projects/<project>/contexts/CONTEXT_PM.md` is the PM's cache of the project's current change, and
-this skill owns its **open**-side write. Overwrite its "Current change — PM view" item with the change
+this skill owns its **open**-side write; for a change opened by hand, `ad-hoc-plan` makes the same write
+(its Step 7, *The PM context*). Overwrite its "Current change — PM view" item with the change
 just derived — what it is, its scope boundary, how it sits against the FDR (when one exists), any
 product-fit note not already in the journey. **One item, replaced in place** — never appended, never
 struck through, no log. If the project has no `contexts/CONTEXT_PM.md` yet, create it (and the `contexts/`
@@ -265,7 +275,8 @@ marks it done)". `tobiishi-seal` is what marks it done, flipping the status to `
 the content.
 
 Commit it without a confirm. The station already carries the owner's decision, and a second look at
-drafted prose adds a stop and settles nothing. Report what was written when the run closes.
+drafted prose adds a stop and settles nothing. Report what was written, its size answer included, when
+the run closes.
 
 ### Step 6 — Commit on the base checkout
 
@@ -344,5 +355,6 @@ No worktree, no branch, no spec — those all belong to the change pipeline.
   `tobiishi-seal` marks it done (not this skill).
 - **No `Project:` field.** The project is implied by the `journey/tobiishi/` the request sits in.
 - **Right-size the derived change to one flow.** One honest merge that moves the product forward — the test is `<CORE>/prompts/pm_right_size.md` § *Right-size to one honest merge*, which owns it.
+- **Size it before the request is written.** The same file's § *The PM's size check* owns the check, and the answer goes on the request's `**Size:**` line.
 - **Don't run the pipeline.** Stop at the placed change request; the owner runs
   `<CORE>/launchers/change/launcher.sh <project>` next.

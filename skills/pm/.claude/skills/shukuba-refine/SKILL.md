@@ -22,7 +22,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.20.0"
+  version: "2.23.0"
   created: "2026-09-10"
   category: journey
   tags: shukuba, nemawashi, tobiishi, review, pm, journey
@@ -40,15 +40,16 @@ move, left where it holds — and two files with the unit's seed that say what w
 where, and what is owed next and by whom.
 
 **This file is the orchestrator.** It owns the posture gate, resolving the unit, its station and its
-seed, the hold list's mechanics, running each move through its owner, landing the two files, and the
-commits. It makes no judgment about the route.
+seed, capturing the starting commit and reading the security register at it, the hold list's
+mechanics, running each move through its owner, landing the two files, and the commits. It makes no
+judgment about the route.
 
 **The method is `prompts/rich.md`** — the one body this file points at. Read it in
 full at Step 4 and apply it. What to read, what counts as a finding, what is held, which of the six
 moves each finding owes, companion over recommendation, what is never done, what every entry
 carries, and which moves are owed next all live there — its § *Inputs you work from*, § *Read the unit
-before the route*, § *What you are looking for*, § *The hold list*, § *The six moves*, § *Companion
-over recommendation*, § *What you never do*, § *No move is an answer*, § *Every entry carries what,
+before the route*, § *What you are looking for*, § *The hold list*, § *The six moves*,
+§ *The threats file's trust boundaries and threat classes*, § *Companion over recommendation*, § *What you never do*, § *No move is an answer*, § *Every entry carries what,
 why, and where from* and § *Name what comes next*. None of it
 is repeated here.
 
@@ -146,6 +147,11 @@ sections, so on an ad-hoc merge both are stated absent.
 
 **Stop** only when neither the folder nor any commit naming the key exists — say what was looked for.
 
+**The starting commit.** Before the run makes its first edit or commit, run `git rev-parse HEAD` from
+the instance root once, and keep the full hash for the whole run, whatever the run commits after.
+Step 3 reads the security register at it. No step reads a moving `HEAD`, or the clock, to judge a
+line.
+
 ### Step 2 — Resolve the station and the seed
 
 **The station.** Read the `Shukuba:` trailer on the unit's commits
@@ -171,6 +177,17 @@ in the product's own repo, list what changed under `docs/` since the seed's firs
 `git -C <product repo> log --since=<that date> --name-status -- docs/`), and list every live
 `*_open_issues.md` there.
 
+**The threats file.** Read the product's threats file, `<Product path>/docs/threats.md`, with its line
+numbers, as it stands at the starting commit Step 1 captured. For a product in the instance repo, read
+it with `git show <captured-commit>:<path>`. For a product in a repo of its own, read it at that
+repo's `HEAD`, once, at this step, which comes before the run's first edit or commit. Read the NFDR
+for two facts only: whether the product's `docs/` holds `nfdr.md`, and, where it does, which
+`*_open_issues.md` there is its live companion, the one whose `Companion to` line names `nfdr.md`.
+Read no trust boundary and no threat class from the NFDR. Make this read on every run that reached
+this step, whatever the unit's shape and whatever it left, and hand what was read to the prompt. Its
+section on the threats file's trust boundaries and threat classes decides the outcome, and Step 5.4
+raises an item where one is owed. Read no other document in the threats file's place.
+
 **Chain in flight.** Read `system/logs/chain-<project>-state.json`. A chain is in flight when the file
 exists, its `ended` is null, its `pending` is set, and its `schema_version` is the engine's — the same
 test the engine uses to refuse a second walk (`<CORE>/tools/chain.py`
@@ -185,6 +202,25 @@ seed. Every other open unit still holds what it walks.
 for a unit that landed, list the test files its merge added to the product
 (`git -C <product repo> diff --name-only --diff-filter=A <merge>^1 <merge>`). The prompt's
 § *Name what comes next* checks them against the gate.
+
+**The security register.** The route review reads the security register at the commit checked out
+when the review starts. Read `"<CORE>/tools/acceptance_records.md"` for the record format and the
+register command. From the instance root, run
+
+```bash
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/security_register.py" <captured-commit>
+```
+
+with the hash Step 1 captured as its explicit argument. Keep the register's output, its exit status
+and that hash, and hand all three to the prompt with the held set. The `Judged on:` date is the one
+the register prints, never one computed from the clock or the local timezone. A left line is
+identified by its report's repository-relative path and the number of the line it begins on, joined
+against the register's `## Left for the PM` entries, and never by its words, a file name's ending or a
+unit's slug. A sealed unit's report is at its committed `trail/` path, never the path it had before
+the seal. A report that is absent at the captured commit matches no entry. A register read that
+fails is stated absent in the report, as any artifact not on disk is (Step 1), and supplies no
+acceptance. No record that is not committed is read, and no acceptance record is written, edited or
+committed in any run.
 
 Hand the prompt the held set; what it means for each seed and station is decided there.
 
@@ -300,5 +336,8 @@ the first test of a layer the card's gate leaves out, is the Principal PM's. The
   or that an open unit walks, is listed as held and not modified.
 - **No fix, no hand-edit of a skill's file, no write to `trail/` or `drop/`.** The run routes; it does
   not patch.
+- **One starting commit, one register reading.** The security register is read once, at the hash
+  captured before the run's first edit or commit. No acceptance record is written, edited or
+  committed, and none that is uncommitted is read.
 - **The method is the prompt's.** Everything about what a finding owes lives in
   `prompts/rich.md`. A second copy here is a copy free to drift.

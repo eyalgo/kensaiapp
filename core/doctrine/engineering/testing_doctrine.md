@@ -1,5 +1,5 @@
 ---
-version: "2.13.4"
+version: "2.16.0"
 name: testing-doctrine
 description: 7-layer test pyramid. Layers 1–5 are code-time TDD (Tech Lead and Developer each add tests as they see fit). Layers 6–7 are ATDD, written by the QA role before code — layer 7 after the spec, before the design, and layer 6 from the design — using ArchUnit-style and BDD + AI reasoning.
 ---
@@ -11,7 +11,7 @@ description: 7-layer test pyramid. Layers 1–5 are code-time TDD (Tech Lead and
 Seven layers in two phases:
 
 - **Layers 1–5 — Code-time (TDD):** Both Tech Lead and Developer add tests as they see fit. Tests are written before the code they cover.
-- **Layers 6–7 — Acceptance-time (ATDD):** Written by the QA role before any code is written. Layer 7 is written after the spec, before the design, and layer 6 from the design. High-level acceptance criteria drive the implementation. Verified after the code is delivered.
+- **Layers 6–7 — Acceptance-time (ATDD):** Written by the QA role before any code is written. Layer 7 is written after the spec, before the design, and layer 6 from the design. High-level acceptance criteria drive the implementation. Verified after the code is delivered. The required architecture test is written otherwise, as § *The required architecture test* states.
 
 ### Three axes, not one ladder
 
@@ -48,6 +48,7 @@ Both Tech Lead and Developer add tests as they see fit. Tests precede the code.
   src/ui/OrderRow             →  tests/ui/OrderRowTest
   ```
 
+- **A moved piece's tests move with it.** When a change moves a piece out of a production file into another file, the piece's tests move with it in the same change, into the test file that mirrors the piece's new file: the name the language gives a test file for that file, at its mirror path. The rule holds whether or not the old file still re-exports the piece. The tests of what stayed stay where they are, and a moved test's assertions do not change. The moved-tests check, which both of core's commit hooks run, judges a move of a top-level definition out of a production file into a new file only when the old file's test file named the definition at the base. It refuses that move when the old file's test file still names the definition in the commit, or when the commit creates or changes no test file of the new file (`<CORE>/doctrine/setup/kensaiapp_structure.md` § *Git-native hooks*). A commit is judged on the pieces it moves itself, and a merge into `main` on every piece the branch moved. A refusal names each test to move, by the name its definition gives it, and the test file it moves into.
 - **Mock what you are not testing; keep the subject real.**
 
   | Subject under test | Keep real    | Mock                        |
@@ -249,7 +250,23 @@ This section binds a test at layer 2, Integration, or layer 5, End-to-End, and n
 | 6 — Architecture | Structural rules — layer boundaries, dependency direction, coupling | QA role | ArchUnit-style + AI |
 | 7 — Specification | Behavioural contracts — feature scenarios, acceptance criteria | QA role | BDD-style + AI |
 
-The QA role writes the layer-7 scenarios from the `development-specs` output, after the spec, before the design, and commits them as the change's red: the chain's `red-behaviour` step runs them on a throwaway copy of the code before the change and accepts the red only when each new or changed scenario fails there. The layer-6 acceptance file is written from the `development-design` output, before code. Verification runs after the code is delivered. Separate from developer test suites.
+The QA role writes the layer-7 scenarios from the `development-specs` output, after the spec, before the design, and commits them as the change's red: the chain's `red-behaviour` step runs them on a throwaway copy of the code before the change and accepts the red only when each new or changed scenario fails there. The layer-6 acceptance file is written from the `development-design` output, before code. That holds for every layer-6 rule a product records, except the required architecture test below. Verification runs after the code is delivered. Separate from developer test suites.
 
 - **These layers prove what the other five structurally cannot.** Layers 1–5 prove behaviour for the paths a test happened to walk. Layer 6 proves a property over *every* path — that no module in a forbidden position can reach a forbidden dependency at all. A guarantee stated as an absolute ("never writes", "never executes") wants a layer-6 rule, not only a layer-5 test.
 - **Where QA is not active on a project**, record layers 6–7 in `docs/nfdr.md` § 9 as QA-role-owned, naming what verifies them instead. That is a statement about the project's staffing, not about the model.
+
+### The required architecture test
+
+**A product with code has a layer-6 architecture test for each of its units that holds two or more modules, and the test is required.** It is not drawn on, as the defaults in `arch_defaults.md` are. A unit and a module are what the unit's language guide states them to be, in its `testing.md` § *The cycle rule (layer 6)*. A unit of one module needs no such test.
+
+The test covers exactly three things for each such unit:
+
+1. **Every forbidden edge the product's `docs/nfdr.md` § 1.2 states**, where the product has that section. A product without it has no forbidden edge to check.
+2. **No import cycle among the unit's modules** (`arch_defaults.md` § *The modules inside one unit form no import cycle*), checked with the command the language guide names.
+3. **The list of the unit's public items.** The test holds the list. It fails when an item is added to or removed from the unit's public surface and the list does not change with it. The language guide states what a unit's public items are.
+
+A file's or a function's size is not one of the three, and the test never fails for it.
+
+**Who writes it, and when.** A change that creates a unit of two or more modules carries the unit's test in the same change. So does a change that touches such a unit when the unit has no architecture test. A change touches a unit when its diff alters, adds or removes a line of one of the unit's files. The design names the test. The plan carries it as a task, where the design reads `Needs a plan: yes`. The developer writes it. The QA role does not write the required test. The QA role's layer-6 duty above holds for every other layer-6 rule.
+
+**When it runs, and what its failure names.** The test runs whenever the product's `Test command:` runs, so the developer, code integrity, the close and the product's own CI all run it. When it finds an import cycle, it fails, naming every module of the cycle and each import that closes it. When it finds a forbidden edge, it fails, naming the importing module and the module it imports.

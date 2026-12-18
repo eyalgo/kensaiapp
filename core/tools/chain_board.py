@@ -92,7 +92,6 @@ from __future__ import annotations
 
 import json
 import re
-import shlex
 import subprocess
 import sys
 from dataclasses import asdict, dataclass
@@ -106,8 +105,10 @@ import chain
 import chain_development
 import journey_status
 import walk_stop
+from kensai.domain.seed_items import Tick, parse_items
+from kensai.domain.walk_end_hook import resumed_project
 
-__version__ = "1.21.0"
+__version__ = "1.22.0"
 
 QUIET_ENDS = frozenset(end.value for end in (
     chain_development.Ended.SEALED, chain_development.Ended.STOPPED,
@@ -145,14 +146,6 @@ _MARKDOWN_PATH = re.compile(r"[^\s`'\"(),;]+\.md\b")
 # Where a path may start in a reason: at its start, or after a space, a quote or a bracket.
 _PATH_START = r"(?<![^\s`'\"(])"
 _DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}_")
-# The build-idea launcher as a walk's end hook names it: the hook's first word ends with this, and
-# its second word is the project. The hook is read the way the engine reads it, with
-# `shlex.split`, so a hook written word by word in quotes reads the same as a bare one.
-_BUILD_IDEA_LAUNCHER_PATH = "core/launchers/build-idea/launcher.sh"
-# A seed's checklist item: its indent, its tick, and its text up to the ` — ` that opens the
-# description. The tick is read the way `journey_status` counts it.
-_CHECKLIST_ITEM = re.compile(r"^([ \t]*)- \[([ x])\] (.+?)(?: — |$)", re.MULTILINE)
-_ITEM_NUMBER = re.compile(r"^[\d↳]+\.\s*")
 _NO_LANE_LINE = chain_development.lane_reading("").read
 _SHUKUBA_TRAILER = re.compile(r"^Shukuba: (\S+)", re.MULTILINE)
 RECORD_SEPARATOR = "\x1e"
@@ -317,23 +310,10 @@ def _handed_back_to_build_idea(walks: list[tuple[WalkKind, dict]]) -> dict[str, 
     for kind, state in walks:
         if kind is WalkKind.BUILD_IDEA:
             continue
-        project = _resumed_project(str(state.get("on_end") or ""))
+        project = resumed_project(str(state.get("on_end") or ""))
         if project:
             handed_back.setdefault(project, []).append(_start_time(state))
     return handed_back
-
-
-def _resumed_project(on_end: str) -> str:
-    """The project a walk's end hook resumes build-idea for, or "" where the hook resumes none.
-    The hook is split as the engine splits it before it runs it."""
-    try:
-        words = shlex.split(on_end)
-    except ValueError:
-        return ""
-    for at, word in enumerate(words[:-1]):
-        if word.endswith(_BUILD_IDEA_LAUNCHER_PATH):
-            return words[at + 1]
-    return ""
 
 
 def _is_handled_since(root: Path, state: dict, path: Path, journey_moved: JourneyMoved) -> bool:
@@ -605,21 +585,24 @@ def _route(root: Path, project: str, opened_stations: OpenedStations) -> Route |
     current = open_stations[0].stem if len(open_stations) == 1 else ""
     parked = {_DATE_PREFIX.sub("", path.stem)
               for path in journey_status._md_files(journey / "shukuba" / "parked")}
-    stops = []
-    for indent, tick, label in _CHECKLIST_ITEM.findall(text):
-        name = label.replace("**", "").strip()
-        slug = _ITEM_NUMBER.sub("", name)
-        state = StopState.REACHED if tick == "x" else StopState.AHEAD
-        if state is StopState.AHEAD and slug in parked:
+    current_slug = _DATE_PREFIX.sub("", current)
+    stops, slugs = [], []
+    for item in parse_items(text):
+        if item.tick not in (Tick.OPEN, Tick.TICKED):
+            continue
+        state = StopState.REACHED if item.tick is Tick.TICKED else StopState.AHEAD
+        if state is StopState.AHEAD and item.slug in parked:
             state = StopState.PARKED
-        if current and slug == _DATE_PREFIX.sub("", current):
+        if item.tick is Tick.OPEN and current and item.slug == current_slug:
             state = StopState.CURRENT
-        stops.append(Stop(name=name, state=state, depth=len(indent.expandtabs()) // INDENT_PER_DEPTH,
-                          walks=[]))
+        first = item.lines[0]
+        indent = first[:len(first) - len(first.lstrip(" \t"))]
+        stops.append(Stop(name=item.name.replace("**", "").strip(), state=state,
+                          depth=len(indent.expandtabs()) // INDENT_PER_DEPTH, walks=[]))
+        slugs.append(item.slug)
     if current and not any(stop.state is StopState.CURRENT for stop in stops):
-        stops.append(Stop(name=_DATE_PREFIX.sub("", current), state=StopState.CURRENT, depth=0,
-                          walks=[]))
-    slugs = [_ITEM_NUMBER.sub("", stop.name) for stop in stops]
+        stops.append(Stop(name=current_slug, state=StopState.CURRENT, depth=0, walks=[]))
+        slugs.append(current_slug)
     current_at = next((at for at, stop in enumerate(stops) if stop.state is StopState.CURRENT), None)
     openings = opened_stations(root, project)
     walks_at: dict[int, list[Walk]] = {at: [] for at in range(len(stops))}
@@ -689,8 +672,8 @@ def _lane(root: Path, project: str, unit: Path, is_open: bool) -> str:
     return ""
 
 
-def _item_opened_for(walk: Walk, opened_for: str | None, slugs: list[str], current_at: int | None,
-                     current_stem: str) -> int | None:
+def _item_opened_for(walk: Walk, opened_for: str | None, slugs: list[str | None],
+                     current_at: int | None, current_stem: str) -> int | None:
     """Which checklist item the unit was opened for, by its place in the checklist; a unit sits
     under one item only. The current item takes a trailer naming its own dated stem, or before
     2026-09-14 its bare slug. A dated trailer naming another stem is a station an earlier walk of

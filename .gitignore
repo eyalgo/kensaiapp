@@ -113,5 +113,8 @@ system/logs/
 
 # Provider tool state written into the instance root — regenerated, never committed,
 # and an untracked folder here refuses shukuba-open (its scripts/open.py clean-tree check)
-.codex/
+.codex/*
+!.codex/hooks/
+.codex/hooks/*
+!.codex/hooks/context_cap.py
 .agents/

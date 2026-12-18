@@ -1,5 +1,5 @@
 ---
-version: "1.6.2"
+version: "1.6.3"
 ---
 
 # Adding a role
@@ -196,7 +196,7 @@ paragraph asking.
 | Surface | Why it cannot wait |
 |---|---|
 | `kensaiapp_structure.md` agents list **and its count** | the count is what an audit diffs against disk; without it the agent reads as a stray file |
-| `<CORE>/tools/commit_builder.py`'s `AGENT_ROLE` | without the row, the run raises on its commit step — **after** doing all of its work |
+| `<CORE>/tools/kensai/domain/commit_builder/role_tables.py`'s `AGENT_ROLE` | without the row, the run raises on its commit step — **after** doing all of its work |
 | `commit_format.md`'s `Role:` values | the enumerations *and* the role's own bullet |
 
 **These are one step, not two.** An agent that cannot commit is not a working agent, and it fails at

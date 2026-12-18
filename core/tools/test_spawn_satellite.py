@@ -80,8 +80,10 @@ def _make_host(root: Path) -> Path:
     (tools / "link_satellite.py").write_text(
         (REAL_CORE_TOOLS / "link_satellite.py").read_text(encoding="utf-8"), encoding="utf-8"
     )
-    (tools / "commit_builder.py").write_text(
-        (REAL_CORE_TOOLS / "commit_builder.py").read_text(encoding="utf-8"), encoding="utf-8"
+    program = "kensai/entrypoints/commit_builder/commit_builder.py"
+    (tools / program).parent.mkdir(parents=True)
+    (tools / program).write_text(
+        (REAL_CORE_TOOLS / program).read_text(encoding="utf-8"), encoding="utf-8"
     )
 
     templates = core / "templates"
@@ -910,52 +912,6 @@ def test_check_writes_nothing_for_task_4(host: Path):
 
     assert not (plan.satellite / "system" / "loaders").exists()
     assert not (plan.satellite / "system" / "CROSS_ROLE.md").exists()
-
-
-# --------------------------------------------------------------------------------------------
-# Task 5 — the satellite's own settings.local.json
-# --------------------------------------------------------------------------------------------
-
-
-def test_settings_local_written_fresh_with_empty_allow(host: Path):
-    plan = _plan(host)
-    spawn_satellite.spawn(plan, check=False)
-
-    data = json.loads((plan.satellite / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-    assert data["permissions"]["allow"] == []
-
-
-def test_settings_local_grants_absolute_product_path(host: Path, tmp_path: Path):
-    product = tmp_path / "external-product"
-    plan = _plan(host, project="demo", product_path=str(product))
-    spawn_satellite.spawn(plan, check=False)
-
-    data = json.loads((plan.satellite / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-    assert data["permissions"]["additionalDirectories"] == [os.path.normpath(str(product))]
-
-
-def test_settings_local_empty_directories_for_relative_product_path(host: Path):
-    plan = _plan(host, project="demo", product_path="products/demo")
-    spawn_satellite.spawn(plan, check=False)
-
-    data = json.loads((plan.satellite / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-    assert data["permissions"]["additionalDirectories"] == []
-
-
-def test_hosts_settings_local_is_never_read(host: Path):
-    (host / ".claude" / "settings.local.json").write_text('{"permissions": {"allow": ["poison"]}}\n')
-    plan = _plan(host)
-    spawn_satellite.spawn(plan, check=False)
-
-    data = json.loads((plan.satellite / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-    assert data["permissions"]["allow"] == []
-
-
-def test_check_writes_nothing_for_task_5(host: Path):
-    plan = _plan(host)
-    spawn_satellite.spawn(plan, check=True)
-
-    assert not (plan.satellite / ".claude" / "settings.local.json").exists()
 
 
 # --------------------------------------------------------------------------------------------

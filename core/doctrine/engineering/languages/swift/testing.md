@@ -1,5 +1,5 @@
 ---
-version: "1.4.0"
+version: "1.5.0"
 ---
 
 # Swift — testing
@@ -242,3 +242,16 @@ through its real entry point, so it is a test target named `<Executable>Specific
 **Where the rule itself lives.** The content of a layer-6 or layer-7 rule is the product's, in its
 own `docs/nfdr.md`, and the entry there names the layer in its `verified by:` tail. This file says
 only what runs it.
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). In Swift the rule's words mean what follows.
+
+- **A unit** is a target.
+- **A module** is the target itself. Swift's module is the target, so a unit holds exactly one module, and its files have no import edges between them.
+- **One import edge** does not exist inside a unit. An edge between units is a target's dependency on another target.
+- **A unit's public items** are the declarations the target marks `public` or `open`.
+- **No cycle command is needed inside a unit.** The cycle that can form is among a package's targets, and SwiftPM refuses it whenever it loads the package, with `cyclic dependency declaration found: A -> B -> A`.
+- **It runs within the `Test command:`** already, because `swift test` loads the package and fails on such a cycle.
+
+No Swift unit holds two modules, so no Swift unit needs the required architecture test (`testing_doctrine.md` § *The required architecture test*).

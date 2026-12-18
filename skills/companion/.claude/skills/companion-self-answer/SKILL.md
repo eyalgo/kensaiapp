@@ -22,7 +22,7 @@ description: |
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.18.0"
+  version: "2.18.1"
   created: "2026-08-29"
   category: companion-loop
   risk: safe
@@ -476,7 +476,7 @@ of `--actor` and `--role` your run passes, and the staged-set guard, and this fi
 them:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "$companion_repo" commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "$companion_repo" commit \
   --add "$companion_rel" "$report_rel" \
   --subject "<document> open issues answered — <n> of <m> items" \
   --body "<the verdict counts, what was left for the owner, and any companion opened elsewhere>" \

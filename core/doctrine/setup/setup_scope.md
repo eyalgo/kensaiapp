@@ -1,5 +1,5 @@
 ---
-version: "1.25.0"
+version: "1.26.0"
 ---
 
 # Stamping scope — dispositions and drift criteria
@@ -86,7 +86,7 @@ files).
 ### `system/projects/<name>/project.md`
 Required field: `Product path:` (the project→product binding). Drift: `Product path:` absent. The other
 fields (`Source material`, `Type`, `Definition`, `Manages`, `Execution type`, `Package slug`,
-`Unit-tier command`, `Test command`, `Behave`, `Setup command`, `Dependencies command`, `Languages`,
+`Unit-tier command`, `Test command`, `Behave`, `Setup command`, `Dependencies command`, `Gate image`, `Languages`,
 `Language roots`, `Parallelism`) are
 **not** drift-checked.
 

@@ -1,5 +1,5 @@
 ---
-version: "1.0.11"
+version: "1.0.12"
 ---
 
 # wiring_closure — a role and its machinery name things that are not there
@@ -19,7 +19,7 @@ Both sides, for one seat:
 
 - `core/roles/loaders/<role>_global.md` and `system/loaders/<role>.md` — every name they contain.
 - `skills/*/.claude/agents/` and an instance's own `.claude/agents/`, `.claude/skills/`, `.claude/workflows/`, `.claude/settings.json`.
-- `core/tools/commit_builder.py` — the actor-to-Role map.
+- `core/tools/kensai/domain/commit_builder/role_tables.py` — the actor-to-Role map.
 - `core/doctrine/setup/kensaiapp_structure.md` — the manifest that enumerates each layer.
 - `AGENTS.md`, and the user-global instruction file above it — the loader map.
 - `core/doctrine/setup/adding_a_role.md` — the wiring order, which names the closure.
@@ -48,8 +48,8 @@ directory. The absence was found on 2026-07-30 and recorded then as "No `retrosp
 no handoff folder exists." It was not acted on until the posture was restamped at `946c80af`. That finding cites the loader at line 23; the sentence is now at
 line 18, which is why a citation here carries its quoted phrase and not only a number.
 
-**Instance two — inward, found by this lens, and since repaired.** `core/tools/commit_builder.py`'s
-`AGENT_ROLE` map held fifteen actors and no `qa` (measured before `946c80af` added `scrum-master`), while
+**Instance two — inward, found by this lens, and since repaired.** The `AGENT_ROLE` map, now in `core/tools/kensai/domain/commit_builder/role_tables.py`,
+held fifteen actors and no `qa` (measured before `946c80af` added `scrum-master`), while
 `skills/qa/.claude/agents/qa.md` existed and `core/roles/loaders/qa_global.md` obliged the seat to "write
 and commit the verification file". The seat was wired everywhere except the one table that lets it
 originate a commit. The map gained `"qa": "QA"` when QA was seated as a chain seat, and the loader no
@@ -76,7 +76,7 @@ Four instances, in four different file kinds, is the shape.
   owed. The finding is that one file presents as existing what another records as absent, or that
   nothing records it at all.
 - **That an omission from a registration is an oversight.** Some registrations deliberately exclude
-  seats — `core/tools/commit_builder.py`'s `MERGE_AUTHORIZER`, whose comment opens "THIS TABLE IS AN
+  seats — `core/tools/kensai/domain/commit_builder/role_tables.py`'s `MERGE_AUTHORIZER`, whose comment opens "THIS TABLE IS AN
   ALLOWLIST, NOT A DICTIONARY", leaves out `developer` on purpose and says why. An exclusion the
   registration explains is not a gap.
 - **That a stub is a defect.** A skill declaring itself a stub has disclosed its state. The finding is

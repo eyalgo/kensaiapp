@@ -42,10 +42,10 @@ from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
 
-__version__ = "2.4.2"
+from kensai.domain.seed_items import Tick, parse_items
 
-_CHECKLIST_DONE = re.compile(r"^[ \t]*- \[x\]", re.MULTILINE)
-_CHECKLIST_PENDING = re.compile(r"^[ \t]*- \[ \]", re.MULTILINE)
+__version__ = "2.5.0"
+
 _H1 = re.compile(r"^#\s+(.+?)\s*$", re.MULTILINE)
 _PRODUCT_PATH = re.compile(r"^\*\*Product path:\*\*\s*(\S+)", re.MULTILINE)
 
@@ -213,16 +213,10 @@ def _first_h1(text: str) -> str | None:
 
 
 def _checklist_counts(text: str) -> tuple[int, int]:
-    """`(done, total)` counted from `- [x]` versus `- [ ]` lines, at any indent.
-
-    Leading whitespace is part of the match because a nested item is still an item: every
-    `full` define-the-product seed carries four indented under one parent (`core/templates/project-templates/
-    setup_seed_template.md`), and a line-start anchor rendered those seeds finished with their
-    nested work untouched.
-    """
-    done = len(_CHECKLIST_DONE.findall(text))
-    pending = len(_CHECKLIST_PENDING.findall(text))
-    return done, done + pending
+    """`(done, total)` of the seed's route items by tick: ticked, then ticked plus open."""
+    ticks = [item.tick for item in parse_items(text)]
+    done = ticks.count(Tick.TICKED)
+    return done, done + ticks.count(Tick.OPEN)
 
 
 def _pick_state(root_seed_count: int, unpicked_count: int) -> NemawashiState:
@@ -391,8 +385,9 @@ def _check_project(project: ProjectStatus) -> list[Violation]:
     return violations
 
 
-def scan(root: str | Path, *, generated_at: datetime | None = None) -> InstanceModel:
-    """Walk `root` (an instance root) and build its `InstanceModel`. Read-only — never writes."""
+def scan(root: str | Path, *, generated_at: datetime) -> InstanceModel:
+    """Walk `root` (an instance root) and build its `InstanceModel`, stamped `generated_at`.
+    Read-only — never writes. It reads no clock: the caller hands it the time."""
     root = Path(root)
     instance_nemawashi = _scan_instance_nemawashi(root / "system" / "nemawashi")
     instance_shukuba = _scan_instance_shukuba(root / "system" / "shukuba")
@@ -431,7 +426,7 @@ def scan(root: str | Path, *, generated_at: datetime | None = None) -> InstanceM
         shukuba=instance_shukuba,
         projects=projects,
         violations=violations,
-        generated_at=generated_at or datetime.now(timezone.utc),
+        generated_at=generated_at,
     )
 
 
@@ -615,7 +610,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = Path(args.repo).resolve()
     out = Path(args.out).resolve() if args.out else repo / "system" / "logs" / "journey_status.html"
 
-    model = scan(repo)
+    model = scan(repo, generated_at=datetime.now(timezone.utc))
     page = render(model)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(page, encoding="utf-8")

@@ -25,12 +25,15 @@ _CORE = _INSTANCE_ROOT / "core"
 
 
 @pytest.fixture
-def run(tmp_path):
+def run(tmp_path, monkeypatch):
     """Return a callable `run(*cli_args) -> CompletedProcess`.
 
     Runs the mirrored scaffolder inside `tmp_path` (the fake instance root) with
     `--core` appended. `run.root` is the temp instance root for assertions.
     """
+    # The script takes CLAUDE_PROJECT_DIR over its working directory, and an agent session
+    # sets it to the real instance, which the scaffold would then be written into.
+    monkeypatch.delenv("CLAUDE_PROJECT_DIR", raising=False)
     script_dst = (
         tmp_path / ".claude" / "skills" / "project-stamp" / "scripts"
         / "stamp_project.py"

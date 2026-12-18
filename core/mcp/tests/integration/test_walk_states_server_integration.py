@@ -45,12 +45,13 @@ def _imports(module: str) -> tuple[set[str], dict[str, set[str]]]:
     return plain, named
 
 
-def test_walk_states_reading_takes_exactly_the_change_state_files_port_and_refine_reports_reading_takes_exactly_the_journey_files_and_launcher_process_ports():
+def test_walk_states_reading_takes_exactly_the_change_state_files_port_and_refine_reports_reading_takes_exactly_the_journey_files_port_and_takes_launcher_process_from_launcher_call():
     _, walk_states = _imports("walk_states_reading")
     _, refine_reports = _imports("refine_reports_reading")
 
     assert walk_states["kensai_mcp.ports.journey"] == {"ChangeStateFiles"}
-    assert refine_reports["kensai_mcp.ports.journey"] == {"JourneyFiles", "LauncherProcess"}
+    assert refine_reports["kensai_mcp.ports.journey"] == {"JourneyFiles"}
+    assert refine_reports["kensai_mcp.domain.journey.launcher_call"] == {"LauncherProcess"}
 
 
 @pytest.mark.parametrize("module", ["walk_states_reading", "refine_reports_reading"])

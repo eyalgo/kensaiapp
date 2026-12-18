@@ -1,5 +1,5 @@
 ---
-version: "3.2.0"
+version: "3.2.1"
 ---
 
 # Model assignment
@@ -7,7 +7,7 @@ version: "3.2.0"
 The four stable Kensaiapp tiers, how each binds to a provider, and how a run with **no skill behind
 it** chooses one and, from an interactive session, how it is started. **Fable / Opus / Sonnet /
 Haiku are stable Kensaiapp tiers, not universal provider model IDs.** This file is the policy; provider bindings are mechanism, resolved by
-`<CORE>/tools/model_assignment.py`. The `AGENT_ROLE` map in `<CORE>/tools/commit_builder.py` records
+`<CORE>/tools/model_assignment.py`. The `AGENT_ROLE` map in `<CORE>/tools/kensai/domain/commit_builder/role_tables.py` records
 the role independently.
 
 **An agent slot carries no model.** A chain run's model and effort are its skill's, declared in the

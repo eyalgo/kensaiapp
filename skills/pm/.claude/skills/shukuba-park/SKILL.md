@@ -21,7 +21,7 @@ description: |
   "the station isn't reached but I need the slot", "shukuba-park".
 license: MIT
 metadata:
-  version: "3.11.0"
+  version: "3.11.1"
   category: journey
   risk: safe
   created: "2026-08-03"
@@ -177,7 +177,7 @@ when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md
 `<CORE>/docs/journey_move.md` § The commit:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<shukuba>/<YYYY-MM-DD>_<slug>.md" "<shukuba>/parked/<YYYY-MM-DD>_<slug>.md" \
   --add "<shukuba>/parked/<YYYY-MM-DD>_<slug>.md" \
   --subject "park shukuba: <YYYY-MM-DD>_<slug> → parked/, unreached" \

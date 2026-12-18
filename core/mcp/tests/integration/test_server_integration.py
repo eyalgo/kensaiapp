@@ -15,9 +15,16 @@ from kensai_mcp.entrypoints.kensaiapp.server import (
     READ_CHANGE_STEP,
     READ_JOURNEY,
     build_server,
+    default_seed_items_program,
     run,
 )
-from server_test_support import INITIALIZE, REPO_ROOT, _build_tree
+from server_test_support import (
+    INITIALIZE,
+    REPO_ROOT,
+    SEED_ITEMS_COMMAND,
+    SERVER_FILE,
+    _build_tree,
+)
 
 
 def test_build_server_answers_a_reading_in_the_same_process(tmp_path):
@@ -44,6 +51,7 @@ def test_build_server_answers_a_reading_in_the_same_process(tmp_path):
         diagnostics=io.StringIO(),
         launcher=tmp_path / "launcher.sh",
         launchers_folder=tmp_path / "launchers",
+        seed_items_command=SEED_ITEMS_COMMAND,
         skills_root=REPO_ROOT,
         working_directory=None,
         role=None,
@@ -108,3 +116,48 @@ def test_main_answers_a_line_that_is_not_utf8_as_not_json_and_reads_on():
         (None, -32700),
         (7, None),
     ]
+
+
+def test_default_seed_items_program_is_a_file_in_the_real_tree():
+    assert default_seed_items_program(SERVER_FILE).is_file()
+
+
+def test_a_read_journey_call_returns_the_stations_by_slug_over_the_real_disk_and_program(
+    tmp_path,
+):
+    seed = tmp_path / "system" / "projects" / "demo" / "journey" / "nemawashi" / "a-seed.md"
+    seed.parent.mkdir(parents=True)
+    seed.write_text("# A seed\n\n## Stations\n- [x] one \u2014 d\n- [ ] two\n", encoding="utf-8")
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": INITIALIZE},
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {
+                "name": READ_JOURNEY,
+                "arguments": {"instance_root": str(tmp_path), "project": "demo"},
+            },
+        },
+    ]
+    outgoing = io.StringIO()
+
+    build_server(
+        incoming=io.StringIO("".join(json.dumps(request) + "\n" for request in requests)),
+        outgoing=outgoing,
+        diagnostics=io.StringIO(),
+        launcher=tmp_path / "launcher.sh",
+        launchers_folder=tmp_path / "launchers",
+        seed_items_command=SEED_ITEMS_COMMAND,
+        skills_root=tmp_path,
+        working_directory=None,
+        role=None,
+        environment={},
+    ).serve()
+
+    reading = json.loads(outgoing.getvalue().splitlines()[1])["result"]["structuredContent"]
+    assert [(station["name"], station["ticked"]) for station in reading["stations"]] == [
+        ("one", True),
+        ("two", False),
+    ]
+    assert all(station["path"] == str(seed) for station in reading["stations"])

@@ -153,6 +153,21 @@ def test_a_tab_and_line_breaks_in_a_left_line_print_as_single_spaces():
     assert left_lines(section("- a\tb\rc d  ")) == (LeftLine(3, "- a b c d"),)
 
 
+def test_a_line_of_whitespace_alone_is_blank_wherever_it_stands():
+    # The guide: blank lines, lines of whitespace alone included, are ignored wherever they stand.
+    assert left_lines(section("  \t", "- a", "   ", "  b")) == (LeftLine(4, "- a b"),)
+    assert left_lines(section(" \t ")) == ()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [f"{HEADING}\n## Next\n- x\n", f"{HEADING}\n", f"{HEADING}\n\n   \n# Next\n- x\n"],
+    ids=["heading-follows", "report-ends", "blank-lines-only"],
+)
+def test_a_section_with_no_nonblank_line_leaves_nothing(text):
+    assert left_lines(text) == ()
+
+
 # --- states ------------------------------------------------------------------------------------
 
 

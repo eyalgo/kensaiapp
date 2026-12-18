@@ -1,5 +1,5 @@
 ---
-version: "1.5.1"
+version: "1.6.0"
 ---
 
 # Doctrine structure
@@ -64,6 +64,14 @@ the file that states it has been told what the rule is worth, and no later enfor
 
 The check is cheap and it is specific: read the finished file as its first reader, against the rule it
 just stated, before the commit.
+
+## An owner's ruling changes every line it contradicts
+
+**The change that applies an owner's ruling changes, in that same change, every line the ruling contradicts.** That reaches every line that states a rule, in `core/doctrine/` and in a skill's `SKILL.md` or `prompts/`.
+
+No ruling is written beside an older line as an exception to it. The older line is rewritten to say what the ruling says.
+
+An older ruling, or a line carrying one, that a later ruling contradicts is removed and not kept beside the later one.
 
 ## Doctrine change protocol
 

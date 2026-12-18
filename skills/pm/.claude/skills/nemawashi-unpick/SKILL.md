@@ -19,7 +19,7 @@ description: |
   should be active", "this idea isn't finished but I need the slot", "nemawashi-unpick".
 license: MIT
 metadata:
-  version: "4.8.0"
+  version: "4.8.1"
   category: journey
   risk: safe
   created: "2026-08-03"
@@ -215,7 +215,7 @@ bootstrap names the level, and omit it when the bootstrap names none
 `<CORE>/docs/journey_move.md` § The commit:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<nema>/<seed>.md" "<nema>/unpicked/<seed>.md" \
   --add "<nema>/unpicked/<seed>.md" system/contexts/CONTEXT_PPM.md \
   --subject "unpick nemawashi: <slug> — seed returned to the candidate pool, root empty" \

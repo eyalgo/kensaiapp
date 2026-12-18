@@ -1,5 +1,5 @@
 ---
-version: "1.0.6"
+version: "1.0.7"
 ---
 
 # outside_restatement — a role fact restated outside the role layer, drifting there
@@ -52,7 +52,7 @@ the shape**: a restatement outside the role layer outlives every fence drawn aro
 because no fence names it. Repaired at the `sdd-stale-facts-outside-every-fence` station.
 
 **Instance two — repaired, and kept here because the repair is the evidence.**
-`core/tools/commit_builder.py`'s `AGENT_ROLE` map, which its own comment calls "this module's sole home
+The `AGENT_ROLE` map, now in `core/tools/kensai/domain/commit_builder/role_tables.py`, which its own comment calls "this module's sole home
 for the actor -> Role mapping", held fifteen entries and no `qa` key. The role layer required that seat
 to commit: `core/roles/loaders/qa_global.md` read "Read the produced artifact + its source of truth;
 write and commit the verification file", and its three listed skills each said the seat "produces and
@@ -75,7 +75,7 @@ than a wider setting on `fact_agreement.md`.
   right, and likelier is not a verdict. Both sides are named.
 - **That a restatement should not exist.** Whether a fact may be restated at all belongs to
   `core/doctrine/governance/single_source.md`. This lens asks only whether the copy agrees.
-- **That an allowlist's omission is a defect.** `core/tools/commit_builder.py` says of its second table
+- **That an allowlist's omission is a defect.** `core/tools/kensai/domain/commit_builder/role_tables.py` says of `MERGE_AUTHORIZER`
   that it "IS AN ALLOWLIST, NOT A DICTIONARY, AND ITS MEANING IS IN WHAT IT OMITS". An omission from a
   table that declares itself an allowlist is reported as a question, never as drift.
 - **That a file recording history is stale.** A file describing what a seat used to do, and saying so,

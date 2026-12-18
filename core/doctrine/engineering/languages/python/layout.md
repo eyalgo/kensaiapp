@@ -1,47 +1,57 @@
 ---
-version: "1.3.0"
+version: "2.3.0"
 ---
 
 # Python — layout
 
 The source tree, where a new file of each kind goes, and how files and modules are named. How the
-things *inside* a file are named is `conventions.md`. **Where a test file goes splits by tree** — a
-managed product's test location is `testing.md`'s to own, per test layer. This instance's
-own Python is not a product, and its test location is this file's own, stated below in § Two
-trees, and which rule governs which.
+things *inside* a file are named is `conventions.md`. What runs at each test layer is
+`testing.md`'s, and where KensaiApp files its own tests is § *Two trees* below.
 
-## Two trees, and which rule governs which
+## Two trees, one set of rules
 
 A **managed product** gets its package shape from `arch_defaults.md` § Package Structure — which is
 language-agnostic, so it is the body and not the Python overlay — and its test tree from
-`testing.md`. This file adds nothing to either.
+`testing.md`. KensaiApp's own Python meets the same rules.
 
-**This instance's own Python is not a product** — it is a set of standalone executables and the
-small modules they import, and it is laid out accordingly:
+KensaiApp's code roots are `core/tools/`, with its layered package `kensai/` and its test-support
+package `testing/`, then `core/launchers/`, `core/mcp/` and `.claude/hooks/`. The rest of
+`.claude/`'s Python is tested from `.claude/tests/`.
 
-```
-core/tools/<module>.py             a tool, flat, one responsibility
-core/tools/<package>/              a tool that grew internal files: __init__.py + its modules
-core/launchers/<launcher-name>/    the launcher's shell script and its test, together
-.claude/hooks/<hook>.py            one Claude Code hook per file
-```
+**Each code root holds one `tests/` folder at its top, and a test sits in its layer's folder
+there**, whatever language its subject is written in. Those folders are `core/tools/tests/`,
+`core/launchers/tests/`, `core/mcp/tests/` and `.claude/hooks/tests/`, and the layer folders inside
+each are the ones `testing.md` gives: `tests/unit/`, `tests/integration/`, `tests/e2e/` and
+`tests/architecture/`. A test that starts a process, waits on the clock or opens a connection is not
+filed in `tests/unit/`, where guard 9 of `core/tools/testing/pytest_guardrails.py` refuses it under
+`core/`.
 
-**A test sits beside its subject, not under a `tests/` directory.** A tool's test is
-`core/tools/test_<module>.py` (`git ls-files 'core/tools/test_*.py'` lists them).
-A directory named `tests/` that holds Python is the exception, and `git ls-files '*/tests/*.py'`
-lists every one. Among them is `core/mcp/tests/`, where the journey server's tests are filed by test
-layer the way `testing.md` files a managed product's ("layer 1 in `tests/unit/`, layer 2 in
-`tests/integration/` and layer 5 in `tests/e2e/`").
+**An existing test that is not in its layer's folder yet moves there** in the change that alters its
+own file, or alters, moves, splits or deletes its subject module, the production file it is named
+for. A test named for no one production file moves when its own file is altered. A test a change
+neither alters nor reaches through its subject stays where it is.
+
+**A moved piece's tests go to its new module's test file, in its layer's folder.** When a change
+moves a piece out of a module, the piece's tests move into `tests/<layer folder>/test_<new module's
+basename>.py` under the code root that holds the piece's new module, or into `test_<folder>_<new
+module's basename>.py` where that name is taken (§ *Naming*). They move in the same change, whether
+or not the old module still re-exports the piece, and the tests of what stayed stay where they are
+(`testing_doctrine.md`, "A moved piece's tests move with it").
+
+**The change that moves a test keeps it running.** The moved test is still collected by the command
+that collected it before the move, and each case the change does not alter gives the result it gave
+before.
 
 ## Where a new file goes
 
 | Kind | Path |
 |---|---|
-| A tool with one responsibility | `core/tools/<module>.py` |
-| A tool needing more than one module | `core/tools/<package>/`, with `__init__.py` |
-| A Claude Code hook | `.claude/hooks/<hook>.py` |
-| A test for any of the above | `test_<subject-basename>.py`, in the same directory |
+| A new tool's or hook's module | under `core/tools/kensai/`, in the layer whose job it does, or under `core/tools/testing/` (`core/tools/unmoved_modules.md`); a hook's registration stays in `.claude/settings.json` |
+| A file split below the architect | files `<module>_<job>.py` in the package that holds the split file, every name another part imports from the module still importable from the module; a piece moved out of a module `core/tools/unmoved_modules.md` lists, or out of a file already under `core/tools/kensai/`, goes where `developer_standards.md` § *Topology and layout* sends it |
+| A test for any of the above | `tests/<layer folder>/test_<subject-basename>.py` under the code root that holds its subject (§ *Two trees*) |
 | The `sys.path` shim a directory's tests need | `conftest.py`, in that directory |
+
+Outside a queued module's split, a new `<package>/` is the architect's decision, so turning a tool into a `<package>/` is a design decision, not a split (`developer_standards.md` § *Topology and layout*).
 
 ## Naming
 
@@ -54,11 +64,10 @@ layer the way `testing.md` files a managed product's ("layer 1 in `tests/unit/`,
 - **A test file is `test_` plus its subject's basename.** All 52 test files in the tree open with
   `test_`; none uses the `<name>_test.py` form pytest also accepts
   (`https://docs.pytest.org/en/stable/explanation/goodpractices.html`, read 2026-08-21).
-- **A directory holding a launcher may be kebab-case; the Python file inside it may not.** 13 of
-  the 14 entries under `core/launchers/` are kebab-case directory names (`ratify` is the one-word
-  exception), and each holds `test_<the same name in snake_case>.py` —
-  `core/launchers/launch-eval-fix/test_launch_eval_fix.py`. The directory is never imported; the
-  file is.
+- **A directory holding a launcher may be kebab-case.** Its Python modules use snake case.
+- **A test file whose name is taken adds its subject's folder.** pytest imports a test file that
+  sits outside a package by its file name alone, so one such file holds a name across a run. Where
+  `test_<subject-basename>.py` is taken, the file is `test_<folder>_<subject-basename>.py`.
 
 ## `__init__.py`
 

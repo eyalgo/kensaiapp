@@ -21,7 +21,7 @@ from test_support_python3_stub import python3_that_only_fails
 
 TOOLS = Path(__file__).resolve().parent
 GITHOOKS = TOOLS.parent / "githooks"
-BUILDER = TOOLS / "commit_builder.py"
+BUILDER = TOOLS / "kensai/entrypoints/commit_builder/commit_builder.py"
 
 SUBJECT = "behave-check: install the Behave starter in .behave"
 BODY = "No model ran: every file is copied byte-identical."
@@ -991,28 +991,3 @@ def test_cli_with_an_unreadable_starter_undoes_exits_one_and_writes_a_message(tm
 def test_cli_usage_error_exits_two(argv, capsys):
     assert installer.main(argv) == 2
     assert capsys.readouterr().out == ""
-
-
-# ── layer 1: the reason read from a builder's captured output ────────────────────────────────
-
-
-def _builder_result(*, returncode=1, stdout="", stderr=""):
-    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout=stdout, stderr=stderr)
-
-
-def test_the_refusal_reason_is_the_last_non_blank_line_of_stderr():
-    result = _builder_result(stderr="noise\n  the reason  \n\n", stdout="not this\n")
-
-    assert installer._refusal_reason(result) == "the reason"
-
-
-def test_the_refusal_reason_is_read_from_stdout_when_stderr_is_blank():
-    result = _builder_result(stderr=" \n", stdout="first\nthe reason\n")
-
-    assert installer._refusal_reason(result) == "the reason"
-
-
-def test_a_builder_that_printed_nothing_is_named_by_its_exit_status():
-    result = _builder_result(returncode=3)
-
-    assert installer._refusal_reason(result) == "the commit builder exited with status 3"

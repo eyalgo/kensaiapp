@@ -1,0 +1,13 @@
+{
+  "PostToolUse": [
+    {
+      "matcher": "Bash",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python3 '<instance>/.codex/hooks/context_cap.py'"
+        }
+      ]
+    }
+  ]
+}

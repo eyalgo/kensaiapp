@@ -15,7 +15,7 @@ description: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.11.0"
+  version: "1.11.1"
   created: "2026-09-15"
   category: journey
   tags: shukuba, open, pm, journey
@@ -126,7 +126,7 @@ level, and omit it when the bootstrap names none
 (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). A written station:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --add "<station path>" \
   --subject "open shukuba: <YYYY-MM-DD>_<slug>" --body "$(cat <body file>)" \
   --actor pm --skill shukuba-open \
@@ -139,7 +139,7 @@ A station taken up is a move, so its commit is `<CORE>/docs/journey_move.md` § 
 in `--staged`, no `--skill`:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<old path>" "<new path>" \
   --subject "open shukuba: <YYYY-MM-DD>_<slug>, taken up from parked/" --body "$(cat <body file>)" \
   --actor pm \

@@ -15,8 +15,8 @@ WHAT IT IS FOR
 WHAT IT REUSES, AND WHY THAT IS THE POINT
     Everything about what "correct" means comes from `link_satellite.py`: the layer list, the
     journey seats' links a consumer is owed, the link form, the consumer/producer split, and the
-    created / repointed / dangling / conflict distinctions. This file imports it and calls
-    `link_satellite(..., check=True)`.
+    created / repointed / dangling / conflict distinctions. This file asks it through a
+    `SatelliteLinker`, whose adapter calls `link_satellite(..., check=True)`.
 
     A checker with its own opinion of correct would be the same defect one level up — two
     definitions that agree today and drift the first time either moves. The one thing it may
@@ -27,8 +27,10 @@ WHERE THE ROSTER COMES FROM
     this file's own location. `core/` is shared by every instance that binds `<CORE>` to it, so a
     tool here that reached for `system/` would read whichever instance happens to hold the core
     rather than the one the caller means: reading an instance's own `system/satellites.md` from
-    `<CORE>` would point core at instance data. `--instance-root`, defaulting to the caller's
-    cwd, is the shape `journey_status.py:554` already uses.
+    `<CORE>` would point core at instance data. The instance arrives as `--instance-root`,
+    defaulting to the caller's working directory. `journey_status.py` already takes the instance
+    root it scans in the same shape, as its `--repo` option, which also defaults to the caller's
+    working directory.
 
     A row's **section** is its kind: the roster's two headings are the two `--skills-mode`
     answers. The kind is read rather than sniffed from disk, because sniffing it makes the check
@@ -109,14 +111,14 @@ USAGE
 
 EXIT CODES
     0  every rostered satellite is level
-    1  at least one has drifted, is absent, or needs attention
-    2  bad invocation (no roster at the given root)
+    1  at least one has drifted, is absent, or needs attention, or there is no roster at the
+       given root
+    2  a command line the parser refuses
 """
 
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from collections.abc import Iterable, Mapping
@@ -124,20 +126,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import link_satellite
+from kensai.adapters.satellite_linker import LinkSatelliteLinker
+from kensai.adapters.satellite_tree import DiskSatelliteTree
+from kensai.domain.consumer_skills import consumer_skills_extras
+from kensai.domain.satellite_roster import roster_rows
+from kensai.ports.satellite_linker import SatelliteLinker
+from kensai.ports.satellite_tree import SatelliteTree
 
-__version__ = "1.7.0"
-
-# The roster's section heading -> the `--skills-mode` that section's rows were spawned with.
-# `satellites.md` § The two kinds states the pair; this maps the headings that carry them.
-_KIND_BY_HEADING = (("consumer", "consumer"), ("producer", "producer"))
-
-_HEADING = re.compile(r"^##\s+(?P<text>.+?)\s*$")
-
-# A roster row: `| `name` | /abs/path |`. The name is backticked in every row of both tables;
-# requiring the backticks is what keeps the preamble's kinds table — whose first column is a bare
-# word — from being read as two satellites called `consumer` and `producer`.
-_ROW = re.compile(r"^\|\s*`(?P<name>[^`]+)`\s*\|\s*`?(?P<path>[^`|]+?)`?\s*\|\s*$")
-
+__version__ = "1.8.0"
 
 @dataclass(frozen=True)
 class Satellite:
@@ -148,33 +144,25 @@ class Satellite:
     kind: str
 
 
-def read_roster(instance_root: Path) -> list[Satellite]:
+class NoRoster(Exception):
+    """The instance root holds no satellites roster."""
+
+
+def roster_of(instance_root: Path, tree: SatelliteTree) -> list[Satellite]:
     """Every satellite in `<instance-root>/system/satellites.md`, in the order it is listed."""
     roster = Path(instance_root) / "system" / "satellites.md"
-    if not roster.is_file():
-        raise SystemExit(f"error: no roster at {roster}. Pass --instance-root.")
+    if not tree.is_file(roster):
+        raise NoRoster(f"no roster at {roster}. Pass --instance-root.")
+    return [
+        Satellite(name=row.name, path=tree.home_expanded(row.path_text), kind=row.kind)
+        for row in roster_rows(tree.read_text(roster))
+    ]
 
-    entries: list[Satellite] = []
-    kind: str | None = None
-    for line in roster.read_text().splitlines():
-        heading = _HEADING.match(line)
-        if heading:
-            lowered = heading.group("text").lower()
-            kind = next((k for token, k in _KIND_BY_HEADING if token in lowered), None)
-            continue
-        if kind is None:
-            continue
-        row = _ROW.match(line)
-        if not row:
-            continue
-        entries.append(
-            Satellite(
-                name=row.group("name"),
-                path=Path(os.path.expanduser(row.group("path").strip())),
-                kind=kind,
-            )
-        )
-    return entries
+
+def read_roster(instance_root: Path) -> list[Satellite]:
+    """`roster_of`, read off the real disk."""
+    tree, _ = _wiring()
+    return roster_of(instance_root, tree)
 
 
 @dataclass(frozen=True)
@@ -228,15 +216,19 @@ AGENTS_LINK_PROBLEM = (
 )
 
 
-def _is_seat_link(entry: Path, seat_agents: Mapping[str, Path]) -> bool:
+def _is_seat_link(entry: Path, seat_agents: Mapping[str, Path], tree: SatelliteTree) -> bool:
     """Whether `entry` is a link at a seat's name that resolves to that seat's own agent file.
     Both sides are resolved, because a `/var` -> `/private/var` detour makes their texts differ."""
     target = seat_agents.get(entry.name)
-    return target is not None and entry.is_symlink() and entry.resolve() == target.resolve()
+    return (
+        target is not None
+        and tree.is_link(entry)
+        and tree.resolved(entry) == tree.resolved(target)
+    )
 
 
 def _agents_folder(
-    satellite: Path, seat_agents: Mapping[str, Path]
+    satellite: Path, seat_agents: Mapping[str, Path], tree: SatelliteTree
 ) -> tuple[tuple[str, ...], str | None]:
     """The satellite's agent-override names and its leftover-link problem; never both set. A
     consumer's journey-seat link is no override, and is left out.
@@ -245,32 +237,22 @@ def _agents_folder(
     consumer's seat links, and empty for a producer, which is owed none.
 
     The folder's state is decided on the path itself, before anything inside it is read:
-    `Path.is_dir` follows a link, so a symlink into the host would otherwise be read as a real
+    `is_directory` follows a link, so a symlink into the host would otherwise be read as a real
     directory and the host's files listed as this satellite's own."""
     agents = satellite / ".claude" / "agents"
-    if agents.is_symlink():
+    if tree.is_link(agents):
         return (), AGENTS_LINK_PROBLEM
-    if not agents.is_dir():
+    if not tree.is_directory(agents):
         return (), None
     names = {
-        entry.name[: -len(".md")]
-        for entry in agents.iterdir()
-        if entry.name.endswith(".md")
-        and not entry.name.startswith(".")
-        and entry.is_file()
-        and not _is_seat_link(entry, seat_agents)
+        name[: -len(".md")]
+        for name in tree.names(agents)
+        if name.endswith(".md")
+        and not name.startswith(".")
+        and tree.is_file(agents / name)
+        and not _is_seat_link(agents / name, seat_agents, tree)
     }
     return tuple(sorted(names, key=lambda name: name.encode("utf-8"))), None
-
-
-def _consumer_skills_extras(
-    entry_names: Iterable[str], seat_skill_names: Iterable[str]
-) -> tuple[str, ...]:
-    """The entries a consumer's `.claude/skills/` holds that are no journey seat's skill, in byte
-    order of name. A name starting with a dot is not read."""
-    seat_names = set(seat_skill_names)
-    extras = {name for name in entry_names if not name.startswith(".") and name not in seat_names}
-    return tuple(sorted(extras, key=lambda name: name.encode("utf-8")))
 
 
 SHAPE_ROOT_SKILLS = (
@@ -291,26 +273,27 @@ SHAPE_PRODUCER_ROOT_LINK = (
 )
 
 
-def _shape_mismatches(satellite: Satellite, seat_skill_names: Iterable[str]) -> tuple[str, ...]:
+def _shape_mismatches(
+    satellite: Satellite, seat_skill_names: Iterable[str], tree: SatelliteTree
+) -> tuple[str, ...]:
     """Every way the skills layout contradicts the kind the roster gives this satellite, one line
     each, per `satellites.md` § The two kinds. The kind is read from the roster and the shape from
     disk, never the reverse: deriving the kind from the shape would let a satellite that drifted
     define its own correctness."""
     if satellite.kind == "producer":
-        if (satellite.path / "skills").is_symlink():
+        if tree.is_link(satellite.path / "skills"):
             return (SHAPE_PRODUCER_ROOT_LINK,)
         return ()
     if satellite.kind != "consumer":
         return ()
     lines: list[str] = []
-    if (satellite.path / "skills").exists(follow_symlinks=False):
+    if tree.is_present(satellite.path / "skills"):
         lines.append(SHAPE_ROOT_SKILLS)
     skills = satellite.path / ".claude" / "skills"
-    if skills.is_symlink():
+    if tree.is_link(skills):
         lines.append(SHAPE_SKILLS_LINK)
-    elif skills.is_dir():
-        entry_names = (entry.name for entry in skills.iterdir())
-        extras = _consumer_skills_extras(entry_names, seat_skill_names)
+    elif tree.is_directory(skills):
+        extras = consumer_skills_extras(tree.names(skills), seat_skill_names)
         lines.extend(SHAPE_EXTRA_SKILL.format(name=name) for name in extras)
     return tuple(lines)
 
@@ -323,17 +306,19 @@ _TEMPLATE_OWNED = (
 )
 
 
-def instruction_problems(instance_root: Path, host: Path) -> tuple[str, ...]:
+def instruction_problems(
+    instance_root: Path, host: Path, tree: SatelliteTree
+) -> tuple[str, ...]:
     """What is wrong with one instance's instruction files — empty when nothing is."""
     problems: list[str] = []
     for name, template_name, cost in _TEMPLATE_OWNED:
         path = instance_root / name
         template = host / "core" / "templates" / template_name
-        if not path.is_file():
+        if not tree.is_file(path):
             problems.append(f"{name} is missing — {cost}")
-        elif template.is_file() and path.read_text(encoding="utf-8") != template.read_text(encoding="utf-8"):
+        elif tree.is_file(template) and tree.read_text(path) != tree.read_text(template):
             problems.append(f"{name} differs from {template_name} — re-stamp it")
-    if not (instance_root / "kensaiapp.md").is_file():
+    if not tree.is_file(instance_root / "kensaiapp.md"):
         problems.append("kensaiapp.md is missing — the instance states no identity")
     return tuple(problems)
 
@@ -344,39 +329,39 @@ _MAP_ROW = re.compile(r"^- `(?P<prefix>[a-z-]+):`\s+→\s+system/loaders/(?P<ste
 _EXTENDS = re.compile(r"Extends `<CORE>/roles/loaders/(?P<stem>[a-z_]+)_global\.md`")
 
 
-def overlay_problems(instance_root: Path, host: Path) -> tuple[str, ...]:
+def overlay_problems(instance_root: Path, host: Path, tree: SatelliteTree) -> tuple[str, ...]:
     """What is wrong with one instance's role overlays — empty when nothing is. Every row of its
     loader map must reach an overlay, and that overlay must extend its own seat's global loader in
     this core. A seat added or renamed in the host and never carried across leaves exactly these:
     a prefix that resolves to nothing, or an overlay renamed while it still extends the old seat."""
     agents = instance_root / "AGENTS.md"
-    if not agents.is_file():
+    if not tree.is_file(agents):
         return ()
     problems: list[str] = []
-    for row in _MAP_ROW.finditer(agents.read_text(encoding="utf-8")):
+    for row in _MAP_ROW.finditer(tree.read_text(agents)):
         stem = row.group("stem")
         overlay = f"system/loaders/{stem}.md"
         path = instance_root / overlay
-        if not path.is_file():
+        if not tree.is_file(path):
             problems.append(f"{overlay} is missing — the `{row.group('prefix')}:` prefix resolves to nothing")
             continue
-        extends = _EXTENDS.search(path.read_text(encoding="utf-8"))
+        extends = _EXTENDS.search(tree.read_text(path))
         named = extends.group("stem") if extends else None
         if named != stem:
             problems.append(f"{overlay} extends {named}_global.md, not {stem}_global.md")
-        elif not (host / "core" / "roles" / "loaders" / f"{stem}_global.md").is_file():
+        elif not tree.is_file(host / "core" / "roles" / "loaders" / f"{stem}_global.md"):
             problems.append(f"{overlay} extends {stem}_global.md, which this core does not hold")
     return tuple(problems)
 
 
-def check_one(satellite: Satellite, host: Path) -> Verdict:
+def check_one(
+    satellite: Satellite, host: Path, *, tree: SatelliteTree, linker: SatelliteLinker
+) -> Verdict:
     """Run the linker's own `--check` against one satellite. Changes nothing, anywhere."""
-    if not satellite.path.is_dir():
+    if not tree.is_directory(satellite.path):
         return Verdict(satellite=satellite, report=None, absent=True)
-    report = link_satellite.link_satellite(
-        satellite.path, host, skills_mode=satellite.kind, check=True
-    )
-    seat_links = link_satellite.seat_links(host)
+    report = linker.check(satellite.path, host, satellite.kind)
+    seat_links = linker.seat_links(host)
     seat_skill_names = [
         link.name for link in seat_links if link.folder is link_satellite.SeatFolder.SKILLS
     ]
@@ -385,21 +370,26 @@ def check_one(satellite: Satellite, host: Path) -> Verdict:
         for link in seat_links
         if link.folder is link_satellite.SeatFolder.AGENTS and satellite.kind == "consumer"
     }
-    overrides, agents_link = _agents_folder(satellite.path, seat_agents)
+    overrides, agents_link = _agents_folder(satellite.path, seat_agents, tree)
     return Verdict(
         satellite=satellite,
         report=report,
-        shapes=_shape_mismatches(satellite, seat_skill_names),
-        instructions=instruction_problems(satellite.path, host),
-        overlays=overlay_problems(satellite.path, host),
+        shapes=_shape_mismatches(satellite, seat_skill_names, tree),
+        instructions=instruction_problems(satellite.path, host, tree),
+        overlays=overlay_problems(satellite.path, host, tree),
         agent_overrides=overrides,
         agents_link=agents_link,
     )
 
 
-def check_roster(instance_root: Path) -> list[Verdict]:
+def check_roster(
+    instance_root: Path, *, tree: SatelliteTree, linker: SatelliteLinker
+) -> list[Verdict]:
     """Every rostered satellite, checked. One failing satellite never stops the others."""
-    return [check_one(entry, instance_root) for entry in read_roster(instance_root)]
+    return [
+        check_one(entry, instance_root, tree=tree, linker=linker)
+        for entry in roster_of(instance_root, tree)
+    ]
 
 
 def render(verdict: Verdict, *, quiet: bool) -> str:
@@ -431,17 +421,26 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
-    host = Path(args.instance_root).expanduser().resolve()
-    verdicts = check_roster(host)
+    tree, linker = _wiring()
+    host = tree.resolved(tree.home_expanded(args.instance_root))
+    try:
+        verdicts = check_roster(host, tree=tree, linker=linker)
+    except NoRoster as missing:
+        print(f"error: {missing}", file=sys.stderr)
+        return 1
     for verdict in verdicts:
         print(render(verdict, quiet=args.quiet))
 
-    host_problems = instruction_problems(host, host) + overlay_problems(host, host)
+    host_problems = instruction_problems(host, host, tree) + overlay_problems(host, host, tree)
     print(("DRIFT" if host_problems else "ok   ") + f" {host.name} (host) — instruction files and overlays")
     for problem in host_problems:
         print(f"      {problem}")
 
     return 1 if host_problems or any(v.drifted for v in verdicts) else 0
+
+
+def _wiring() -> tuple[SatelliteTree, SatelliteLinker]:
+    return DiskSatelliteTree(), LinkSatelliteLinker()
 
 
 if __name__ == "__main__":  # pragma: no cover

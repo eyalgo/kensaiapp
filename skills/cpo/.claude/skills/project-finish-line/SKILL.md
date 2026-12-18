@@ -4,7 +4,7 @@ description: CPO-posture skill that declares a project's finish line — the ter
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.14.0"
+  version: "2.14.1"
   created: "2026-07-04"
   category: product-definition
   tags: finish-line, cpo, project, done, declaration
@@ -231,7 +231,7 @@ names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 - **`--surface "Claude Code"`** and **`--co-authored-by "<your model> <noreply@anthropic.com>"`**.
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --add system/projects/<name>/finish_line.md system/projects/<name>/finish_line_open_issues.md \
   --subject "cpo: declare the <name> finish line (round <N>)" \
   --body "<what the round settled, and what it left open>" \

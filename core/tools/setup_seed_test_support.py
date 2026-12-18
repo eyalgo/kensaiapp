@@ -2,12 +2,13 @@
 
 One fake per port that keeps state: `FakeSeedFiles` is a file system, `FakeSeedRepository` is a
 repository's `HEAD` and index. Each is verified against its port's contract suite in
-`test_setup_seed.py`, so a test that hands one in is holding something the real adapter also does.
+`tests/integration/test_setup_seed_on_disk.py`, so a test that hands one in is holding something
+the real adapter also does.
 """
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 
 
 class FakeSeedFiles:

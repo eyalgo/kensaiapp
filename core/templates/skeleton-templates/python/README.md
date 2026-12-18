@@ -51,17 +51,14 @@ copy ships:
 Two files outside the packet were also load-bearing, both named by `layout.md` itself:
 `core/doctrine/engineering/arch_defaults.md` § Package Structure and § Composition Root (the
 package shape and the composition-root rule are language-agnostic, so `layout.md` sends a managed
-product there rather than answering them itself — `layout.md:15-16`, *"A managed product gets its
+product there rather than answering them itself — `layout.md` § *Two trees*, *"A managed product gets its
 package shape from `arch_defaults.md` § Package Structure — which is language-agnostic, so it is
 the body and not the Python overlay"*) and `arch_defaults_python.md` § Exception hierarchy (the
 Python spelling of the single-named-base rule).
 
-**This instance's own Python layout was not used as a source.** `layout.md` states explicitly that
-its own directory conventions (`core/tools/<module>.py`, tests beside their subject, etc.) describe
-"a set of standalone executables," not a product (`layout.md:19`, *"This instance's own Python is
-not a product"*) — the same § Two trees split (`:13-17`) that routes a product's package shape
-above. Every layout decision in this tree traces to `arch_defaults.md` and `languages/python/testing.md`
-instead.
+**This instance's own Python layout was not used as a source:** every layout decision in this tree
+traces to `arch_defaults.md` and `languages/python/testing.md`, the rules `layout.md` § *Two trees*
+holds KensaiApp's own code to as well.
 
 ## What is in the tree, and its citation
 

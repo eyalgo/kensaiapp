@@ -146,7 +146,6 @@ def test_check_2_each_move_tool_makes_one_call_to_the_launcher_for_its_skill_wit
         if line.startswith("usage=")
     )
     assert "<skill> [<argument>...]" in usage
-    assert "it takes $arguments" in LAUNCHER_SH.read_text(encoding="utf-8")
     recorded_skills = []
 
     with _server(stand_in, instance) as session:

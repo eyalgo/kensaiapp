@@ -9,18 +9,27 @@ from __future__ import annotations
 import ast
 import os
 import signal
+import subprocess
 import sys
 import textwrap
 import threading
 from pathlib import Path
 
-from kensai_mcp.adapters.journey import SubprocessLauncherProcess
+import pytest
+from kensai_mcp.adapters.journey import ProgramSeedItems, SubprocessLauncherProcess
 from kensai_mcp.domain.journey.launcher_call import LauncherEnding
-from server_test_support import PACKAGE_ROOT
+from kensai_mcp.domain.journey.seed_item_reading import (
+    ItemTick,
+    SeedItemReading,
+    SeedItemsUnreadable,
+)
+from server_test_support import PACKAGE_ROOT, TOOLS_DIR
+from testing.seed_item_lines import SHARED_ITEMS
 
 JOIN_BOUND_SECONDS = 60
 REFUSAL_LINE = "skill: no system/projects/widgets/ at /tmp/x (is 'widgets' a real project?)"
 ADAPTERS_MODULE = "kensai_mcp.adapters.journey"
+SEED_ITEMS_PROGRAM = TOOLS_DIR / "kensai" / "entrypoints" / "read_seed_items.py"
 
 
 def _imports_the_adapters(path: Path) -> bool:
@@ -218,3 +227,134 @@ def test_a_byte_that_is_not_utf8_comes_back_as_the_replacement_character(tmp_pat
     ending = _run(program, tmp_path)
 
     assert ending.stdout == "�"
+
+
+def _in_a_route_section(item_text: str) -> str:
+    return f"## Stations\n{item_text}\n"
+
+
+def _real_program() -> ProgramSeedItems:
+    return ProgramSeedItems((sys.executable, str(SEED_ITEMS_PROGRAM)))
+
+
+def _stand_in(tmp_path: Path, body: str) -> ProgramSeedItems:
+    """The adapter over a script written in `tmp_path` that stands in for the program."""
+    script = tmp_path / "stand_in.py"
+    script.write_text(textwrap.dedent(body), encoding="utf-8")
+    return ProgramSeedItems((sys.executable, str(script)))
+
+
+@pytest.mark.parametrize("entry", SHARED_ITEMS, ids=[entry.name for entry in SHARED_ITEMS])
+def test_each_shared_item_is_read_back_as_the_reading_of_its_own_fields(entry):
+    tick = None if entry.tick is None else ItemTick(entry.tick.name.lower())
+
+    readings = _real_program().read(_in_a_route_section(entry.text))
+
+    assert readings == (SeedItemReading(tick=tick, name=entry.name, slug=entry.slug),)
+
+
+def test_a_program_that_exits_3_with_text_on_standard_error_raises_unreadable_naming_both(
+    tmp_path,
+):
+    program = _stand_in(
+        tmp_path,
+        """
+        import sys
+        sys.stderr.write("the grammar fell over")
+        sys.exit(3)
+        """,
+    )
+
+    with pytest.raises(SeedItemsUnreadable) as raised:
+        program.read("")
+
+    assert "3" in str(raised.value)
+    assert "the grammar fell over" in str(raised.value)
+
+
+def test_a_program_that_cannot_be_started_raises_unreadable_chained_from_the_os_error(tmp_path):
+    program = ProgramSeedItems((str(tmp_path / "no-such-program"),))
+
+    with pytest.raises(SeedItemsUnreadable) as raised:
+        program.read("")
+
+    assert isinstance(raised.value.__cause__, OSError)
+
+
+def test_a_script_that_does_not_exist_raises_unreadable_naming_how_the_interpreter_ended(
+    tmp_path,
+):
+    missing = tmp_path / "missing.py"
+    program = ProgramSeedItems((sys.executable, str(missing)))
+
+    with pytest.raises(SeedItemsUnreadable) as raised:
+        program.read("")
+
+    message = str(raised.value)
+    assert "missing.py" in message
+    # What the interpreter writes names the path and an errno, either of which may hold the digit
+    # of its exit status, so the status is looked for in the message without them.
+    ended = subprocess.run((sys.executable, str(missing)), capture_output=True, check=False)
+    written = ended.stderr.decode("utf-8", errors="replace").strip()
+    assert written in message
+    assert str(ended.returncode) in message.replace(written, "")
+
+
+def test_a_program_ended_by_a_signal_raises_unreadable_naming_the_signal(tmp_path):
+    program = _stand_in(
+        tmp_path,
+        """
+        import os
+        import signal
+        os.kill(os.getpid(), signal.SIGTERM)
+        """,
+    )
+
+    with pytest.raises(SeedItemsUnreadable) as raised:
+        program.read("")
+
+    message = str(raised.value).replace(str(tmp_path), "")
+    assert "signal" in message
+    assert str(int(signal.SIGTERM)) in message
+
+
+_WRONG_OUTPUT = {
+    "an empty object": "{}",
+    "an object missing slug": '[{"tick": "open", "name": "a"}]',
+    "output that is not json": "this is not json",
+    "an unknown tick": '[{"tick": "done", "name": "a", "slug": null}]',
+    "an extra key": '[{"tick": "open", "name": "a", "slug": null, "extra": 1}]',
+    "a name that is not a string": '[{"tick": "open", "name": 7, "slug": null}]',
+    "a slug that is not a string": '[{"tick": "open", "name": "a", "slug": 7}]',
+    "a tick that is not a string": '[{"tick": ["open"], "name": "a", "slug": null}]',
+    "a right object then a wrong one": (
+        '[{"tick": "open", "name": "a", "slug": "a"}, {"tick": "open", "name": "b"}]'
+    ),
+}
+
+
+@pytest.mark.parametrize("printed", _WRONG_OUTPUT.values(), ids=_WRONG_OUTPUT.keys())
+def test_output_that_is_not_an_array_of_the_wire_objects_raises_unreadable(tmp_path, printed):
+    program = _stand_in(tmp_path, f"print({printed!r})\n")
+
+    with pytest.raises(SeedItemsUnreadable):
+        program.read("")
+
+
+def test_output_that_is_not_utf_8_raises_unreadable(tmp_path):
+    program = _stand_in(
+        tmp_path,
+        """
+        import sys
+        sys.stdout.buffer.write(b"[\\xff]")
+        """,
+    )
+
+    with pytest.raises(SeedItemsUnreadable):
+        program.read("")
+
+
+def test_non_ascii_text_reaches_the_program_as_utf_8():
+    readings = _real_program().read(_in_a_route_section("- [ ] caf\u00e9 \u2014 a clause"))
+
+    assert readings == (SeedItemReading(tick=ItemTick.OPEN, name="caf\u00e9", slug=None),)

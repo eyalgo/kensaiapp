@@ -1,5 +1,5 @@
 ---
-version: "1.0.0"
+version: "1.1.0"
 ---
 
 # Acceptance records
@@ -43,9 +43,11 @@ two digits, a hyphen and two digits, and it names a real calendar date, so `2026
 date. A date carries no time and no zone. `until` is never earlier than `when`.
 
 `who` is the name the person goes by. A login name or a home folder written there is published with
-the repository. The commit hook that refuses one in other records
-(`core/doctrine/governance/records_name_no_machine.md`) does not read this folder, so no check
-refuses one here.
+the repository. The privacy hook reads a file whose repository-relative path begins
+`system/projects/` or has a folder named `docs` anywhere above it. A record under such a
+documentation folder is checked even within the acceptance records' home. The hook refuses an added
+line there that names the committing machine's home folder or login name, or the repository's
+address. A record elsewhere in the acceptance records' home is outside this check.
 
 ## The form a record is written in
 
@@ -77,10 +79,24 @@ line: <line number>
 
 ## What makes a record cover a line, stay in force or lapse
 
-A left line is one item under a report's `## Left for the PM` heading. It begins at a line that does
-not start with whitespace, or at the section's first line, and the indented lines after it belong to
-it. The register prints each left line with its report's path and the number of the line it begins
-on.
+A left line is one item in a report's `## Left for the PM` section. The section begins at a line
+reading exactly `## Left for the PM`, ignoring trailing whitespace. It ends at the next line
+beginning `# ` or `## `, or at the report's end. Every such section is read. Blank lines, including
+lines of whitespace alone, are ignored. The first nonblank line begins an item, whatever its
+indentation. Each later nonblank line that begins without whitespace begins another item. An indented
+nonblank line after the first belongs to the preceding item, even with a blank line between them. A
+`###` line is an item, not the end of the section. An item's number is the report line where it
+begins, counting from 1 and cutting lines at line feeds. Carriage-return line endings give the same
+numbers as line-feed endings. An empty section contributes no item. A section whose only nonblank
+line reads `none` also contributes no item, ignoring letter case and surrounding whitespace. `none`
+beside another nonblank line is an item like any other. The register prints each item's report path
+and starting line number.
+
+From the repository's top, run
+`core/tools/locked_python.sh core/tools/kensai/entrypoints/security_register.py <commit>` with the
+commit to read. Under `## Left for the PM`, each entry begins ``- `<report path>` line <n> — <state>``.
+Copy the printed report path into the record's `report` value. Copy the printed number into its
+`line` value.
 
 The register judges every record on one date: the committer date of the commit it reads, as a
 calendar date in UTC. It never reads the clock, so the same commit gives the same states on every day
@@ -122,7 +138,10 @@ core/tools/locked_python.sh core/tools/kensai/entrypoints/judge_acceptance.py <r
 - A record the command takes prints one line naming the line it accepts, who accepted it, when, and
   until when. The command exits 0.
 - A record the command refuses prints one line for each thing to fix. The command exits 1.
-- A path that holds no record prints one line naming the cause. The command exits 1.
+- A path the judging command could not read prints `<record>: not judged — this path could not be
+  read: <reason>` and exits 1. This outcome says nothing about whether a record is there.
+- A path with no file, a folder, a file that is not UTF-8 text, or a file outside the record's form
+  prints `<record>: not a record — <cause>` and exits 1.
 
 The command judges the record's own values only. It does not look for the report or the left line the
 record names, and it does not judge whether `who` names a person. Whether the record covers a line

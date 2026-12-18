@@ -1,5 +1,5 @@
 """Pytest bootstrap for `core/tools` — puts this directory on `sys.path` so
-tests import `commit_builder` directly (a flat stdlib module, no package,
+tests import `chain_development` directly (a flat stdlib module, no package,
 matching the convention `.claude/hooks/` already uses for `resolve_core.py`),
 regardless of pytest's import mode or the working directory it is launched
 from. Follows the `.claude/conftest.py`
@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
+sys.path.append(str(Path(__file__).parent / "tests" / "e2e"))
 
 # No inherited telemetry variable, no inherited GIT_CONFIG_* override, no secret value in a failure
 # report, no real network connection, and no real process, sleep or loopback connection in a unit

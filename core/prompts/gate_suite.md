@@ -1,5 +1,5 @@
 ---
-version: "3.1.0"
+version: "3.2.1"
 ---
 
 # Gate suite — read the product's evidence, then run the card's command through the tool
@@ -12,7 +12,7 @@ each `<CORE>/doctrine/engineering/languages/<language>/environment.md`), and whi
 facts select is the tool's (`<CORE>/tools/gate_suite.py`). A caller points here rather than restating
 either.
 
-**One caller runs the suite through this file: the close.** The chain runs the close after the security step and before the audit and the seal (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph). The chain program makes its call itself, once per change, with the gate `close` and the step `close`. No skill runs the suite. Step 5's blocks are the call made by hand, with `close` for both placeholders. The two differ in the card they read: the close hands the tool the text of `main`'s project card, so the `Test command:` and the `Dependencies command:` it runs are `main`'s, while a call made by hand reads the card in the change worktree. The close keeps the `Environment:` lines the tool printed in its record, each whole and in the order printed, and regenerates none of them from the facts it was given.
+**One caller runs the suite through this file: the close.** The chain runs the close after the security step and before the audit and the seal (`<CORE>/doctrine/flow/development_flow.md` § *The stages*, the close paragraph). The chain program makes its call itself, once per change, with the gate `close` and the step `close`. No skill runs the suite. Step 5's blocks are the call made by hand, with `close` for both placeholders. The two differ in the card they read: the close hands the tool the text of `main`'s project card, so the `Test command:`, the `Dependencies command:` and the `Gate image:` it reads are `main`'s, while a call made by hand reads the card in the change worktree. The close keeps the `Environment:` lines the tool printed in its record, each whole and in the order printed, and regenerates none of them from the facts it was given.
 
 **Two record the evidence, and any run may ask about it, without running a suite.** The plan (`development-plan`) records the evidence of Steps 3 and 4 in its instruction. On a change with no plan written, the developer (`development-implementation`) records the same evidence in `gate_inputs.md` in the change folder, in the same section shape. The close reads whichever of the two the change holds. Any run that has to know whether a product owes an environment decision asks through § *The check — whether the evidence resolves, with nothing run*.
 
@@ -105,9 +105,17 @@ read what is there.
 
 **An environment entry on `main` outranks the worktree's decision.** At every call, the tool reads § 8 of the product's `docs/nfdr.md` as committed on the `main` branch of the repository that holds the product, in the form § *The environment entry — the one form the tool reads* gives. Where it finds an environment entry there, that entry is the decision, and it replaces any `decisions.override` you supply. Where it finds none, your `decisions.override` is used, exactly as before. That covers no `docs/nfdr.md` on `main`, no § 8 in it, and a § 8 with no environment entry. Collect `decisions.override` from the worktree either way: the tool decides which one applies, not you. Never copy an entry from `main` into `decisions.override` or into a plan's inputs, because the tool reads `main` again at every call. An edit to `docs/nfdr.md` that is not committed on `main` is not read. `decisions.amd64` is read from the worktree only, as before.
 
-**The container candidates.** For each language, read the packet's `environment.md` at
-`<CORE>/doctrine/engineering/languages/<language>/environment.md` and take the image it names, with
-its source (`root`: `core`). Take the tag from the version CI or the toolchain file states, with
+**The project card's gate image.** A product may name one container image for all its gates on its project card's `Gate image:` line, written as `<CORE>/templates/project_template.md` states. The tool reads that line itself, from the same card it reads `Test command:` from. Supply nothing for it, and never copy the card's image into `decisions.override` or into a plan's inputs. Collect the CI's runners and the product's decisions exactly as this step says, whatever the card names: a product with no CI, or a CI that cannot be read, is answered as before. Where the card names an image and the product's decision files also record an environment, even the same one, the tool uses neither and runs no suite. That holds for a decision you supply in `decisions.override` and for an environment entry on `main`. Leaving a decision out of the inputs so that the card's image is used is a false input, never a fix.
+
+**The container candidates.** A `development-implementation` run takes the image and its source from
+`"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/packet_image.py" <language>…`,
+and opens no `environment.md`. The command prints one object for each language asked for, with the
+`image`, its `image_source` in the shape Step 4 gives, and `stated_in`, the sentence that names the
+image. Where that sentence names the image under a condition, judge the condition against the CI
+evidence you read. An `image` of `null` is a candidate with no `image`. Every other reader reads the
+packet's `environment.md` at
+`<CORE>/doctrine/engineering/languages/<language>/environment.md`, for each language, and takes the
+image it names, with its source (`root`: `core`). Take the tag from the version CI or the toolchain file states, with
 that file and line as `tag_source`; the anchor must contain the tag. A language whose packet names no
 container gets a candidate with no `image`. A version you cannot read from a file is no tag: leave it
 out and let the tool refuse, and never fill one in from the interpreter on this machine or from
@@ -217,8 +225,7 @@ if it is denied, report the denial and stop. The gate executes its subprocesses 
 selected test environment, without adding another agent sandbox. Leave the suite's own isolation
 fixtures in place. Other providers make the call as written.
 
-A call that exits 2 could not be made — no card, no path contract, an unreadable or malformed input
-file (never under the owner's ask, which reads none), a product repository whose `main` branch fails when the tool reads it, or a call that names no `--step`, or a step the tool does not know. Its message is on standard error; correct the input and call again. That is not a refusal and
+A call that exits 2 could not be made — no card, no path contract, an unreadable or malformed input file (never under the owner's ask, which reads none), a `Gate image:` line on the card that `<CORE>/templates/project_template.md` does not allow (never under the owner's ask, which does not read the line), a product repository whose `main` branch fails when the tool reads it, or a call that names no `--step`, or a step the tool does not know. Its message is on standard error; correct the input and call again. That is not a refusal and
 not a no-suite finding.
 
 ## Reading the run's lines
@@ -308,13 +315,9 @@ The first line of the output file is the answer, then ` — ` and a detail:
   and `macos-guest`, in the order those lines first give them. It then names every container and the
   macOS guest at its version, in the order the run prints their `Environment:` lines.
   Exit status `0`.
-- `owes a decision` — the product's decision files record no override, its CI's runners are read, and
-  the packet defaults still name no environment. The detail names the languages, or the platforms,
-  behind the gap. The decision is recorded as an environment entry in § 8 of the product's `docs/nfdr.md`, committed on its `main` branch, where the tool reads it at the next check.
+- `owes a decision` — neither the project card's `Gate image:` line nor the product's decision files name an environment, its CI's runners are read, and the packet defaults still name no environment. The detail names the languages, or the platforms, behind the gap. The environment is recorded in one place: a container image on the project card's `Gate image:` line, or an environment entry in § 8 of the product's `docs/nfdr.md`, committed on its `main` branch. The tool reads either at the next check.
   Exit status `1`.
-- `does not resolve` — the evidence names no environment, and the product does not owe a decision: its
-  CI cannot be read, a quoted source does not hold up, its decision files name more than one environment, or it already records a decision that names no
-  environment the tool can use. The detail is the text Step 5's call prints after
+- `does not resolve` — the evidence names no environment, and the product does not owe a decision: its CI cannot be read, a quoted source does not hold up, its decision files name more than one environment, its project card names a gate image while its decision files also record an environment, or it already records a decision that names no environment the tool can use. The detail is the text Step 5's call prints after
   `Environment: unresolved — `. Exit status `1`.
 
 Tell the two nonzero answers apart by the first line's words, never by the status. A check that exits
@@ -346,7 +349,7 @@ Each of these is one complete environment entry:
 - **QC-2:** The product's gates run in a container — `environment: container`, `image: docker.io/library/python`, `tag: 3.13`, `architecture: arm64`.
 ```
 
-Several entries that give the same fields with the same values are one decision, whatever their wording and their order. Entries that differ in any field are refused. They differ when the environment, the image, the tag or the architecture differs, and when one gives a field that another leaves out. One item that gives a field twice with two values is refused the same way. The tool then uses none of them, and the check and every gate answer that the product's decision files name more than one environment.
+Several entries that give the same fields with the same values are one decision, whatever their wording and their order. Entries that differ in any field are refused. They differ when the environment, the image, the tag or the architecture differs, and when one gives a field that another leaves out. One item that gives a field twice with two values is refused the same way. The tool then uses none of them, and the check and every gate answer that the product's decision files name more than one environment. Where the project card also names a gate image, the answer is instead that the card and § 8 both name an environment, as Step 3's *The project card's gate image* says.
 
 A container entry needs both `image` and `tag`. With either missing, the tool refuses it, because the version to tag the image with cannot be determined. With no `architecture`, the tool chooses one as it does for an override that gives none. An entry naming `neither` records that the product can use neither the macOS guest nor a container, and the tool refuses it, because it names no environment to run in.
 

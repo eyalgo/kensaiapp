@@ -20,7 +20,7 @@ description: |
   Nemawashi seed / Shukuba station (the journey skills).
 license: MIT
 metadata:
-  version: "2.8.0"
+  version: "2.8.1"
   category: companion-loop
   risk: safe
   created: "2026-08-21"
@@ -347,7 +347,7 @@ Then the shared recipe, `<CORE>/doctrine/governance/commit_via_builder.md` — i
 staged-set guard, and this file restates neither:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "$companion_repo" commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "$companion_repo" commit \
   --add "$companion_rel" \
   --subject "answer <document> open issues — <n> of <m> items" \
   --body "<which items were answered, and anything the owner said that the slot could not hold>" \

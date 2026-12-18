@@ -1,7 +1,8 @@
 """One fake per port of `security_bookkeeping.py`, each seeded by the test that makes it.
 
-Each is checked against its port's contract suite in `test_security_bookkeeping.py`, and each
-records what it received. Only tests import this module.
+Each is checked against its port's contract suite in
+`tests/integration/test_adapters_security_bookkeeping.py`, and each records what it received.
+It also holds the day the tests give `FakeClock`. Only tests import this module.
 """
 
 from __future__ import annotations
@@ -10,6 +11,8 @@ import datetime
 import json
 
 import security_bookkeeping as sb
+
+TODAY = datetime.date(2026, 11, 10)
 
 
 class FakeFiles:

@@ -1,5 +1,5 @@
 ---
-version: "1.34.0"
+version: "1.37.0"
 ---
 
 # Project doctrine directory
@@ -36,6 +36,7 @@ resolvable via this index — they are not all relative paths.)
 - `folder_state_handoff.md` — handoff via folder state; the orchestrator derives sequencing
 - `step_outcome_contract.md` — how a flow step reports its result to the orchestrator
 - `change_classification.md` — the two-axis classification of a change run through the flow
+- `delivery_size.md` — the delivery-size measure: how to judge, before a change is built, whether one walk can carry it, and how to measure that again
 
 ### `kaizen/` — how a thing earns its quality after it exists
 - `skills.md` — the loop that hardens a skill against a real case, round by round, and what a skill's

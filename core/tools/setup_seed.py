@@ -3,15 +3,19 @@
 WHY THIS EXISTS
     `project-stamp` plants a setup seed at a project's seedbed root, and the definition chain
     settles the documents it lists, but nothing ticked the seed's boxes, so the panel showed an
-    unstarted route while the documents landed. This module re-checks the whole seed from the
+    unstarted route while the documents landed. This module re-checks the seed's route from the
     disk: a document's line reads `[x]` when the chain would launch nothing for that document,
     and `[ ]` otherwise. It runs no model and starts no launcher. The one process it may start
     is its own commit.
 
-    It also answers whether the seed is finished: every checklist line ticked, the design-run
-    line not counted, and the file on disk the same as the checked-out commit. That answer only
-    reads. What to do with it, the chain's start of the Scrum Master's retire, is the engine's,
-    and this module still starts no launcher.
+    It also answers whether the seed is finished: at least one item under its `## Stations`
+    heading counts, every counted item reads ticked, and the file on disk is the same as the
+    checked-out commit. The items are read as `kensai/domain/seed_items.py` reads them.
+    Withdrawn items do not count. The design-run item does not count either, whatever its
+    brackets hold. Any other item whose brackets hold anything but a space, `x` or `~`, `X` among
+    them, counts and reads as not ticked. The answer whether the seed is finished only reads. What
+    to do with it, the chain's start of the Scrum Master's retire, is the engine's, and this
+    module still starts no launcher.
 
     It knows nothing of the engine. The engine works out which skills are settled, with the
     same `locate` and `cycle_entry` decision that makes it pass a document, and hands the answer
@@ -26,16 +30,18 @@ import stat
 import subprocess
 from collections.abc import Collection, Mapping
 
-__version__ = "1.1.0"
+from kensai.domain.indented_block import indented_children
+from kensai.domain.seed_items import SeedItem, Tick, parse_items, with_box
+from kensai.entrypoints.commit_builder.program_path import builder_command
+
+__version__ = "1.3.1"
 
 EXPERIENCE_NAME = "EXPERIENCE"
 DESIGN_RUN_NAME = "design run"
 
-# A checklist line starts, after spaces or tabs, with `- [ ] `, `- [x] ` or `- [X] `.
-_CHECKLIST_LINE = re.compile(r"^[ \t]*- \[[ xX]\] ")
 _BOLD_MARK = "**"
-_TICKED = "x"
-_UNTICKED = " "
+# The re-check writes only over a box that already reads one of these.
+_SETTABLE_TICKS = (Tick.OPEN, Tick.TICKED)
 
 # The setup seed is the one seed at the seedbed root, named as `project-stamp` names it.
 _SETUP_SEED_STEM = re.compile(r"^\d{4}-\d{2}-\d{2}_define-the-product$")
@@ -50,20 +56,6 @@ _COMMIT_SURFACE = "definition-chain"
 _COMMIT_TIMEOUT_SECONDS = 120
 
 
-def _is_checklist_line(line: str) -> bool:
-    return _CHECKLIST_LINE.match(line) is not None
-
-
-def _box_index(line: str) -> int:
-    """The index of the box character of a checklist line: the one inside `- [?] `."""
-    return _CHECKLIST_LINE.match(line).end() - 3
-
-
-def _with_box(line: str, box: str) -> str:
-    index = _box_index(line)
-    return line[:index] + box + line[index + 1:]
-
-
 def _bold_name(line: str) -> str | None:
     """The text between the first two `**` on the line, or `None` when it has fewer than two."""
     opening = line.find(_BOLD_MARK)
@@ -75,89 +67,72 @@ def _bold_name(line: str) -> str | None:
     return line[opening + len(_BOLD_MARK):closing]
 
 
-def _indent_width(line: str) -> int:
-    return len(line) - len(line.lstrip(" \t"))
-
-
-def _is_blank(line: str) -> bool:
-    return line.strip() == ""
-
-
-def _experience_children(lines: list[str], parent_index: int) -> list[int]:
-    """The indexes of the lines below the parent that its block holds: everything up to the
-    first non-blank line indented no further than the parent."""
-    parent_width = _indent_width(lines[parent_index])
-    children: list[int] = []
-    for index in range(parent_index + 1, len(lines)):
-        line = lines[index]
-        if not _is_blank(line) and _indent_width(line) <= parent_width:
-            break
-        children.append(index)
-    return children
-
-
 def recheck_text(text: str, settled: Mapping[str, bool]) -> str:
-    """Set every recognized box in `text` from `settled`; return a text that differs from
-    `text` in box characters only.
+    """Set every recognized route item's box in `text` from `settled`; return a text that differs
+    from `text` in box characters only. An item that reads neither open nor ticked is left as it
+    is.
 
-    The keys of `settled` are the document skills, and only they make a line a document line.
-    A document line reads `[x]` when its skill is settled and `[ ]` otherwise, the design-run
-    line is written `[x]`, and each EXPERIENCE parent is then set from its document-bearing
+    The keys of `settled` are the document skills, and only they make an item a document item.
+    A document item reads `[x]` when its skill is settled and `[ ]` otherwise, the design-run
+    item is written `[x]`, and each EXPERIENCE parent is then set from its document-bearing
     children. A parent with no document-bearing child is left as it is. Lines are split on
     `"\\n"` alone, so a `\\r` stays at the end of its line and the end of the file is kept."""
     lines = text.split("\n")
+    settable = {item.line - 1: item for item in parse_items(text) if item.tick in _SETTABLE_TICKS}
     box_of_document: dict[int, str] = {}
-    for index, line in enumerate(lines):
-        if not _is_checklist_line(line):
-            continue
-        name = _bold_name(line)
+    for index, item in settable.items():
+        name = _bold_name(lines[index])
         if name in settled:
-            box = _TICKED if settled[name] else _UNTICKED
+            box = Tick.TICKED.value if settled[name] else Tick.OPEN.value
             box_of_document[index] = box
-            lines[index] = _with_box(line, box)
+            lines[index] = with_box(item, box)
         elif name == DESIGN_RUN_NAME:
-            lines[index] = _with_box(line, _TICKED)
-    for index, line in enumerate(lines):
-        if not _is_checklist_line(line) or _bold_name(line) != EXPERIENCE_NAME:
+            lines[index] = with_box(item, Tick.TICKED.value)
+    for index, item in settable.items():
+        if _bold_name(lines[index]) != EXPERIENCE_NAME:
             continue
-        child_boxes = [box_of_document[child] for child in _experience_children(lines, index)
+        child_boxes = [box_of_document[child] for child in indented_children(lines, index)
                        if child in box_of_document]
         if child_boxes:
-            all_ticked = all(box == _TICKED for box in child_boxes)
-            lines[index] = _with_box(line, _TICKED if all_ticked else _UNTICKED)
+            all_ticked = all(box == Tick.TICKED.value for box in child_boxes)
+            lines[index] = with_box(item, (Tick.TICKED if all_ticked else Tick.OPEN).value)
     return "\n".join(lines)
 
 
 def every_line_ticked(text: str) -> bool:
-    """True when at least one checklist line other than the design-run line reads ticked, and
-    none of them reads unticked. Every checklist line counts, recognized or not: an EXPERIENCE
-    parent, an indented child, a line the owner added, a line edited out of recognition that
-    still starts with a box. Lines are split on `"\\n"` alone, as `recheck_text` splits them."""
-    boxes = [line[_box_index(line)] for line in text.split("\n")
-             if _is_checklist_line(line) and _bold_name(line) != DESIGN_RUN_NAME]
-    return bool(boxes) and all(box != _UNTICKED for box in boxes)
+    """True when at least one route item counts and every counted one reads ticked. Every route
+    item counts, recognized or not, except the design-run item and withdrawn items: an
+    EXPERIENCE parent, an indented child, an item the owner added, one edited out of
+    recognition."""
+    ticks = [item.tick for item in parse_items(text)
+             if item.tick is not Tick.WITHDRAWN and _bold_name(item.lines[0]) != DESIGN_RUN_NAME]
+    return bool(ticks) and all(tick is Tick.TICKED for tick in ticks)
 
 
-def _is_recognized(line: str, skills: Collection[str]) -> bool:
-    if not _is_checklist_line(line):
-        return False
-    name = _bold_name(line)
-    return name in skills or name in (EXPERIENCE_NAME, DESIGN_RUN_NAME)
+def _known_items(text: str, skills: Collection[str]) -> dict[int, SeedItem]:
+    """The route items the re-check knows by bold name, whatever their boxes hold, each under
+    the index of its first line."""
+    known = {*skills, EXPERIENCE_NAME, DESIGN_RUN_NAME}
+    return {item.line - 1: item for item in parse_items(text)
+            if _bold_name(item.lines[0]) in known}
 
 
 def only_boxes_differ(before: str, after: str, skills: Collection[str]) -> bool:
-    """True when the two texts have the same lines and every differing line is a recognized
-    checklist line that differs only in its box character."""
+    """True when the two texts have the same number of lines and every differing line is the
+    first line of a known route item in both, differing only in its box character."""
     before_lines = before.split("\n")
     after_lines = after.split("\n")
     if len(before_lines) != len(after_lines):
         return False
-    for old, new in zip(before_lines, after_lines):
+    old_items = _known_items(before, skills)
+    new_items = _known_items(after, skills)
+    for index, (old, new) in enumerate(zip(before_lines, after_lines)):
         if old == new:
             continue
-        if not (_is_recognized(old, skills) and _is_recognized(new, skills)):
+        if index not in old_items or index not in new_items:
             return False
-        if _with_box(old, _UNTICKED) != _with_box(new, _UNTICKED):
+        if (with_box(old_items[index], Tick.OPEN.value)
+                != with_box(new_items[index], Tick.OPEN.value)):
             return False
     return True
 
@@ -281,9 +256,7 @@ class SeedRepository:
                directional: str) -> str | None:
         """Commit `relative` alone through the commit builder. `None` on success, else the
         refusal text: the builder's stderr, or that it could not be started."""
-        tools = os.path.join(core_dir, "tools")
-        command = [os.path.join(tools, "locked_python.sh"),
-                   os.path.join(tools, "commit_builder.py"), "--repo", repo, "commit",
+        command = [*builder_command(core_dir), "--repo", repo, "commit",
                    "--subject", subject, "--body", body, "--actor", _COMMIT_ACTOR,
                    "--directional", directional, "--surface", _COMMIT_SURFACE,
                    "--add", relative]
@@ -303,8 +276,10 @@ class SeedRepository:
 _PROGRESS = "keeps the setup seed's checklist true to the definition documents on disk"
 _COMMIT_SUBJECT = "definition-chain: re-check {project}'s setup seed checklist against the disk"
 _COMMIT_BODY = (
-    "Written by the definition chain, <CORE>/tools/chain.py, for project {project}. Each box of "
-    "{seed} was set from what is on disk. A document's line reads [x] when the document is "
+    "Written by the definition chain, <CORE>/tools/chain.py, for project {project}. It re-checks "
+    "the lines of {seed} it knows by name: the document lines, the EXPERIENCE line and the design "
+    "run line. A box on one of those lines that reads neither [ ] nor [x] is left as it is. The "
+    "box of any other line is left as it is too. A document's line reads [x] when the document is "
     "present with no companion open-issues file, and [ ] otherwise. The EXPERIENCE line follows "
     "its document lines, and the design run line is written [x], because the setup does not wait "
     "on the design run. No model ran. This commit holds the seed file alone, and only its boxes "
@@ -361,8 +336,8 @@ class SetupSeed:
 
     def finished(self, *, instance_root: str, project: str) -> str | None:
         """The seed's path relative to `instance_root` when the project's setup seed is
-        finished, else `None`. Finished means all of: a seed is named by `find_seed`; every
-        checklist line other than the design-run line reads ticked (`every_line_ticked`); and
+        finished, else `None`. Finished means all of: a seed is named by `find_seed`; its route
+        items read finished (`every_line_ticked`); and
         the checked-out commit holds the seed's text exactly as the disk does.
 
         Best-effort: whatever goes wrong, a seed it cannot read included, answers `None`. It

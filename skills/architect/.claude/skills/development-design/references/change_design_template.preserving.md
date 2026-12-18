@@ -1,5 +1,5 @@
 ---
-version: "2.7.0"
+version: "2.11.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -13,6 +13,12 @@ version: "2.7.0"
 **Needs a plan:** <yes — why | no — why>
 <!-- Decided by the owner's test of 2026-11-21: `yes` when the build has to be ordered across several parts or layers, `no` when this design already says plainly what to build. The reason after the dash is one sentence, on both words. The chain reads the first word, which must be exactly `yes` or `no`: `yes` runs the plan step, and `no` passes it, so the developer builds from this design. -->
 **Language resolution:** <language | none resolved> — <the resolution-chain step that answered> — <packet README.md opened | floor>; one entry per language
+**Cites:**
+- design § 1. Change Summary
+- design § <heading text>
+- design § Records this change makes false
+- spec <rule identifier>
+<!-- Keep the block only on `Needs a plan: no`: it names what the one piece of work cites, in the grammar of development-plan's prompts/plan.md § What a task cites. On `yes`, delete it, because the plan names each task's citations. -->
 
 ---
 
@@ -30,6 +36,14 @@ No transitive blast radius — public surfaces are unchanged, so no importing mo
 |---|---|---|
 | `pkg/<layer>/` | Modified (relocation only) | Implementation moves from `__init__.py` into named module(s); `__init__.py` becomes re-export-only |
 | ... | ... | ... |
+
+**Files inside each part**
+
+<!-- One row per production file and per test file the change creates or touches inside a part it touches. A production file's budget is its language's file budget, and a test file's is its language's test file budget. A file over its budget at the base carries its shrink in the Budget cell. A file of no registered language is named with no budget. Omit the table on a product with no code. -->
+
+| Part | File | Job (one sentence, no "and") | Budget |
+|---|---|---|---|
+| ... | ... | ... | ... |
 
 ---
 
@@ -54,6 +68,7 @@ Sub-jobs are independent: preserved public surfaces mean no module consumes anot
   | `_<CONST>` | constant | `<layer>/<name>.py` |
 
 - **`<layer>/__init__.py` re-exports:** `<Symbol1>, <Symbol2>, ...` — unchanged public surface, nothing added or removed.
+- **Test file(s):** `<the test file that mirrors each new named module>` — the tests of the symbols mapped to that module move here, assertions unchanged.
 
 ### `pkg/<layer2>/`
 
@@ -74,7 +89,7 @@ Sub-jobs are independent: preserved public surfaces mean no module consumes anot
 
 ## 5. Test Continuity
 
-No new-behaviour tests — this change introduces none. The existing suite is the characterization contract and passes unchanged (TDD-under-green: baseline green → relocate → green). Where the change repairs a standard an existing test already enforces, that test is red at baseline; name it here and in `change_spec.md`, and it must be green after.
+No new-behaviour tests — this change introduces none. The existing suite is the characterization contract and passes with every assertion unchanged, each moved piece's tests in that piece's own test file (TDD-under-green: baseline green → relocate → green). Where the change repairs a standard an existing test already enforces, that test is red at baseline; name it here and in `change_spec.md`, and it must be green after.
 
 | Affected public surface | Existing coverage | Characterization test to add? |
 |---|---|---|

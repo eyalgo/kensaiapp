@@ -31,7 +31,7 @@ WHY IT STANDS BESIDE `chain.py` RATHER THAN EXTENDING IT
 THE TWO TABLES, AND WHY THEY ARE BOTH HERE
     `CHANGE_STEPS` is the pipeline `change` walks. `WALK_STEPS` is the same pipeline behind the
     route's three moves, `shukuba-open` and `tobiishi-open`, and ahead of `shukuba-refine`.
-    `CHANGE_STEPS` holds 13 steps and `WALK_STEPS` holds 19, so the walk carries 6 that the change
+    `CHANGE_STEPS` holds 14 steps and `WALK_STEPS` holds 20, so the walk carries 6 that the change
     does not. `WALK_STEPS` is the walk `walk` enters, which needs no cut route, no station and no
     change request to already be there. When
     the sealed change serves a station, the walk does not end until the route has been re-read
@@ -156,20 +156,44 @@ THE QA STEP
     `entry_step`, so a change already past QA's step on disk is entered there while an ask it
     accepted has not returned.
 
+    A run of `implementation` or `code-integrity` may leave an ask of the architect, for an import
+    cycle between parts: a reason, uncommitted, at `ChangeLayout.architect_ask`, which
+    `--architect-ask-place` prints. `_answer_an_architect_ask` reads it before an ask of QA and
+    answers it once, by the pure decision in `kensai.domain.architect_ask`. It is turned down for
+    the first of three reasons (another step, a lane with no design step, no reason), and the end
+    then settles as with no ask. An ask on a change that has accepted one halts the walk,
+    `cross-part-cycle-remains`. An accepted ask runs `design` again, then `plan` when the design's
+    `Needs a plan:` word, which the chain reads itself, is `yes`, then returns to the asker with
+    nothing between (`_amendment_lands`). Each amended file lands only when a commit since the ask
+    changed it and the design kept both first words (`no-amendment`). An ask of QA left by the
+    same run is turned down, unspent, when the architect's ask is accepted or halts, and answered
+    as at the base when it is turned down. The record, `ArchitectAsks`, is per change and across
+    walks, beside QA's at `system/logs/chain-architect-<project>-<key>.json`; a walk with an ask
+    open is entered at the earlier of the two records' owed steps.
+
 THE CLOSE
     Before it launches the audit or the seal, a walk runs the close: the change's whole suite,
     once, and every scenario the product holds, on the change's final code, in throwaway copies.
     It is no row of `CHANGE_STEPS` or `WALK_STEPS` but a guard at the top of `_launch_step`, the
     one door both walks reach `audit` and `seal` through, keyed on `WalkState.close_passed`; a
     start builds a fresh state, so no verdict survives a walk and a walk entered at either step
-    runs the close first. It checks in order and the first stop ends it. On a card on `main` that
+    runs the close first. It checks in order and the first stop ends it.
+    The close, and the walk in front of the `code-quality` step, first judge the change branch in
+    the code repository as its merge into `main` will be judged, by the size guard and the
+    moved-tests check with `--branch`. A refusal from either sends the walk back to the developer
+    through its re-entry, once at each of the two points (`kensai.domain.branch_route`), and the
+    walk goes on from the developer's landing. A seal run that ends without sealing on a branch
+    the checks refuse goes back through the close, spending the close's repair. A refusal at a
+    point whose repair is spent halts the walk `branch-refused`, and a branch the checks cannot
+    read halts it `branch-check-unavailable`. A fresh start of the walk has both repairs again.
+    On a card on `main` that
     says `behave`, `close_refusal` refuses a `Role: Developer` commit that touched the scenario
     folder (`close-refused`). On that card the same check stops `behave-unavailable`, before any
     whole-suite run, when the path tool cannot resolve the product or git cannot list the paths a
     branch commit changed. Then, where `main`'s card names a `Test command:`, the `WholeSuite`
     port makes one gate run of it at the branch tip, placed by the gate inputs the change
     recorded (the plan's, or the developer's `gate_inputs.md`) or by the walk's owner's ask, and
-    `close_suite_refusal` reads it (`environment-not-ready`, `suite-unavailable`,
+    `kensai.domain.close_suite` reads it (`environment-not-ready`, `suite-unavailable`,
     `close-suite-red`); a `Test command: none` card passes this part with no run. The run issues
     the command `main`'s card names, from the same card text the close read to decide that a
     suite exists. Where the run acts on a `Dependencies command:`, it is that card's too. Nothing
@@ -378,6 +402,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import traceback
@@ -386,6 +411,7 @@ from dataclasses import asdict, dataclass, field, fields, replace
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import behave_run
 import completion_shim
@@ -399,9 +425,14 @@ import seed_route
 import walk_stop
 from chain import (PROVIDERS, CycleEnd, FileLock, Files, IdSource, Notifier, Processes,
                    run_end_hook, with_provider)
+from kensai.domain import relabel
+from kensai.entrypoints.commit_builder.program_path import builder_command
 from providers import ProviderFiles, ProvidersRefused
 
-__version__ = "5.4.1"
+if TYPE_CHECKING:
+    from kensai.domain import close_suite
+
+__version__ = "5.8.3"
 
 
 class ChainRefused(Exception):
@@ -420,6 +451,7 @@ class Evidence(Enum):
     STATION_FILE = "station_file"      # a station at the shukuba root, on main — no key needed
     CHANGE_OPEN = "change_open"        # change_request.md in tobiishi/, on main — the key's source
     CHANGE_FILE = "change_file"        # an artifact in the change folder, on the change branch
+    PROGRAM = "program"
     COMMITTED_CHANGE_FILE = "committed_change_file"  # the same, but only once a commit carries it
     MARKER_COMMIT = "marker_commit"    # the developer's closing marker, on the change branch
     AUDIT_FINDINGS = "audit_findings"  # flow_findings/<step>.md, on that audit's own branch
@@ -469,6 +501,11 @@ class RunsWhen:
     passes_reason: str = ""
 
 
+class StepKind(str, Enum):
+    AGENT = "agent"
+    PROGRAM = "program"
+
+
 @dataclass(frozen=True)
 class Step:
     """One step of the pipeline. `role` is the agent role responsible for it. The engine hands it
@@ -491,6 +528,7 @@ class Step:
     declared_prefix: str = ""
     runs_when: RunsWhen | None = None
     hands_review: bool = False
+    kind: StepKind = StepKind.AGENT
 
 
 # The one report whose evidence file carries a declared verdict the chain reads before treating
@@ -662,6 +700,7 @@ _BEHIND_THE_CLOSE = frozenset({Evidence.AUDIT_FINDINGS, Evidence.SEALED})
 _MISSING_QA_RED = "missing-qa-red"
 # The two steps whose runs may ask QA's step to run again.
 _ASKERS = frozenset({"implementation", "design"})
+_DESIGN_STEP_ID = "design"
 # QA's step runs at most this many times on one change, counted across every walk of it; every way
 # into a QA launch passes the one check in `_launch_run`.
 QA_RUN_CEILING = 6
@@ -741,6 +780,7 @@ CHANGE_STEPS: tuple[Step, ...] = (
          _CHANGELOG_REPORT),
     Step("code-integrity", "development-code-integrity", "senior-engineer", Evidence.CHANGE_FILE,
          _INTEGRITY_REPORT, declared_prefix=_INTEGRITY_PREFIX),
+    Step("code-quality", "", "", Evidence.PROGRAM, kind=StepKind.PROGRAM),
     Step("security", "development-security", "senior-engineer", Evidence.CHANGE_FILE,
          _SECURITY_REPORT, declared_prefix=_SECURITY_PREFIX),
     Step("audit", "development-audit", "kensaiapp-auditor", Evidence.AUDIT_FINDINGS, gates=False,
@@ -818,39 +858,17 @@ WALK_STEPS: tuple[Step, ...] = (
 # commit in `main..<key>` whose subject says so. The chain reads it no looser than the seal will, so
 # a change the chain passes is never one the seal then refuses for its marker — and it also asks the
 # subject to name the change's own key (`developer: <key> — implementation complete`,
-# `development-implementation/SKILL.md` § *Commit forms*, the closing commit), because a branch
+# `development-implementation/prompts/closing_commit.md` § *The closing commit*), because a branch
 # rebuilt onto a base can carry
 # another change's marker ahead of `main`.
 _MARKER_SUBJECT = "implementation complete"
-# The words the relabel commit's subject carries after the key
-# (`senior-engineer: <key> — relabelled full`). A reader finds the commit by the key and these
-# words together, nothing else of the subject.
-RELABELLED = "relabelled full"
-
-
-def _relabelled_request(text: str) -> str:
-    """`text` with the one `**Lane:**` line's `small` made `full`, the rest of the line and of the
-    file as it was, line endings included. Only the first `small` after the label is touched."""
-    label = "**Lane:**"
-    lines = text.splitlines(keepends=True)
-    for position, line in enumerate(lines):
-        if line.startswith(label):
-            start = line.index(LANE_SMALL, len(label))
-            lines[position] = f"{line[:start]}full{line[start + len(LANE_SMALL):]}"
-            break
-    return "".join(lines)
-
-
-def _is_relabel(key: str, subject: str) -> bool:
-    """Whether `subject` is the relabel commit of change `key`."""
-    return f"{key} — {RELABELLED}" in subject
 # What a developer run past its context cap leaves instead (`development-implementation/SKILL.md`
 # § *Commit forms*, the pause commit): an empty commit whose subject names the last task that
 # landed. It never holds `_MARKER_SUBJECT`, so it is not a closing marker.
 _PAUSE_SUBJECT = re.compile(r"implementation paused after task (\d+)")
 # Every commit a developer run makes opens with its seat (`development-implementation/SKILL.md`
-# § *Commit forms*: its per-task, pause and closing subjects, and the free-form ones a run also
-# makes).
+# § *Commit forms*: its per-task and pause subjects; the closing subject is in
+# `prompts/closing_commit.md`; the free-form ones a run also makes).
 _DEVELOPER_PREFIX = "developer:"
 _CARD_PRODUCT_PATH = re.compile(r"^\*\*Product path:\*\*(.*)$", re.MULTILINE)
 _CARD_DEFINITION = re.compile(r"^\*\*Definition:\*\*(.*)$", re.MULTILINE)
@@ -863,10 +881,6 @@ _REPAIR_WORKTREE = re.compile(r"^\d{4}-\d{2}-\d{2}_dependency-repair")
 # A product with no code has no suite, and its project card says so with `Test command: none`
 # (`core/templates/project_template.md`).
 _NO_SUITE_COMMAND = "none"
-# The first word of an `Environment:` line by which the gate declares that an environment was not
-# ready to run the suite.
-_ENVIRONMENT_PREFIX = "Environment: "
-_NOT_READY = "not-ready"
 # The language line is `Language resolution:`, or the same words with a parenthesised label
 # before the colon. A close after two pauses carried each pause's record under `Language
 # resolution (tasks 1 to 3, from <pause SHA>):`, and an exact prefix read that as no record at all,
@@ -875,8 +889,8 @@ _NOT_READY = "not-ready"
 _LANGUAGE_WORDS = record_declarations.LANGUAGE_RESOLUTION.prefix
 _LANGUAGE_HEADING = re.compile(_LANGUAGE_WORDS + r"(?:\s*\([^)]*\))?:")
 # The line a marker carries when the developer deferred a task it could not land
-# (`skills/developer/.claude/skills/development-implementation/SKILL.md` § *Commit forms*,
-# the closing commit): `Deferred: task <N> — …` names the task.
+# (`skills/developer/.claude/skills/development-implementation/prompts/closing_commit.md`
+# § *The closing commit*): `Deferred: task <N> — …` names the task.
 _DEFERRED_PREFIX = record_declarations.DEFERRED.prefix
 # The first whole `task <N>` after a line's prefix. `\b` on both sides, so `task 3` never reads a
 # `task 30`, and `task x` reads no number at all.
@@ -921,8 +935,9 @@ _ONE_COMMIT_MARKERS: tuple[str, ...] = (
     "Tests are red at baseline.",  # lane (f), red already on `main`
 )
 # The developer's note for a TDD-lane task it re-laned to a lane with no red commit of its own, in
-# the one line forms `development-implementation/SKILL.md` § *Commit forms* fixes for Developer
-# Review Notes: `- Task <N> no red (lane d) — <why a red phase was impossible>, …` (already-green)
+# the one line forms `development-implementation/prompts/closing_commit.md` § *The closing commit*
+# fixes for Developer Review Notes:
+# `- Task <N> no red (lane d) — <why a red phase was impossible>, …` (already-green)
 # and `- Task <N> red at baseline (lane f) — <the listed tests red before, green after>, …` (its
 # failing tests were already on `main`). Read off the line's own start, the number a whole token;
 # the reason is everything after the em dash that follows the closing bracket. A qualifier after the
@@ -985,7 +1000,6 @@ _INPUTS_NOT_JSON = 'the block under "Gate environment inputs" in {source} is not
 # The close's own stops over the whole-suite run. The words are `change_text.md`'s, section *The
 # close's three new stop reasons*.
 _SUITE_UNAVAILABLE = "suite-unavailable — {why}"
-_SILENT_GATE = "the gate tool issued no command and wrote nothing to standard error"
 _CARD_UNREADABLE = "the project card on main cannot be read"
 _CARD_NO_COMMAND_LINE = "the project card on main has no Test command: line"
 _NO_BRANCH_TIP = "no branch {key} in {repo}"
@@ -1010,6 +1024,9 @@ _STATION_HOMES = ("", "trail", "parked")
 
 # The file an ask of QA's step is left in, inside the change folder of the change worktree.
 QA_ASK = "qa_ask.md"
+
+# The file an ask of the architect is left in, beside it.
+ARCHITECT_ASK = "architect_ask.md"
 
 
 @dataclass(frozen=True)
@@ -1064,6 +1081,13 @@ class ChangeLayout:
         """Where a run of `implementation` or `design` leaves its ask of QA's step: one file in
         the change folder of the change worktree, which `--qa-ask-place` prints."""
         return os.path.join(self.branch_change_folder, QA_ASK)
+
+    @property
+    def architect_ask(self) -> str:
+        """Where a run of `implementation` or `code-integrity` leaves its ask of the architect:
+        one file in the change folder of the change worktree, which `--architect-ask-place`
+        prints."""
+        return os.path.join(self.branch_change_folder, ARCHITECT_ASK)
 
     @property
     def main_change_folder(self) -> str:
@@ -1367,6 +1391,8 @@ class DiskReader:
     def evidence_on_disk(self, change: ChangeLayout, step: Step) -> bool:
         """Whether the run `step` stands for left its evidence, read with no verdict a walk's
         pass could give: a step the walk only went by leaves none (`entry_step`)."""
+        if step.evidence is Evidence.PROGRAM:
+            return False
         if step.evidence in _SPEC_MOVES:
             return self._spec_step_done(change, step)
         if step.evidence in _ROUTE_MOVES:
@@ -1422,6 +1448,12 @@ class DiskReader:
         is a small unit and a design whose `Needs a plan:` line reads `no`. The one reading the
         checks that read `tl_instruction.md` ask."""
         return self.run_verdict(change, _PLAN_STEP) is RunVerdict.PASS
+
+    def design_words(self, change: ChangeLayout) -> tuple[str | None, str | None]:
+        """The first words of the design's `Publishes text:` and `Needs a plan:` lines, as the
+        branch's committed design reads them now; `None` for a line that is absent."""
+        return (self._declared_word(change, _PUBLISHES_TEXT),
+                self._declared_word(change, _NEEDS_A_PLAN))
 
     def qa_decision(self, change: ChangeLayout) -> QaDecision:
         """Whether QA's step applies to this change: on a small unit never, before the card or the
@@ -1503,7 +1535,7 @@ class DiskReader:
         commit: a marker older than it is the small run's, and a unit relabelled full is owed a
         full run's marker."""
         for sha, subject in self._own_commits(change):
-            if _is_relabel(change.key, subject):
+            if relabel.is_relabel(change.key, subject):
                 return None
             if _MARKER_SUBJECT in subject:
                 return sha
@@ -1512,7 +1544,7 @@ class DiskReader:
     def relabel_commit(self, change: ChangeLayout) -> str | None:
         """The commit that relabelled this change full, or `None`."""
         return next((sha for sha, subject in self._own_commits(change)
-                     if _is_relabel(change.key, subject)), None)
+                     if relabel.is_relabel(change.key, subject)), None)
 
     def _own_commits(self, change: ChangeLayout) -> list[tuple[str, str]]:
         """The commits in `main..<key>` whose subject names this change's key — the developer's
@@ -2124,13 +2156,16 @@ class DiskReader:
                     return index + 1
         return 0
 
-    def entry_step(self, change: ChangeLayout, steps: tuple[Step, ...]) -> Step | None:
+    def entry_step(self, change: ChangeLayout, steps: tuple[Step, ...],
+                   *, program_done: bool = False) -> Step | None:
         """The first step from `resume_index` whose evidence is not on disk, or None when the
         walk has nothing left. Recomputed from the disk on every start. `describe` refuses a
         start whose skipped steps — every one from `resume_index` up to this — declared a bad
         verdict, rather than entering here regardless of what they declared."""
         first = self.resume_index(change, steps)
         for position, candidate in enumerate(steps[first:], start=first):
+            if candidate.kind is StepKind.PROGRAM and program_done:
+                continue
             if self.is_done(change, candidate):
                 continue
             # A step the records can skip is never the entry of a change that is already past it:
@@ -2333,6 +2368,9 @@ class WalkState:
     # (`CLOSE_VERDICT_VARIABLE`) and to no other. Empty for a close that made no run, and for a
     # state written before it existed.
     close_record: str = ""
+    # The points whose one repair of a refused branch this walk has spent
+    # (`branch_route.Point`'s values). Defaulted, so an older state file still loads.
+    branch_repairs: list = field(default_factory=list)
     schema_version: int = STATE_SCHEMA
 
     def to_json(self) -> dict:
@@ -2434,30 +2472,34 @@ class QaAsks:
 
 
 
-class QaAskStore:
-    """The per-change record behind a seam, kept beside the walks' state files so the `change` and
-    `walk` walks of one project share it. Reaches the disk only through `files`."""
+class AskRecordStore:
+    """One per-change ask record behind a seam, kept beside the walks' state files so the `change`
+    and `walk` walks of one project share it. `stem` names the record's files and `record` is the
+    type it holds. Reaches the disk only through `files`."""
+
+    stem: str
+    record: type
 
     def __init__(self, files, directory: str):
         self.files = files
         self.directory = directory
 
     def path(self, project: str, key: str) -> str:
-        return os.path.join(self.directory, f"chain-qa-{project}-{key}.json")
+        return os.path.join(self.directory, f"chain-{self.stem}-{project}-{key}.json")
 
-    def load(self, project: str, key: str) -> QaAsks:
+    def load(self, project: str, key: str):
         """An absent or unreadable record reads as an empty one, as `StateStore.raw` reads a bad
         state file; the record is only ever written whole."""
         text = self.files.read_text(self.path(project, key))
         if text is None:
-            return QaAsks()
+            return self.record()
         try:
             data = json.loads(text)
         except ValueError:
-            return QaAsks()
-        return QaAsks.from_json(data) if isinstance(data, dict) else QaAsks()
+            return self.record()
+        return self.record.from_json(data) if isinstance(data, dict) else self.record()
 
-    def save(self, project: str, key: str, asks: QaAsks) -> None:
+    def save(self, project: str, key: str, asks) -> None:
         path = self.path(project, key)
         self.files.make_dirs(os.path.dirname(path))
         temporary = f"{path}.tmp"
@@ -2468,9 +2510,28 @@ class QaAskStore:
     def keep(self, project: str, key: str, number: int, ask_path: str) -> str:
         """Move the answered ask out of the change folder to a numbered file beside the record, so
         it is never read again and no untracked file is left for the delivery's clean-tree check."""
-        kept = os.path.join(self.directory, f"chain-qa-{project}-{key}.ask-{number}.md")
+        kept = os.path.join(self.directory, f"chain-{self.stem}-{project}-{key}.ask-{number}.md")
         self.files.replace(ask_path, kept)
         return kept
+
+
+class QaAskStore(AskRecordStore):
+    """The record of the asks of QA's step and of QA's runs."""
+
+    stem = "qa"
+    record = QaAsks
+
+
+class ArchitectAskStore(AskRecordStore):
+    """The record of the asks of the architect."""
+
+    stem = "architect"
+
+    @property
+    def record(self) -> type:  # type: ignore[override]
+        from kensai.domain.architect_ask import ArchitectAsks
+
+        return ArchitectAsks
 
 
 @dataclass(frozen=True)
@@ -3205,33 +3266,13 @@ class SuiteUnavailable(Exception):
         self.reason = reason
 
 
-@dataclass(frozen=True)
-class SuiteRun:
-    """What one whole-suite run answered: whether the command was issued, the exit status (a
-    negative one is a process that ended on a signal, with no status of its own), every
-    `Environment:` line declared in the order printed, the first line written to standard error
-    (`""` when none was) and the command issued. Then what the run printed, so a red close can
-    name what failed: the tests its output names as failed or in error, its last non-blank line
-    of standard output, and where the whole output was kept, relative to the instance root
-    (`None` when it could not be written)."""
-
-    issued: bool
-    status: int
-    environment_lines: tuple[str, ...]
-    first_error_line: str
-    command: str
-    failures: tuple[str, ...] = ()
-    last_line: str = ""
-    log: str | None = None
-
-
 class WholeSuite:
     """The close's whole-suite port: one run, at `commit`, of the whole test command on the card
     text it is handed, which is `main`'s card as the close read it, in the environment `inputs` or
     the owner's ask place it in. Raises `SuiteUnavailable` when no run can be made."""
 
     def run(self, change: ChangeLayout, *, card: str, commit: str, inputs: object | None,
-            owners_ask: bool, environ: dict) -> SuiteRun:
+            owners_ask: bool, environ: dict) -> close_suite.SuiteRun:
         raise NotImplementedError
 
 
@@ -3251,7 +3292,7 @@ class GateWholeSuite(WholeSuite):
         self.contract = contract
 
     def run(self, change: ChangeLayout, *, card: str, commit: str, inputs: object | None,
-            owners_ask: bool, environ: dict) -> SuiteRun:
+            owners_ask: bool, environ: dict) -> close_suite.SuiteRun:
         try:
             paths = self.contract(change)
         except development_path.ToolError as error:
@@ -3272,7 +3313,9 @@ class GateWholeSuite(WholeSuite):
             self.files.remove_tree(scratch)
 
     def _issue(self, change: ChangeLayout, paths: dict, *, card: str, inputs: object | None,
-               owners_ask: bool, environ: dict) -> SuiteRun:
+               owners_ask: bool, environ: dict) -> close_suite.SuiteRun:
+        from kensai.domain import close_suite
+
         host = replace(self.gate_host, contract=lambda worktree, project, key: paths,
                        environ=environ)
         out, err = io.StringIO(), io.StringIO()
@@ -3285,11 +3328,12 @@ class GateWholeSuite(WholeSuite):
             raise SuiteUnavailable(_NO_GATE_RUN.format(message=error)) from None
         said = next((line for line in err.getvalue().splitlines() if line.strip()), "")
         printed = out.getvalue()
-        return SuiteRun(issued=gate_suite.issued_the_command(result), status=result.status,
-                        environment_lines=tuple(result.environment_lines),
-                        first_error_line=said, command=result.command,
-                        failures=suite_failures(printed), last_line=suite_last_line(printed),
-                        log=self._keep(change, printed, err.getvalue()))
+        return close_suite.SuiteRun(
+            issued=gate_suite.issued_the_command(result), status=result.status,
+            environment_lines=tuple(result.environment_lines), first_error_line=said,
+            command=result.command, failures=close_suite.suite_failures(printed),
+            last_line=close_suite.suite_last_line(printed),
+            log=self._keep(change, printed, err.getvalue()))
 
     def _keep(self, change: ChangeLayout, printed: str, written: str) -> str | None:
         """Write the run's whole output under the instance's `system/logs/`, which git ignores,
@@ -3313,77 +3357,10 @@ class GateWholeSuite(WholeSuite):
             commit=commit[:behave_run.SHORT_HASH_LENGTH], reason=reason))
 
 
-# pytest's short test summary: a header line holding these words, then one `FAILED <id>` or
-# `ERROR <id>` line per test, the id ending at ` - <why>` or at the line's end, so an id with a
-# space in it is read whole. Only the lines right after a header are read: a test's captured
-# output, printed raw above it, may hold the same words. A matrix prints one summary per cell.
-# Other runners print no such section, and their red quotes the run's last line instead.
-_SUMMARY_HEADER = "short test summary info"
-_FAILURE_LINE = re.compile(r"^(?:FAILED|ERROR) (.+?)(?: - .*)?$")
-# How many failures the red names before it counts the rest; the log holds them all.
-_FAILURES_NAMED = 10
-# The gate tool's own lines on standard output, which are not the run's: its `Environment:`
-# declarations and, on a matrix, the line saying how each cell ended.
-_GATE_LINE_PREFIXES = (_ENVIRONMENT_PREFIX, "gate_suite: ")
 _LOGS_DIRECTORY = "system/logs"
 _CLOSE_LOG = "close-suite-{project}-{key}.log"
 _STDOUT_HEADING = "=== standard output ==="
 _STDERR_HEADING = "=== standard error ==="
-
-
-def suite_failures(printed: str) -> tuple[str, ...]:
-    """Each test a pytest short test summary in the run's output names as failed or in error,
-    once, in the order printed."""
-    found, in_summary = [], False
-    for line in printed.splitlines():
-        match = _FAILURE_LINE.match(line.rstrip()) if in_summary else None
-        if match:
-            found.append(match.group(1))
-        else:
-            in_summary = _SUMMARY_HEADER in line
-    return tuple(dict.fromkeys(found))
-
-
-def suite_last_line(printed: str) -> str:
-    """The run's last non-blank line of output, stripped, or `""` when it printed none. The gate
-    tool's own lines are not the run's and are passed over."""
-    return next((line.strip() for line in reversed(printed.splitlines())
-                 if line.strip() and not line.startswith(_GATE_LINE_PREFIXES)), "")
-
-
-def _red_evidence(run: SuiteRun) -> str:
-    """What a red close adds after its exit status: the failing tests, or the run's last line
-    where it named none, or its first line on standard error where it printed nothing on standard
-    output, then where the whole output is."""
-    parts = []
-    if run.failures:
-        named = ", ".join(run.failures[:_FAILURES_NAMED])
-        more = len(run.failures) - _FAILURES_NAMED
-        parts.append(f"failing: {named}" + (f" and {more} more" if more > 0 else ""))
-    elif run.last_line:
-        parts.append(f"its last line: {run.last_line}")
-    elif run.first_error_line:
-        parts.append(f"its first line on standard error: {run.first_error_line}")
-    if run.log is not None:
-        parts.append(f"the full output is in {run.log}")
-    return "".join(f" — {part}" for part in parts)
-
-
-def close_suite_refusal(run: SuiteRun, *, command: str, commit: str) -> str | None:
-    """Why the close stops on a whole-suite run, or `None` when it passes. The order is the
-    contract (CP-2208 to CP-2210): an environment declared not ready, whether or not the command
-    ran; then no command issued; then any status but `0`, which names what failed and where the
-    whole output is."""
-    for line in run.environment_lines:
-        if line.removeprefix(_ENVIRONMENT_PREFIX).startswith(_NOT_READY):
-            return f"environment-not-ready — {line}"
-    if not run.issued:
-        return _SUITE_UNAVAILABLE.format(why=run.first_error_line or _SILENT_GATE)
-    if run.status == 0:
-        return None
-    status = "without a status" if run.status < 0 else run.status
-    return (f"close-suite-red — {command} exited {status} at "
-            f"{commit[:behave_run.SHORT_HASH_LENGTH]}{_red_evidence(run)}")
 
 
 @dataclass(frozen=True)
@@ -3531,13 +3508,18 @@ class DevelopmentChain:
                  providers: ProviderFiles, process_table: walk_stop.ProcessTable,
                  checkout: product_checkout.Checkout, environment_check,
                  behave: behave_run.ThrowawayBehave, whole_suite: WholeSuite, qa_places,
-                 qa_asks: QaAskStore,
-                 worktrees: ChangeWorktrees, chain_name: str = ""):
+                 qa_asks: QaAskStore, architect_asks: ArchitectAskStore,
+                 worktrees: ChangeWorktrees, quality, branch_check, chain_name: str = ""):
         self.store = store
+        # `branch_check(repo, branch)` is every line the commit checks refuse the branch with.
+        self.branch_check = branch_check
+        self.quality = quality
         # The port a small unit's branch and worktree are made through, before its first run.
         self.worktrees = worktrees
         # The per-change record of QA's runs and the asks answered, shared by every walk.
         self.qa_asks = qa_asks
+        # The per-change record of the asks of the architect, beside it.
+        self.architect_asks = architect_asks
         self.behave = behave
         # The port the close makes the change's one whole-suite run through.
         self.whole_suite = whole_suite
@@ -3588,13 +3570,19 @@ class DevelopmentChain:
     def _step_providers(self, instance_root: str,
                         forced_provider: str) -> tuple[tuple[str, str], ...]:
         if forced_provider:
-            return tuple((step.id, forced_provider) for step in self.steps)
+            return tuple(
+                (step.id, forced_provider) for step in self.steps if step.kind is StepKind.AGENT
+            )
         try:
             resolved = self.providers.at(instance_root).resolve(
-                [providers.step(step.id) for step in self.steps])
+                [providers.step(step.id) for step in self.steps if step.kind is StepKind.AGENT])
         except ProvidersRefused as refused:
             raise ChainRefused(str(refused)) from None
-        return tuple((step.id, resolved[providers.step(step.id)]) for step in self.steps)
+        return tuple(
+            (step.id, resolved[providers.step(step.id)])
+            for step in self.steps
+            if step.kind is StepKind.AGENT
+        )
 
     def _lane_steps(self, change: ChangeLayout) -> tuple[Step, ...]:
         """The table this change walks: the handed one on the full lane — so a full unit's walk is
@@ -3608,7 +3596,7 @@ class DevelopmentChain:
         key = self._resolve_key(instance_root, project)
         change = ChangeLayout(instance_root, project, key)
         steps = self._lane_steps(change)
-        entry = self.reader.entry_step(change, steps)
+        entry = self.reader.entry_step(change, steps, program_done=self.quality.valid(change))
         if entry is None:
             refined = (" and its route refined"
                        if any(c.evidence is Evidence.REFINED for c in self.steps) else "")
@@ -3644,11 +3632,12 @@ class DevelopmentChain:
         """The step an open ask owes the walk (CP-1343, CP-1344), when it comes earlier in the table
         than the disk's entry. The ask is the engine's own record, so only this choice reads it:
         `DiskReader.entry_step`, which the recoveries also call, is left as the disk says."""
-        owed = self.qa_asks.load(project, key).step_owed() if key else None
         steps = [candidate.id for candidate in self.steps]
-        if owed is None or owed not in steps or steps.index(owed) >= steps.index(entry.id):
-            return entry
-        return self.steps[steps.index(owed)]
+        owed = ([self.qa_asks.load(project, key).step_owed(),
+                 self.architect_asks.load(project, key).step_owed()] if key else [])
+        earlier = [steps.index(step_id) for step_id in owed
+                   if step_id in steps and steps.index(step_id) < steps.index(entry.id)]
+        return self.steps[min(earlier)] if earlier else entry
 
     def _resolve_key(self, instance_root: str, project: str) -> str:
         """The active change's key, or `""` for a walk that has not opened one yet.
@@ -3805,6 +3794,9 @@ class DevelopmentChain:
         if self._left_the_checkout_dirty(state, step, entry):
             self.store.save(state)
             return AdvanceResult(acted=True, ended=state.ended)
+        if state.key and self._answer_an_architect_ask(state, change, step):
+            self.store.save(state)
+            return AdvanceResult(acted=True, ended=state.ended)
         if state.key and self._answer_an_ask(state, change, step):
             self.store.save(state)
             return AdvanceResult(acted=True, ended=state.ended)
@@ -3816,6 +3808,65 @@ class DevelopmentChain:
             self._settle_audit(state, change, step, entry["audited"], outcome)
         self.store.save(state)
         return AdvanceResult(acted=True, ended=state.ended)
+
+    def _answer_an_architect_ask(self, state: WalkState, change: ChangeLayout,
+                                 step: Step) -> bool:
+        """Read the ask of the architect the ended run left at `ChangeLayout.architect_ask`, if
+        any, and answer it once, before an ask of QA is read (CP-2479, CP-2480, CP-2485). The
+        decision is `kensai.domain.architect_ask.answer`; this method writes what it decides.
+        `True` when the walk acted on the ask — design launched, or the walk halted — so the ended
+        run's own end is not settled; a turned-down ask returns `False`, and the end settles as
+        with no ask."""
+        from kensai.domain import architect_ask
+
+        text = self.files.read_text(change.architect_ask)
+        if text is None:
+            return False
+        asks = self.architect_asks.load(state.project, state.key)
+        reason = ask_reason(text)
+        design_in_lane = any(candidate.id == _DESIGN_STEP_ID
+                             for candidate in self._lane_steps(change))
+        outcome = architect_ask.answer(step.id, state.key, design_in_lane, reason, asks)
+        accepted = isinstance(outcome, architect_ask.AskAccepted)
+        asks.answered.append({"step": step.id, "reason": reason,
+                              "answer": architect_ask.ACCEPTED if accepted
+                              else f"turned down: {outcome.why}"})
+        if accepted:
+            publishes_text, needs_a_plan = self.reader.design_words(change)
+            asks.open = {"asker": step.id, "phase": architect_ask.ArchitectAskPhase.DESIGN.value,
+                         "since": self.reader.branch_tip(change.instance_root, change.key) or "",
+                         "publishes_text": publishes_text, "needs_a_plan": needs_a_plan}
+        self.architect_asks.save(state.project, state.key, asks)
+        self.architect_asks.keep(state.project, state.key, len(asks.answered),
+                                 change.architect_ask)
+        if accepted:
+            state.history.append(outcome.line)
+            self._turn_down_the_qa_ask(state, change, step,
+                                       architect_ask.QA_TURNED_DOWN_BY_ACCEPTED)
+            self._launch_step(state, change, next(
+                candidate for candidate in self._lane_steps(change)
+                if candidate.id == _DESIGN_STEP_ID))
+            return True
+        state.history.append(architect_ask.turned_down_line(step.id, outcome.why))
+        if isinstance(outcome, architect_ask.AskHalts):
+            self._turn_down_the_qa_ask(state, change, step, architect_ask.QA_TURNED_DOWN_BY_HALT)
+            self._halt(state, step, outcome.halt)
+            return True
+        return False
+
+    def _turn_down_the_qa_ask(self, state: WalkState, change: ChangeLayout, step: Step,
+                              why: str) -> None:
+        """Answer the ask of QA the same run left, if any, with `why`: recorded, kept and put
+        into the history. A turn-down spends nothing of the seat's ask of QA (CP-2485)."""
+        text = self.files.read_text(change.qa_ask)
+        if text is None:
+            return
+        asks = self.qa_asks.load(state.project, state.key)
+        asks.answered.append({"step": step.id, "reason": ask_reason(text),
+                              "answer": f"turned down: {why}"})
+        self.qa_asks.save(state.project, state.key, asks)
+        self.qa_asks.keep(state.project, state.key, len(asks.answered), change.qa_ask)
+        state.history.append(f"{step.id} asked QA — turned down: {why}")
 
     def _answer_an_ask(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
         """Read the ask the ended run left at `ChangeLayout.qa_ask`, if any, and answer it once
@@ -3895,6 +3946,9 @@ class DevelopmentChain:
         return True
 
     def _settle(self, state: WalkState, change: ChangeLayout, step: Step, outcome: str) -> None:
+        if (step.evidence is Evidence.SEALED and not self.reader.is_done(change, step)
+                and not self._branch_lets_through(state, change, CLOSE, after_seal=True)):
+            return
         if outcome not in _FINISHED:
             if outcome == "failed" and self._relaunch_after_a_failure(state, change, step):
                 return
@@ -3914,26 +3968,15 @@ class DevelopmentChain:
         # after the owner repairs the change, and reading it first would stop every later walk
         # at a step that has since succeeded.
         if not self.reader.is_done(change, step):
-            report = self.reader.halt_report(change)
-            if (report and step.evidence is Evidence.MARKER_COMMIT
-                    and state.developer_halt_before is not None
-                    and self.reader.halt_snapshot(change) == state.developer_halt_before):
-                report = None
-            if not report:
-                if self._relaunch_after_a_pause(state, change, step):
-                    return
-                if self._recover_missing_marker(state, change, step):
-                    return
-            if report and self._answer_records_owed(state, change, step, report):
-                return
-            self._halt(state, step, f"halt_report.md at {report}" if report
-                       else f"no {_missing(change, step)} after the run ended")
+            self._settle_without_evidence(state, change, step)
             return
         reason = self._bad_verdict(change, step, state.product_path)
         if reason is not None:
             if self._launch_repair(state, change, step, reason):
                 return
             self._halt(state, step, reason)
+            return
+        if self._amendment_lands(state, change, step):
             return
         if step.evidence is Evidence.CHANGE_OPEN:
             # The one moment a walk gains its key. Written onto the state before `_after` moves
@@ -3951,17 +3994,93 @@ class DevelopmentChain:
             return
         self._after(state, change, step)
 
+    def _settle_without_evidence(self, state: WalkState, change: ChangeLayout,
+                                 step: Step) -> None:
+        """A finished run that left no evidence of its step: relaunched or answered where it
+        can be, halted otherwise."""
+        report = self.reader.halt_report(change)
+        if (report and step.evidence is Evidence.MARKER_COMMIT
+                and state.developer_halt_before is not None
+                and self.reader.halt_snapshot(change) == state.developer_halt_before):
+            report = None
+        if not report:
+            if self._relaunch_after_a_pause(state, change, step):
+                return
+            if self._recover_missing_marker(state, change, step):
+                return
+        if report and self._answer_records_owed(state, change, step, report):
+            return
+        self._halt(state, step, f"halt_report.md at {report}" if report
+                   else f"no {_missing(change, step)} after the run ended")
+
     def _close_the_return(self, state: WalkState, step: Step) -> None:
         """The asker has landed after QA's re-run returned the walk to it: the ask is closed, so a
         later start enters where the disk says (CP-1340). Any other landing, and an ask whose
         re-run is still owed, leaves the record as it is."""
+        from kensai.domain import architect_ask
+
         if not state.key:
             return
-        asks = self.qa_asks.load(state.project, state.key)
-        if (asks.open is not None and asks.open["phase"] == QaAskPhase.RETURN.value
-                and asks.open["asker"] == step.id):
-            asks.open = None
-            self.qa_asks.save(state.project, state.key, asks)
+        for store, returned in ((self.qa_asks, QaAskPhase.RETURN.value),
+                                (self.architect_asks,
+                                 architect_ask.ArchitectAskPhase.RETURN.value)):
+            asks = store.load(state.project, state.key)
+            if (asks.open is not None and asks.open["phase"] == returned
+                    and asks.open["asker"] == step.id):
+                asks.open = None
+                store.save(state.project, state.key, asks)
+
+    def _amendment_lands(self, state: WalkState, change: ChangeLayout, step: Step) -> bool:
+        """The run of `design` or `plan` that an accepted ask of the architect launched has ended
+        and its own checks passed (CP-2481 to CP-2484). The file it amends lands only when a
+        commit since the ask changed it and, for the design, both first words held, else the walk
+        halts `no-amendment`. `True` once it has halted the walk or launched the next step; any
+        other end, and any other ask, is left to settle as it always has."""
+        from kensai.domain import architect_ask
+
+        asks = self.architect_asks.load(state.project, state.key)
+        if asks.open is None or asks.open["phase"] != step.id:
+            return False
+        phases = architect_ask.ArchitectAskPhase
+        file_name = "change_design.md" if step.id == _DESIGN_STEP_ID else "tl_instruction.md"
+        refusal = architect_ask.amendment_refusal(
+            file_name, self._changed_since_the_ask(change, asks.open["since"], file_name),
+            (asks.open["publishes_text"], asks.open["needs_a_plan"]),
+            self.reader.design_words(change))
+        if refusal is not None:
+            self._halt(state, step, refusal)
+            return True
+        if step.id == _DESIGN_STEP_ID:
+            word = self.reader.design_words(change)[1]
+            if word not in ("yes", "no"):
+                self._halt(state, step, f"missing-plan-verdict — the amended design's Needs a "
+                                        f"plan: line reads {word}")
+                return True
+            if word == "yes":
+                asks.open["phase"] = phases.PLAN.value
+                self.architect_asks.save(state.project, state.key, asks)
+                state.history.append(f"{step.id} landed")
+                # Never through `_launch_step`: its gate reads `Needs a plan:` and, on `no`, walks
+                # on to `content`. The word was read just above.
+                self._launch_run(state, change, _PLAN_STEP, audited=None)
+                return True
+        asks.open["phase"] = phases.RETURN.value
+        self.architect_asks.save(state.project, state.key, asks)
+        asker = next(candidate for candidate in self.steps if candidate.id == asks.open["asker"])
+        state.history.append(architect_ask.return_line(step.id, asker.id))
+        after = (self.reader.resume_after(change, state.product_path)
+                 if asker.evidence is Evidence.MARKER_COMMIT else None)
+        self._launch_step(state, change, asker, after=after)
+        return True
+
+    def _changed_since_the_ask(self, change: ChangeLayout, since: str, file_name: str) -> bool:
+        """Whether a commit the instance change branch gained since the ask changed `file_name`
+        in the change folder. A record with no `since` ranges the whole branch."""
+        git = self.reader.git
+        path = f"{change.change_rel}/{file_name}"
+        return any(path in git.changed_paths(change.instance_root, sha)
+                   for sha, _subject in git.commits_ahead(change.instance_root, since or _MAIN,
+                                                          change.key))
 
     def _settle_qa(self, state: WalkState, change: ChangeLayout, step: Step) -> None:
         """QA's run has finished: ask the red verdict and act on it (CP-1313 to CP-1319). An
@@ -4276,9 +4395,7 @@ class DevelopmentChain:
             state, _CARRY_PROGRESS.format(key=change.key, things=things))
         body = (_CARRY_BODY_MANY if many else _CARRY_BODY_ONE).format(step=step.id)
         listing = "\n".join(f"- {value}" for value in values)
-        return [os.path.join(state.core_dir, "tools", "locked_python.sh"),
-                os.path.join(state.core_dir, "tools", "commit_builder.py"),
-                "--repo", repository, "commit",
+        return [*builder_command(state.core_dir), "--repo", repository, "commit",
                 "--subject", _CARRY_SUBJECT.format(seat=step.role, key=change.key, things=things),
                 "--body", f"{body}\n\n{listing}", "--actor", step.role,
                 "--directional", directional, "--surface", surface,
@@ -4311,7 +4428,7 @@ class DevelopmentChain:
         if failure is not None:
             self._halt(state, step, _RELABEL_FAILED.format(what=failure))
             return True
-        state.history.append(f"{RELABELLED} — {'; '.join(checks) or _NO_LANE_CHECK}")
+        state.history.append(f"{relabel.RELABELLED} — {'; '.join(checks) or _NO_LANE_CHECK}")
         self._launch_step(state, change, next(entry for entry in self.steps
                                               if entry.id == _REENTRY_STEP))
         return True
@@ -4345,7 +4462,8 @@ class DevelopmentChain:
         failure = self._move_reports(moves, moved)
         if failure is None:
             try:
-                self.exact_files.write_text(request, _relabelled_request(before))
+                self.exact_files.write_text(
+                    request, relabel.relabelled_request(before, small=LANE_SMALL))
                 written = True
             except OSError as error:
                 failure = _RELABEL_WRITE_FAILED.format(reason=error)
@@ -4409,10 +4527,8 @@ class DevelopmentChain:
         seat as the actor, each move's two halves declared `--staged` and the request `--add`ed
         repository-relative, which the staged-set guard requires. No model wrote the commit, so it
         carries no skill, co-author or reasoning effort."""
-        return [os.path.join(state.core_dir, "tools", "locked_python.sh"),
-                os.path.join(state.core_dir, "tools", "commit_builder.py"),
-                "--repo", change.worktree, "commit",
-                "--subject", f"{step.role}: {change.key} — {RELABELLED}",
+        return [*builder_command(state.core_dir), "--repo", change.worktree, "commit",
+                "--subject", f"{step.role}: {change.key} — {relabel.RELABELLED}",
                 "--body", _RELABEL_BODY, "--actor", step.role,
                 "--directional", self._directional(
                     state, _RELABEL_PROGRESS.format(key=change.key)),
@@ -4620,8 +4736,7 @@ class DevelopmentChain:
             worktrees.append(os.path.join(product, ".worktrees", change.key))
         for worktree in worktrees:
             exit_code = self.processes.run(
-                [os.path.join(state.core_dir, "tools", "locked_python.sh"),
-                 os.path.join(state.core_dir, "tools", "commit_builder.py"),
+                [*builder_command(state.core_dir),
                  "--repo", worktree, "advance", "--from", _MAIN, "--actor", _REPAIR_STEP.role,
                  "--surface", surface],
                 cwd=worktree, env=with_provider(self.environ, provider))
@@ -4641,7 +4756,8 @@ class DevelopmentChain:
         """
         if step.evidence is not Evidence.MARKER_COMMIT or state.marker_recoveries >= 1:
             return False
-        if self.reader.entry_step(change, self._lane_steps(change)) is not step:
+        if self.reader.entry_step(change, self._lane_steps(change),
+                                  program_done=self.quality.valid(change)) is not step:
             return False
         after = self.reader.resume_after(change, state.product_path)
         state.marker_recoveries += 1
@@ -4686,7 +4802,7 @@ class DevelopmentChain:
         # an earlier step's evidence has gone missing, `entry_step` answers that step instead, and
         # handing it a task number would send it somewhere it was never asked to go.
         steps = self._lane_steps(change)
-        resumed = self.reader.entry_step(change, steps)
+        resumed = self.reader.entry_step(change, steps, program_done=self.quality.valid(change))
         if (state.developer_marker_before is not None
                 and self.reader.marker_commit(change) == state.developer_marker_before
                 and resumed is not None
@@ -4797,6 +4913,16 @@ class DevelopmentChain:
             return
         if self.reader.lane(change).small and not self._worktree_is_ready(state, change, step):
             return
+        if step.kind is StepKind.PROGRAM:
+            if not self._branch_lets_through(state, change, step.id):
+                return
+            result = self.quality.run(change, owners_mac=state.gate_owners_mac)
+            state.history.append(f"{step.id} {result.outcome} — {result.report}")
+            if result.completed:
+                self._after(state, change, step)
+            else:
+                self._halt(state, step, f"code-quality-failed — {result.diagnostic}")
+            return
         if not step.fans_out_over:
             self._launch_run(state, change, step, audited=None, after=after)
             return
@@ -4828,6 +4954,8 @@ class DevelopmentChain:
         a `behave` card the developer-commit check also stops `behave-unavailable`, before the
         whole suite, when the path tool cannot resolve the product or git cannot list a branch
         commit's paths. The first refusal ends the walk halted at `close`."""
+        if not self._branch_lets_through(state, change, CLOSE):
+            return False
         card = self.reader.behave_card(change)
         places = None
         if card.says_behave:
@@ -4859,6 +4987,38 @@ class DevelopmentChain:
         state.close_record = "\n".join((*suite.record, line)) if ran else ""
         state.close_passed = True
         return True
+
+    def _branch_lets_through(self, state: WalkState, change: ChangeLayout, at: str,
+                             *, after_seal: bool = False) -> bool:
+        """Judge the change branch at the point `at`: `True` when the commit checks pass it.
+        Otherwise the walk has gone back to the developer, spending the point's one repair, or
+        has halted there."""
+        from kensai.domain import branch_route
+        from kensai.ports.git import GitError
+
+        point = branch_route.Point(at)
+        try:
+            lines = self.branch_check(self.reader.code_repo(change, state.product_path),
+                                      change.key)
+        except GitError as error:
+            self._halt_at(state, at, branch_route.unavailable(str(error)))
+            return False
+        decision = branch_route.decide(lines, point=point, spent=at in state.branch_repairs,
+                                       after_seal=after_seal)
+        if decision.move is branch_route.Move.GO_ON:
+            return True
+        if decision.move is branch_route.Move.HALT:
+            self._halt_at(state, at, decision.words)
+            return False
+        state.branch_repairs.append(at)
+        # The developer's commits make any earlier close verdict stale, and a pause it makes
+        # now is measured against none made before.
+        state.close_passed, state.close_record, state.paused_after = False, "", None
+        state.history.append(decision.words)
+        self.notifier.send(f"{self._headline(state)} — {decision.words}")
+        self._launch_step(state, change, self.steps[self._marker_step_index()],
+                          after=self.reader.resume_after(change, state.product_path))
+        return False
 
     def _close_suite(self, state: WalkState, change: ChangeLayout) -> _SuitePart | None:
         """The close's whole-suite part: the one run of the command `main`'s card names, at the
@@ -4892,7 +5052,9 @@ class DevelopmentChain:
                                        owners_ask=state.gate_owners_mac, environ=environ)
         except SuiteUnavailable as unavailable:
             return self._no_suite_run(state, unavailable.reason)
-        refusal = close_suite_refusal(run, command=run.command, commit=tip)
+        from kensai.domain import close_suite
+
+        refusal = close_suite.close_suite_refusal(run, command=run.command, commit=tip)
         if refusal is not None:
             self._halt_at(state, CLOSE, refusal)
             return None
@@ -5514,6 +5676,12 @@ def build_chain(state_path: str, *, notifier_command: str, engine_path: str,
     processes = Processes()
     table = CHANGE_STEPS if steps is None else steps
     name = CHAIN_NAMES.get(id(table), "change")
+    from kensai.adapters.git import CommandLineGit
+    from kensai.adapters.process_runner import SubprocessRunner
+    from kensai.adapters.quality_step import LocalQualityStep
+    from kensai.entrypoints.code_quality import build_collector
+    git = CommandLineGit(runner=SubprocessRunner(),
+                         program=Path(shutil.which("git") or "git"), env=os.environ)
     return DevelopmentChain(
         store=StateStore(files, state_path, name),
         reader=DiskReader(files=files, git=Git()),
@@ -5541,10 +5709,25 @@ def build_chain(state_path: str, *, notifier_command: str, engine_path: str,
                                    contract=_real_contract),
         qa_places=_real_qa_places,
         qa_asks=QaAskStore(files, os.path.dirname(os.path.abspath(state_path))),
-        worktrees=ChangeWorktrees(git=create_change_worktree.WorktreeGit(),
-                                  home=str(Path.home())),
+        architect_asks=ArchitectAskStore(files, os.path.dirname(os.path.abspath(state_path))),
+        worktrees=ChangeWorktrees(git=create_change_worktree.WorktreeGit(), home=str(Path.home())),
+        quality=LocalQualityStep(
+            resolve=_real_contract, runtime=build_collector, environment=dict(os.environ), git=git,
+            default_config=Path(__file__).parents[1] / "templates/code-quality/code-quality.json"),
+        branch_check=_branch_check(git),
         chain_name=name,
     )
+
+
+def _branch_check(git):
+    """The chain's `branch_check`: the size guard's lines for a branch, then the moved-tests
+    check's, read through `git`."""
+    def branch_check(repo: str, branch: str) -> list[str]:
+        from kensai.entrypoints import check_moved_tests, check_size_guard
+
+        return [line for check in (check_size_guard, check_moved_tests)
+                for line in check.branch_refusals(Path(repo), git=git, branch=branch)]
+    return branch_check
 
 
 def _positive_integer(text: str) -> int:
@@ -5675,6 +5858,18 @@ def qa_ask_place(args, *, files, out, err) -> int:
     return 0
 
 
+def architect_ask_place(args, *, files, out, err) -> int:
+    """`--architect-ask-place`: where a run of `implementation` or `code-integrity` leaves its ask
+    of the architect in change KEY's worktree. Prints that path and exits 0; exits 2 when the
+    change cannot be named. The place comes from the layout alone, so no product is resolved.
+    Writes, launches and sends nothing."""
+    change = _named_change(args, "--architect-ask-place", files=files, err=err)
+    if change is None:
+        return 2
+    print(change.architect_ask, file=out)
+    return 0
+
+
 def qa_applies(args, *, files, git, places, out, err) -> int:
     """`--qa-applies`: whether QA's step applies to the change, asked of the one decision
     (CP-1302). Prints `red-behaviour applies — <read>` and exits 0, or `red-behaviour does not
@@ -5783,6 +5978,13 @@ def main(argv: list[str] | None = None) -> int:
                              "reason, in plain text, left uncommitted; prints that path and "
                              "exits 0; needs --instance-root (the main checkout) and --project, "
                              "and writes, launches and sends nothing")
+    parser.add_argument("--architect-ask-place", metavar="KEY",
+                        help="the place in change KEY's folder, in its change worktree, where a "
+                             "run of implementation or code-integrity leaves an ask of the "
+                             "architect, for an import cycle between parts: the reason, in plain "
+                             "text, left uncommitted; prints that path and exits 0; needs "
+                             "--instance-root (the main checkout) and --project, and writes, "
+                             "launches and sends nothing")
     parser.add_argument("--draft", action="store_true",
                         help="with --check-qa-red, judge the working tree rather than commits")
     parser.add_argument("--draft-body", metavar="FILE",
@@ -5820,20 +6022,23 @@ def main(argv: list[str] | None = None) -> int:
     chosen = [entry for entry in (args.start, args.advance, args.describe, args.stop,
                                   args.list_open_changes, args.check_commit_shape,
                                   args.qa_applies, args.check_qa_red,
-                                  args.qa_ask_place) if entry]
+                                  args.qa_ask_place, args.architect_ask_place) if entry]
     if len(chosen) > 1:
         print("chain_development: --start, --advance, --describe, --stop, "
-              "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red and "
-              "--qa-ask-place are mutually exclusive", file=sys.stderr)
+              "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red, "
+              "--qa-ask-place and --architect-ask-place are mutually exclusive", file=sys.stderr)
         return 2
     if not chosen:
         print("chain_development: one of --start, --advance, --describe, --stop, "
-              "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red or "
-              "--qa-ask-place is required", file=sys.stderr)
+              "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red, "
+              "--qa-ask-place or --architect-ask-place is required", file=sys.stderr)
         return 2
 
     if args.qa_ask_place:
         return qa_ask_place(args, files=Files(), out=sys.stdout, err=sys.stderr)
+
+    if args.architect_ask_place:
+        return architect_ask_place(args, files=Files(), out=sys.stdout, err=sys.stderr)
 
     if args.qa_applies:
         return qa_applies(args, files=Files(), git=Git(), places=_real_qa_places,

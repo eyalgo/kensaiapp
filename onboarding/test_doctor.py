@@ -1,4 +1,4 @@
-"""Tests for onboarding/doctor.sh and the Brewfile beside it that it is paired with.
+"""Tests for onboarding/doctor.sh; test_brewfile.py pairs it with the Brewfile beside it.
 
 The doctor is run for real, as a subprocess, through an absolute interpreter and a link in a scratch
 clone, so the child's PATH is controlled on its own: a stub's body uses builtins only, and an empty
@@ -17,9 +17,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from test_doctor_support import BASH, DOCTOR, inventory, quality_pins, read_inventory
 
-BASH = "/bin/bash"
-DOCTOR = Path(__file__).resolve().parent / "doctor.sh"
 USAGE = "doctor: usage: onboarding/doctor.sh [--help]\n"
 SCRATCH_HOME_VARIABLE = "DOCTOR_TEST_SCRATCH_HOME"
 SCRATCH_BROWSERS_VARIABLE = "DOCTOR_TEST_SCRATCH_BROWSERS"
@@ -31,16 +30,18 @@ BROWSER_MISSING = (
 HEADLESS_BUILD = "chromium_headless_shell-1"
 DEFAULT = object()
 FLOOR_ROW = re.compile(r"^([a-z][a-z-]*): (\d+(?:\.\d+)+)$")
-GROUPS = ("required", "product", "optional")
+GROUPS = ("required", "product", "quality", "optional")
 HEADINGS = {
     "required": "Required:",
     "product": "Needed by the product:",
+    "quality": "Needed by the code-quality step:",
     "optional": "Optional:",
 }
 VERDICT_READY = "Verdict: ready \u2014 the required tools are present."
 VERDICT_NOT_READY = "Verdict: not ready \u2014 a required tool is missing or too old."
 EXPECTED_ORDER = (
     "uv", "git", "claude", "codex", "podman", "tart", "chromium",
+    "scc", "jscpd", "rust-code-analysis-cli", "shellcheck", "lizard",
     "osv-scanner", "semgrep", "gitleaks", "node",
 )
 # The minimum versions CP-918 leaves unchanged. The four new floors are the re-measure's, and are
@@ -64,17 +65,23 @@ NATIVE_FIRST_LINE = {
     "semgrep": "{v}",
     "gitleaks": "gitleaks version {v}",
     "node": "v{v}",
+    "scc": "scc version {v}",
+    "jscpd": "{v}",
+    "rust-code-analysis-cli": "rust-code-analysis-cli {v}",
+    "shellcheck": "ShellCheck - shell script analysis tool\nversion: {v}",
+    "lizard": "{v}",
 }
 
 HELP_TEMPLATE = """\
 usage: onboarding/doctor.sh [--help]
 
-Checks whether this machine has the tools kensaiapp runs on, in three groups, each tool at its minimum version.
+Checks whether this machine has the tools kensaiapp runs on, in four groups, each tool at its minimum version, and each code-quality analyzer at its pinned version.
 Required: uv, git, and a coding-agent command, claude (Claude Code) or codex (Codex); one of the two is enough.
 Needed by the product: podman and tart; and chromium, the browser a product's behaviour scenarios open, listed only when a project in this clone has behaviour scenarios.
+Needed by the code-quality step: scc, jscpd, rust-code-analysis-cli, shellcheck and lizard, the analyzers a walk's code-quality step runs; it halts on one that is missing or at another version.
 Optional: osv-scanner, semgrep and gitleaks, the security step's scanners. \
 Node is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests.
-Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing.
+Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing; an analyzer reads present, missing or wrong version.
 Ends with a verdict line: ready, or not ready when a required tool is missing or too old.
 A tool is checked where your PATH finds it first, so a tool outside your PATH is reported missing.
 Nothing is installed, upgraded or changed.
@@ -82,48 +89,24 @@ Exits 0 when the required tools are present, 1 when a required tool is missing o
 
 Minimum versions:
 {rows}
+
+Pinned analyzers, and how to install each on a Mac:
+scc: 4.1.0 — brew install scc
+jscpd: 5.4.3 — npm install --global jscpd@5.4.3
+rust-code-analysis-cli: 0.0.25 — cargo install rust-code-analysis-cli --version 0.0.25 --locked
+shellcheck: 0.12.0 — brew install shellcheck
+lizard: 1.26.1 — uv tool install lizard==1.26.1
 """
-
-
-def read_inventory() -> tuple[list[str], list[str]]:
-    """The doctor's own `DOCTOR_INVENTORY` entries and `DOCTOR_AGENT_COMMANDS`, by sourcing it.
-
-    Sourcing defines the arrays and runs nothing, so this reads no tool and no clone. It is the one
-    source of every label, group, floor and the order they come in.
-    """
-    script = (
-        'source "$1"; printf "%s\\n" "${DOCTOR_INVENTORY[@]}"; echo "--";'
-        ' printf "%s\\n" "${DOCTOR_AGENT_COMMANDS[@]}"'
-    )
-    result = subprocess.run(
-        [BASH, "-c", script, "caller", str(DOCTOR)],
-        env={"PATH": "/nonexistent"}, capture_output=True, text=True, check=False,
-    )
-    assert (result.returncode, result.stderr) == (0, ""), result.stderr
-    inventory, _, agents = result.stdout.partition("--\n")
-    return (
-        [line for line in inventory.splitlines() if line],
-        [line for line in agents.splitlines() if line],
-    )
-
-
-def inventory() -> list[tuple[str, str, str]]:
-    """Every inventory entry as `(group, label, floor)`; a malformed entry fails the caller."""
-    entries = []
-    for entry in read_inventory()[0]:
-        fields = entry.split(" ")
-        assert len(fields) == 3 and all(fields), f"not '<group> <label> <floor>': {entry!r}"
-        entries.append((fields[0], fields[1], fields[2]))
-    return entries
 
 
 def _labels_with_a_floor() -> list[str]:
     """Collection-time labels. The label is an entry's second-to-last field and its floor the last,
-    so a doctor whose entries are malformed still collects, and the tests that read it fail."""
+    so a doctor whose entries are malformed still collects, and the tests that read it fail. A
+    code-quality analyzer's number is a pin, not a floor, so its entries are not among them."""
     labels = []
     for entry in read_inventory()[0]:
         fields = entry.split(" ")
-        if len(fields) >= 2 and fields[-1] != "none":
+        if len(fields) >= 2 and fields[-1] != "none" and fields[0] != "quality":
             labels.append(fields[-2])
     return labels
 
@@ -158,12 +141,14 @@ def make_stub(
 
 
 def make_clone(root: Path, files: dict[str, str | None]) -> Path:
-    """A scratch clone: the real doctor linked at `onboarding/doctor.sh`, and `files` laid out under
+    """A scratch clone: the real doctor linked at `onboarding/doctor.sh`, with the part it sources
+    beside it, and `files` laid out under
     it, a string being a file's text and None an empty folder. Returns the link the doctor runs
     by."""
     (root / "onboarding").mkdir(parents=True)
     link = root / "onboarding" / "doctor.sh"
     link.symlink_to(DOCTOR)
+    (root / "onboarding" / "doctor_browser.sh").symlink_to(DOCTOR.parent / "doctor_browser.sh")
     for relative, content in files.items():
         target = root / relative
         if content is None:
@@ -359,7 +344,7 @@ def test_no_browser_line_when_no_project_needs_one(
     lines = result.stdout.splitlines()
     assert lines == report(at_floor(floors), browser=None)
     assert not any(line.startswith("chromium") for line in lines)
-    product = lines[lines.index(HEADINGS["product"]) + 1:lines.index(HEADINGS["optional"])]
+    product = lines[lines.index(HEADINGS["product"]) + 1:lines.index(HEADINGS["quality"])]
     assert [line.split(":")[0] for line in product] == ["podman", "tart"]
     assert result.returncode == 0
     assert result.stderr == ""
@@ -393,7 +378,7 @@ def test_browser_line_when_any_project_needs_one(
 
     lines = result.stdout.splitlines()
     assert lines == report(at_floor(floors))
-    assert lines[lines.index(HEADINGS["optional"]) - 1] == BROWSER_PRESENT
+    assert lines[lines.index(HEADINGS["quality"]) - 1] == BROWSER_PRESENT
     assert result.returncode == 0
 
 
@@ -786,7 +771,7 @@ def test_help_exposes_ten_ordered_valid_floors_without_probes(
         run_doctor("--help", path=str(bin_dir), doctor=link) for link in (with_a_card, without)
     ]
 
-    rows = [f"{label}: {floor}" for label, floor in floors.items()]
+    rows = [f"{label}: {floor}" for label, floor in floors.items() if label not in quality_pins()]
     for result in results:
         assert [line for line in result.stdout.splitlines() if FLOOR_ROW.match(line)] == rows
         assert result.stdout == HELP_TEMPLATE.format(rows="\n".join(rows))
@@ -807,7 +792,8 @@ def test_help_with_an_empty_tool_directory_prints_the_same_text(
 
     result = run_doctor("--help", path=str(empty))
 
-    rows = "\n".join(f"{label}: {floor}" for label, floor in floors.items())
+    rows = "\n".join(
+        f"{label}: {floor}" for label, floor in floors.items() if label not in quality_pins())
     assert (result.stdout, result.returncode, result.stderr) == (
         HELP_TEMPLATE.format(rows=rows), 0, ""
     )
@@ -1047,131 +1033,40 @@ def test_doctor_script_carries_the_house_shell_markers() -> None:
     assert (parse.returncode, parse.stderr) == (0, "")
 
 
-# --- the paired Homebrew inventory (CP-913, CP-915, CP-925, CP-926) ------------------------------
+# --- the code-quality analyzers -----------------------------------------------------------------
 
-BREWFILE = Path(__file__).resolve().parent / "Brewfile"
-HOMEBREW_NAME_OF = {"claude": "claude-code"}
-DECLARATION = re.compile(r'^(?P<kind>[a-z_]+) "(?P<name>[^"\s]+)"$')
-INSTALL_KINDS = ("brew", "cask")
-INTENDED_MANIFEST = """\
-tap "cirruslabs/cli"
-brew "uv"
-brew "git"
-brew "podman"
-brew "cirruslabs/cli/tart"
-cask "claude-code"
-"""
+@pytest.mark.parametrize("label", list(quality_pins()))
+def test_an_analyzer_at_another_version_reads_wrong_version(
+    tmp_path: Path, floors: dict[str, str], label: str
+) -> None:
+    bin_dir = tmp_path / "bin"
+    versions = dict(floors)
+    versions[label] = "99.1.2"
+    stubs_at(bin_dir, versions)
 
+    result = run_doctor(path=str(bin_dir))
 
-def doctor_pairs() -> list[tuple[str, str]]:
-    """The doctor's `(label, group)` pairs, sourced from the doctor and never copied here."""
-    return [(label, group) for group, label, _ in inventory()]
-
-
-def inventory_problems(brewfile: str, pairs: list[tuple[str, str]]) -> list[str]:
-    """Every way the Brewfile and the doctor's inventory fail to pair; empty means paired.
-
-    Parses only the literal grammar the Brewfile uses: blank lines, `#` comments, and
-    `tap|brew|cask "name"`. Anything else is reported by its line rather than ignored. Every install
-    pairs with a required or product label by its last `/` component, `claude` as `claude-code`;
-    every such label but `codex` and `chromium` is installed exactly once; no optional label is.
-    """
-    problems: list[str] = []
-    taps: list[str] = []
-    installs: list[tuple[str, str]] = []
-    for raw in brewfile.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        match = DECLARATION.match(line)
-        if match is None or match["kind"] not in (*INSTALL_KINDS, "tap"):
-            problems.append(f"unsupported declaration: {line}")
-        elif match["kind"] == "tap":
-            taps.append(match["name"])
-        else:
-            installs.append((match["kind"], match["name"]))
-
-    labels = [label for label, _ in pairs]
-    for label in sorted({label for label in labels if labels.count(label) > 1}):
-        problems.append(f"{label}: repeated in the doctor's inventory")
-    installable = {
-        HOMEBREW_NAME_OF.get(label, label): label
-        for label, group in pairs if group in ("required", "product")
-    }
-    optional = {label for label, group in pairs if group == "optional"}
-    seen: dict[str, int] = {}
-    for _, name in installs:
-        final = name.rsplit("/", 1)[-1]
-        seen[final] = seen.get(final, 0) + 1
-        if final in optional:
-            problems.append(f"{name}: installed, but {final} is an optional tool")
-        elif final not in installable:
-            problems.append(f"{name}: in the Brewfile, but no doctor tool pairs with it")
-    for final, count in seen.items():
-        if count > 1:
-            problems.append(f"{final}: installed {count} times in the Brewfile")
-    for final, label in installable.items():
-        if label not in ("codex", "chromium") and final not in seen:
-            problems.append(f"{label}: in the doctor's inventory, but {final} is not installed")
-
-    needed = {name.rsplit("/", 1)[0] for _, name in installs if name.count("/") == 2}
-    for tap in taps:
-        if tap not in needed:
-            problems.append(f"tap {tap}: no install entry names it")
-    for tap in sorted(needed - set(taps)):
-        problems.append(f"tap {tap}: an install entry names it, but it is not declared")
-    return problems
-
-
-def test_gh_is_named_nowhere_in_the_doctor_or_the_install_list() -> None:
-    for path in (DOCTOR, BREWFILE):
-        assert re.search(r"\bgh\b", path.read_text(), re.IGNORECASE) is None, path.name
-
-
-def test_brewfile_beside_the_doctor_matches_real_doctor_inventory() -> None:
-    assert BREWFILE.is_file(), f"{BREWFILE} does not exist"
-
-    assert inventory_problems(BREWFILE.read_text(), doctor_pairs()) == []
+    lines = at_floor(floors)
+    lines[label] = f"{label}: wrong version (99.1.2, needs exactly {floors[label]})"
+    assert result.stdout.splitlines() == report(lines)
+    assert result.returncode == 0
 
 
 @pytest.mark.parametrize(
-    ("manifest", "without", "also", "named"),
+    ("stdout", "shown"),
     [
-        (INTENDED_MANIFEST + 'brew "semgrep"\n', None, None, "semgrep"),
-        (INTENDED_MANIFEST + 'brew "gh"\n', None, None, "gh"),
-        (INTENDED_MANIFEST.replace('brew "podman"\n', ""), None, None, "podman"),
-        (INTENDED_MANIFEST + 'brew "git"\n', None, None, "git"),
-        (INTENDED_MANIFEST + 'tap "homebrew/core"\n', None, None, "homebrew/core"),
-        (INTENDED_MANIFEST.replace('tap "cirruslabs/cli"\n', ""), None, None, "cirruslabs/cli"),
-        (INTENDED_MANIFEST + 'mas "Xcode", id: 497799835\n', None, None,
-         'mas "Xcode", id: 497799835'),
-        (INTENDED_MANIFEST + 'vscode "ms-python.python"\n', None, None,
-         'vscode "ms-python.python"'),
-        (INTENDED_MANIFEST + 'cask_args appdir: "~/Applications"\n', None, None,
-         'cask_args appdir: "~/Applications"'),
-        (INTENDED_MANIFEST, "tart", None, "tart"),
-        (INTENDED_MANIFEST, None, ("gh", "product"), "gh"),
+        (("scc version 4.1.0 build 4.1.1",), "wrong version (4.1.0 4.1.1, needs exactly 4.1.0)"),
+        (("scc",), "wrong version (unreadable, needs exactly 4.1.0)"),
+        (("scc", "version 4.1.0"), "present (4.1.0)"),
     ],
-    ids=[
-        "an-optional-tool-installed", "gh-installed", "missing-install", "repeated-install",
-        "unrelated-tap", "missing-required-tap", "mas-line", "vscode-line", "cask-args-line",
-        "doctor-lacks-tart", "doctor-lists-gh",
-    ],
+    ids=["two-numbers", "no-number", "number-on-a-later-line"],
 )
-def test_inventory_check_rejects_unpaired_or_repeated_entries(
-    manifest: str, without: str | None, also: tuple[str, str] | None, named: str
+def test_an_analyzer_is_read_by_every_number_its_output_holds(
+    tmp_path: Path, stdout: tuple[str, ...], shown: str
 ) -> None:
-    pairs = [pair for pair in doctor_pairs() if pair[0] != without]
-    if also:
-        pairs.append(also)
+    bin_dir = tmp_path / "bin"
+    make_stub(bin_dir, "scc", stdout=stdout)
 
-    problems = inventory_problems(manifest, pairs)
+    result = run_doctor(path=str(bin_dir))
 
-    assert problems != []
-    assert any(named in problem for problem in problems), problems
-
-
-def test_inventory_check_accepts_required_tap_and_claude_pairing() -> None:
-    assert inventory_problems(INTENDED_MANIFEST, doctor_pairs()) == []
-    commented = "# the tools\n\n" + INTENDED_MANIFEST
-    assert inventory_problems(commented, doctor_pairs()) == []
+    assert f"scc: {shown}" in result.stdout.splitlines()

@@ -9,10 +9,10 @@ The rules it applies:
 - A seed is a .md file directly in journey/nemawashi/ other than README.md, or a folder there that
   holds a seed.md. A seed is picked when exactly one is there. With none, or with more than one, no
   seed is picked, and the reading has no stations.
-- A station is a line of the picked seed's text that begins, after any spaces or tabs, with "- [x]"
-  for a ticked station or "- [ ]" for an unticked one. No other box form is a station. Its name is
-  the text after the box, up to the first " — " or to the line's end, with the surrounding spaces
-  removed.
+- A station is an item of the picked seed that the item grammar reads, through the SeedItems it is
+  handed, with a tick that is open or ticked. Its name is the item's slug, else the item's name.
+  Any other item is no station. This module states no rule of the grammar: not what an item is,
+  not the section of the seed the items are read from, not how a name or a slug is read.
 - A trail entry is a .md file directly in journey/shukuba/trail/. Any other name there, and any
   folder, is not one.
 - An open station is a .md file directly in journey/shukuba/ other than README.md. Its reached-when
@@ -22,46 +22,24 @@ The rules it applies:
 - A project with no journey folder is an error, not an empty journey. Any other part that is
   missing gives an empty part, and that is not an error.
 
-Stations come in the order their lines stand. Trail entries and open stations come in file-name
+Stations come in the order the items stand. Trail entries and open stations come in file-name
 order.
 
-The module reaches the disk only through the one collaborator handed to it, so a test can hand it a
-fake. It uses Python's standard library alone.
+The module reaches the disk only through the files collaborator handed to it, and the item grammar
+only through the items collaborator handed to it, so a test can hand it a fake of each. It uses
+Python's standard library alone.
 """
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from kensai_mcp.domain.journey.seed_item_reading import ItemTick, SeedItems
 from kensai_mcp.ports.journey import JourneyFiles
 
-_CHECKLIST_LINE = re.compile(r"[ \t]*- \[( |x)\](.*)")
-_NAME_CUT = " — "
 _REACHED_WHEN_HEADING = "## Reached when"
 _LEVEL_TWO_HEADING_PREFIX = "## "
-
-
-@dataclass(frozen=True)
-class ChecklistLine:
-    name: str
-    ticked: bool
-
-
-def checklist_lines(text: str) -> tuple[ChecklistLine, ...]:
-    """The checklist lines of a whole text, in the order they stand."""
-    found: list[ChecklistLine] = []
-    for line in text.split("\n"):
-        match = _CHECKLIST_LINE.match(line)
-        if match is None:
-            continue
-        after_box = match.group(2)
-        if after_box.startswith(" "):
-            after_box = after_box[1:]
-        name = after_box.split(_NAME_CUT, 1)[0].strip()
-        found.append(ChecklistLine(name=name, ticked=match.group(1) == "x"))
-    return tuple(found)
 
 
 def reached_when(text: str) -> str | None:
@@ -125,10 +103,11 @@ class UnknownProjectError(LookupError):
 
 
 class JourneyReader:
-    """Reads one project's journey through the files it is handed; it constructs nothing."""
+    """Reads one project's journey through the collaborators it is handed; it constructs nothing."""
 
-    def __init__(self, files: JourneyFiles) -> None:
+    def __init__(self, files: JourneyFiles, items: SeedItems) -> None:
         self._files = files
+        self._items = items
 
     def read(self, instance_root: Path, project: str) -> JourneyReading:
         journey = instance_root / "system" / "projects" / project / "journey"
@@ -167,8 +146,16 @@ class JourneyReader:
     def _stations(self, seed_path: Path | None) -> tuple[Station, ...]:
         if seed_path is None:
             return ()
-        text = self._files.read_text(seed_path)
-        return tuple(Station(line.name, line.ticked, seed_path) for line in checklist_lines(text))
+        readings = self._items.read(self._files.read_text(seed_path))
+        return tuple(
+            Station(
+                name=reading.name if reading.slug is None else reading.slug,
+                ticked=reading.tick is ItemTick.TICKED,
+                path=seed_path,
+            )
+            for reading in readings
+            if reading.tick in (ItemTick.OPEN, ItemTick.TICKED)
+        )
 
     def _trail(self, trail_folder: Path) -> tuple[TrailEntry, ...]:
         return tuple(TrailEntry(path.name, path) for path in self._markdown_files(trail_folder))

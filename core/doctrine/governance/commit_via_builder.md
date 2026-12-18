@@ -1,5 +1,5 @@
 ---
-version: "1.3.0"
+version: "1.3.3"
 ---
 
 # Commit via builder — the one way a producer skill commits
@@ -16,7 +16,7 @@ builder — `commit_builder.py merge` — rather than through a shared prose fil
 ## The rule
 
 A producer skill **calls the builder** with what to stage — it never hand-writes `git commit`, never spells
-out a trailer, and never stages in a separate step. The builder (`<CORE>/tools/commit_builder.py`, `<CORE>`
+out a trailer, and never stages in a separate step. The builder (`<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`, `<CORE>`
 resolved at session start) stages the paths you name (via `--add` / `--rm`), derives `Role:` from `--actor`,
 and lays down the full trailer block (directional topmost + `Role:` + `Surface:` + `Co-Authored-By:`) in
 canonical order per `<CORE>/doctrine/governance/commit_format.md`. The skill supplies subject / body / actor
@@ -31,7 +31,7 @@ canonical order per `<CORE>/doctrine/governance/commit_format.md`. The skill sup
 The builder stages and commits in one call — pass the paths, don't run `git` yourself:
 
 ```bash
-python3 "<CORE>/tools/commit_builder.py" --repo "<repo>" commit \
+python3 "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "<repo>" commit \
   --add "<file(s) to stage>" \
   --rm "<file(s) to delete, if any>" \
   --subject "<subject>" --body "<body>" \
@@ -106,8 +106,11 @@ git refuses an empty tree.
 ## The staged-set guard
 
 The builder refuses a commit whose staged set you did not declare, because the index is shared and
-another session's work would otherwise ride along. What the guard covers, what a refusal means, why
-re-running is safe, when `--take-index` applies, and the one window it cannot close are
+another session's work would otherwise ride along.
+What the guard covers, what a refusal means, what a failed call puts back, why re-running is safe,
+when `--take-index` applies, and why a path the call did not declare stays out of the commit even
+when it was staged after the guard's read, while a path the call declared takes what the shared
+index holds for it when the private index is built, are
 `<CORE>/doctrine/governance/commit_format.md` § Git operations. Read it there; this file does not
 restate it.
 

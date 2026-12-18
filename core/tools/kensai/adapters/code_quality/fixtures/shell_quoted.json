@@ -1,0 +1,157 @@
+{
+  "reader_sha256": "62a2449b801d9242d1ac40580f257250464e2a440e2426143e1bc1c7e16addce",
+  "variants": [
+    {
+      "name": "single",
+      "source": "outer() {\n  printf %s 'literal\nfunction fake() {\n}\n    function impostor ()\n    {\n    }\n'; :\n  inner() { :; }\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "inner",
+          9
+        ],
+        [
+          "after",
+          11
+        ]
+      ]
+    },
+    {
+      "name": "double",
+      "source": "outer() {\n  printf %s \"literal\nfunction fake() {\n}\n    function impostor ()\n    {\n    }\n\"; :\n  inner() { :; }\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "inner",
+          9
+        ],
+        [
+          "after",
+          11
+        ]
+      ]
+    },
+    {
+      "name": "ansi",
+      "source": "outer() {\n  printf %s $'literal\nfunction fake() {\n}\n    function impostor ()\n    {\n    }\n'; :\n  inner() { :; }\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "inner",
+          9
+        ],
+        [
+          "after",
+          11
+        ]
+      ]
+    },
+    {
+      "name": "heredoc",
+      "source": "outer() {\n  cat <<'END'\nfunction fake ()\n{\n}\nEND\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          8
+        ]
+      ]
+    },
+    {
+      "name": "substitution",
+      "source": "outer() {\n  value=\"$(\n    nested() { :; }\n    nested\n  )\"\n}\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "nested",
+          3
+        ]
+      ]
+    },
+    {
+      "name": "adjacent-escaped",
+      "source": "outer() {\n  printf %s 'text'\"escaped \\\" quote\"$'\\' text'; :\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          4
+        ]
+      ]
+    },
+    {
+      "name": "literal-branch-keywords",
+      "source": "outer() {\n printf %s 'literal\nelse\nthen\nfi\ndone\nesac\n}'\n :\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          11
+        ]
+      ]
+    },
+    {
+      "name": "arithmetic-shifts",
+      "source": "outer() {\n n=$(((1 << 2) + 3))\n (( n = n << 1 ))\n :\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          6
+        ]
+      ]
+    },
+    {
+      "name": "numeric-heredoc",
+      "source": "outer() {\n cat <<24\nfunction fake() {\n}\n24\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          7
+        ]
+      ]
+    },
+    {
+      "name": "here-string",
+      "source": "outer() {\n read value <<< literal\n}\nafter() { :; }\n",
+      "expected": [
+        [
+          "outer",
+          1
+        ],
+        [
+          "after",
+          4
+        ]
+      ]
+    }
+  ]
+}

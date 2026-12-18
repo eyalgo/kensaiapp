@@ -12,6 +12,10 @@ Each entry records a change to what a user of a fresh clone installs, runs, type
 - **tools** — Install uv for any launcher under `core/launchers/` to run. A launch checks for uv at its entry, before it makes a pin or starts any Python. Without uv, it prints a message naming the launcher and exits 1. (`4e80b5534`, `70f7d75da`, `416487af6`)
 - **launchers** — Type `core/tools/kensai/entrypoints/product-skeleton/launcher.sh <project>` in place of `core/launchers/product-skeleton/launcher.sh <project>` to give a product its skeleton. The old folder is gone, and the `product-card` launcher now starts the skeleton at the new path. (`eeda55858`)
 
+### Added
+
+- **dev-skills** — A skill's `launcher.md` may carry a `**Settings:**` line of `NAME={argument}` tokens, and `core/launchers/skill/launcher.sh` gives each to the run as an environment variable when its argument was given. Every run the launcher starts also carries `KENSAIAPP_PHASE_LEDGER`, naming a file beside its run log that ends in `.phases.jsonl`. (`7e2380a9b`)
+
 ### Changed
 
 - **product-development** — `walk` now cuts the picked seed's route, has it reviewed blind and folds the review before it opens a station, so it starts from a picked seed rather than from a cut route. (`6384cbbce`, `135cb7e4f`)
@@ -25,3 +29,4 @@ Each entry records a change to what a user of a fresh clone installs, runs, type
 
 - **product-development** — The `walk` launcher's header now says the walk's table is the change's table with five steps ahead of it and one after it. It no longer says the two walks differ only by five steps at the front. (`a0d7769d5`)
 - **tools** — The `walk` launcher writes its end hooks so that a core path holding a tab or a newline stays one word, and the next walk starts. (`7f3a3f7e0`)
+- **launchers** — The `cold-read`, `companion-self-answer`, `launch-eval-fix`, `launch-skill-evals`, `product-card` and `skill` launchers take `--instance-root <dir>` only as the first argument, and refuse it anywhere else with a message naming it. They refuse an empty `<dir>`, which used to start the run from the working directory without a word. They refuse any argument they do not recognise, wherever it stands: an unknown flag, a spare argument or an empty one. `launch-eval-fix` and `launch-skill-evals` used to ignore such an argument. The `cold-read` usage line now shows `--instance-root <dir>` first. (`f69f97edd`, `7c1b96bc1`, `903408fd5`, `b61285cc8`, `4980bf87e`, `ee1b90c21`, `838944b55`)

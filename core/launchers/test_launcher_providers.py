@@ -52,6 +52,8 @@ _EXTRA_TOOLS = (
     "task_context.py", "seat.py",
     "env_file.py",
     "codex_skill_run.py",
+    "kensai/entrypoints/skill_launch/declaration.sh",
+    "kensai/entrypoints/skill_launch/render.sh",
 )
 _RECORDING_STUBS = ("watch_agent.py", "watch_process.py")
 

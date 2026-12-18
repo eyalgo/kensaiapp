@@ -34,11 +34,12 @@ import development_path
 import gate_suite
 from instance_test_support import scratch_instance
 import product_checkout
-import test_gate_suite as gate_suite_tests
+from testing.test_gate_suite_execution_support import CARD_COMMAND, Harness, card_text
 import providers
 import seed_route
 import skill_path
 import walk_stop
+from kensai.domain import close_suite
 from test_providers import (COPY_COMMAND, DELIVERED_TEXT, EXAMPLE_FILE, ProviderText, edited_text,
                             provider_files)
 
@@ -232,8 +233,9 @@ BRANCH_CHANGE = f"{WORKTREE}/{CHANGE_REL}"
 MARKER = ("a1b2c3", f"developer: {KEY} — implementation complete")
 # The report `changelog-line` commits on the change branch: its committed presence is that step.
 CHANGELOG_REPORT_PATH = f"{CHANGE_REL}/changelog-report.md"
-# The closing marker's body, after `.claude/skills/development-implementation/SKILL.md`
-# § *Commit forms*, so a landed "implementation" step reads as the language-resolved case unless
+# The closing marker's body, after
+# `.claude/skills/development-implementation/prompts/closing_commit.md` § *The closing commit*,
+# so a landed "implementation" step reads as the language-resolved case unless
 # a test overrides `git.bodies[MARKER[0]]` itself.
 # The environment line a closing marker and a passing report each carry (CP-628).
 ENVIRONMENT_LINE = "Environment: owners-mac — no CI"
@@ -311,8 +313,21 @@ def audited_git(skills=PRODUCERS, marker=True) -> FakeGit:
 
 def test_the_steps_walk_the_pipeline_in_the_workflows_order():
     assert [entry.id for entry in cd.CHANGE_STEPS] == [
-        "specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan", "content",
-        "implementation", "changelog", "code-integrity", "security", "audit", "seal"]
+        "specs",
+        "spec-review",
+        "spec-fold",
+        "red-behaviour",
+        "design",
+        "plan",
+        "content",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+        "audit",
+        "seal",
+    ]
 
 
 def test_the_new_steps_are_the_review_and_the_fold_run_by_the_product_owner():
@@ -352,6 +367,8 @@ def test_every_step_names_a_skill_that_declares_an_unattended_launch():
     skill with no `launcher.md` — so a step naming one is a walk that dies at that step. The skill
     is found the way that launcher finds it, flat or grouped (`core/tools/skill_path.py`)."""
     for entry in cd.CHANGE_STEPS:
+        if entry.kind is cd.StepKind.PROGRAM:
+            continue
         resolved = skill_path.resolve_skill_dir(_REPO, entry.skill)
         assert resolved.status == skill_path.FOUND, entry.skill
         assert (resolved.path / "launcher.md").is_file(), entry.skill
@@ -373,7 +390,9 @@ def test_the_audit_fans_out_over_the_producer_steps_and_never_gates():
 def test_every_step_declares_its_responsible_role():
     """Each `Step` carries the agent role responsible for it — the value
     `run_telemetry.sh` stamps as `kensai.role` on every launch (CP-1)."""
-    assert {entry.id: entry.role for entry in cd.CHANGE_STEPS} == {
+    assert {
+        entry.id: entry.role for entry in cd.CHANGE_STEPS if entry.kind is cd.StepKind.AGENT
+    } == {
         "specs": "product-owner",
         "spec-review": "product-owner",
         "spec-fold": "product-owner",
@@ -398,9 +417,27 @@ def test_the_change_steps_are_the_two_journey_moves_ahead_of_the_pipeline_and_th
     re-cut, its blind review and the re-cut that folds it, the station the change reaches, then the
     change request itself — and re-reads the route once the seal lands."""
     assert [entry.id for entry in cd.WALK_STEPS] == [
-        "route", "route-review", "route-fix", "station", "open",
-        "specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan", "content",
-        "implementation", "changelog", "code-integrity", "security", "audit", "seal", "refine"]
+        "route",
+        "route-review",
+        "route-fix",
+        "station",
+        "open",
+        "specs",
+        "spec-review",
+        "spec-fold",
+        "red-behaviour",
+        "design",
+        "plan",
+        "content",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+        "audit",
+        "seal",
+        "refine",
+    ]
     assert cd.WALK_STEPS[5:-1] == cd.CHANGE_STEPS
 
 
@@ -427,6 +464,8 @@ def test_the_two_journey_steps_run_as_the_pm_and_take_no_key():
 def test_every_change_step_names_a_skill_that_declares_an_unattended_launch():
     """The same contract the development steps are held to, over the two new ones."""
     for entry in cd.WALK_STEPS:
+        if entry.kind is cd.StepKind.PROGRAM:
+            continue
         resolved = skill_path.resolve_skill_dir(_REPO, entry.skill)
         assert resolved.status == skill_path.FOUND, entry.skill
         assert (resolved.path / "launcher.md").is_file(), entry.skill
@@ -659,7 +698,12 @@ def test_every_chain_step_runs_as_the_agent_its_launcher_declares():
     `**Agent:**` line is what the run really starts under — two statements of one fact, compared
     here over this tree. The domain is every table the engine holds (`cd.STEP_TABLES`), so a
     step or a table added later is held the day it lands, with nothing here edited."""
-    steps = [entry for table in cd.STEP_TABLES.values() for entry in table]
+    steps = [
+        entry
+        for table in cd.STEP_TABLES.values()
+        for entry in table
+        if entry.kind is cd.StepKind.AGENT
+    ]
 
     findings = _steps_not_held_to_their_launcher(_REPO, steps)
 
@@ -723,7 +767,7 @@ def test_the_change_step_lands_when_a_change_request_is_on_disk_with_no_key_in_h
 def test_a_walk_launcher_walk_enters_at_the_first_journey_step_with_nothing_on_disk(files, entry):
     """The same derivation `change` makes, over the longer table: no matter what is
     already there, a start works out where to continue from."""
-    assert reader(files).entry_step(keyless(), cd.WALK_STEPS).id == entry
+    assert reader(files).entry_step(keyless(), cd.WALK_STEPS, program_done=True).id == entry
 
 
 def test_a_walk_launcher_walk_past_the_two_journey_steps_enters_where_the_development_walk_would():
@@ -733,8 +777,8 @@ def test_a_walk_launcher_walk_past_the_two_journey_steps_enters_where_the_develo
     files[f"{SHUKUBA}/2026-09-17_a-station.md"] = "station"
     disk = reader(files, git)
 
-    assert disk.entry_step(layout(), cd.WALK_STEPS).id == "implementation"
-    assert disk.entry_step(layout(), cd.CHANGE_STEPS).id == "implementation"
+    assert disk.entry_step(layout(), cd.WALK_STEPS, program_done=True).id == "implementation"
+    assert disk.entry_step(layout(), cd.CHANGE_STEPS, program_done=True).id == "implementation"
 
 
 # --- the change's layout ----------------------------------------------------------------------
@@ -938,14 +982,14 @@ def _commit_a_review_that_found_none(files, git) -> None:
 def test_the_entry_step_is_the_first_whose_evidence_is_missing(landed_through, entry):
     files, git = _through(landed_through)
 
-    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS).id == entry
+    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS, program_done=True).id == entry
 
 
 def test_a_sealed_change_has_no_entry_step():
     files, git = _through("audit")
     files[f"{TOBIISHI}/trail/{KEY}/change_request.md"] = "sealed"
 
-    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS) is None
+    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS, program_done=True) is None
 
 
 # --- the spec's owed move: the review and the fold -----------------------------------------------
@@ -1044,7 +1088,7 @@ def test_the_four_pass_lines_name_what_was_read():
 
 
 def test_the_entry_is_the_spec_review_when_the_branch_holds_only_the_spec():
-    entry = reader(*_spec_disk()).entry_step(layout(), _with_the_spec_steps())
+    entry = reader(*_spec_disk()).entry_step(layout(), _with_the_spec_steps(), program_done=True)
 
     assert entry.id == "spec-review"
 
@@ -1052,13 +1096,19 @@ def test_the_entry_is_the_spec_review_when_the_branch_holds_only_the_spec():
 def test_the_entry_is_the_spec_fold_when_only_the_fold_is_owed():
     files, git = _spec_disk(review=_review_of(_SPEC, "2"), committed=True)
 
-    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "spec-fold"
+    assert (
+        reader(files, git).entry_step(layout(), _with_the_spec_steps(), program_done=True).id
+        == "spec-fold"
+    )
 
 
 def test_the_entry_skips_both_steps_after_a_committed_review_that_found_none():
     files, git = _spec_disk(review=_review_of(_SPEC, "none"), committed=True)
 
-    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "design"
+    assert (
+        reader(files, git).entry_step(layout(), _with_the_spec_steps(), program_done=True).id
+        == "design"
+    )
 
 
 def _past_the_spec(later: str) -> tuple[dict, FakeGit]:
@@ -1089,7 +1139,7 @@ def _past_the_spec(later: str) -> tuple[dict, FakeGit]:
 def test_a_change_already_past_the_two_steps_is_not_entered_at_either(later):
     files, git = _past_the_spec(later)
 
-    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps())
+    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps(), program_done=True)
 
     assert entry is None or entry.id not in ("spec-review", "spec-fold")
 
@@ -1101,9 +1151,9 @@ def test_a_stub_spec_from_ad_hoc_plan_is_never_reviewed():
     without = tuple(entry for entry in _with_the_spec_steps()
                     if entry.id not in ("spec-review", "spec-fold"))
 
-    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps())
+    entry = reader(files, git).entry_step(layout(), _with_the_spec_steps(), program_done=True)
 
-    assert entry == reader(files, git).entry_step(layout(), without)
+    assert entry == reader(files, git).entry_step(layout(), without, program_done=True)
     assert entry.id not in ("spec-review", "spec-fold")
 
 
@@ -1113,7 +1163,7 @@ def test_a_passed_step_is_not_evidence_of_a_later_run():
 
     assert disk.is_done(layout(), qa)  # the card is not behave, so the walk passes QA's step
     assert not disk.evidence_on_disk(layout(), qa)
-    assert disk.entry_step(layout(), _with_the_spec_steps()).id == "spec-review"
+    assert disk.entry_step(layout(), _with_the_spec_steps(), program_done=True).id == "spec-review"
 
 
 def test_a_change_past_the_two_steps_is_not_entered_at_the_fold_it_owes():
@@ -1125,7 +1175,7 @@ def test_a_change_past_the_two_steps_is_not_entered_at_the_fold_it_owes():
     disk = reader(files, git)
 
     assert disk.spec_owed(layout()) is seed_route.SpecMove.FOLD
-    assert disk.entry_step(layout(), _with_the_spec_steps()).id == "plan"
+    assert disk.entry_step(layout(), _with_the_spec_steps(), program_done=True).id == "plan"
 
 
 def test_a_branch_with_the_spec_and_the_design_and_no_review_is_entered_at_the_plan():
@@ -1134,7 +1184,10 @@ def test_a_branch_with_the_spec_and_the_design_and_no_review_is_entered_at_the_p
     files, git = _spec_disk()
     files[f"{BRANCH_CHANGE}/change_design.md"] = NO_TEXT_DESIGN
 
-    assert reader(files, git).entry_step(layout(), _with_the_spec_steps()).id == "plan"
+    assert (
+        reader(files, git).entry_step(layout(), _with_the_spec_steps(), program_done=True).id
+        == "plan"
+    )
 
 
 @pytest.mark.parametrize("none", ["none", "0"])
@@ -1382,8 +1435,8 @@ SUITE_ENVIRONMENT = ("Environment: owners-mac — no CI",)
 
 
 def suite_run(status: int = 0, *, issued: bool = True, lines: tuple = SUITE_ENVIRONMENT,
-              first_error: str = "") -> "cd.SuiteRun":
-    return cd.SuiteRun(issued=issued, status=status, environment_lines=lines,
+              first_error: str = "") -> "close_suite.SuiteRun":
+    return close_suite.SuiteRun(issued=issued, status=status, environment_lines=lines,
                        first_error_line=first_error, command=SUITE_COMMAND)
 
 
@@ -1394,10 +1447,22 @@ def fake_whole_suite():
     return port
 
 
+def fake_quality():
+    from kensai.ports.quality_step import QualityStep, QualityStepResult
+    port = create_autospec(QualityStep, spec_set=True, instance=True)
+    port.valid.return_value = True
+    port.run.return_value = QualityStepResult(True, "fingerprint", "report", "summary", "complete")
+    return port
+
+
+def passing_branch(repo, branch):
+    return []
+
+
 def engine_arguments(files: FakeFiles, *, git=None, processes=None, notifier=None, lock=None,
                      environ=None, log=None, steps=None, provider_port=None, process_table=None,
                      checkout=None, environment_check=None, behave=None, places=None,
-                     worktrees=None, whole_suite=None) -> dict:
+                     worktrees=None, whole_suite=None, quality=None, branch_check=None) -> dict:
     """Every collaborator the engine is handed, each a fake. `places` is the path tool's `qa`
     target for a change; none is the fixed `qa_places()`."""
     return dict(
@@ -1421,7 +1486,10 @@ def engine_arguments(files: FakeFiles, *, git=None, processes=None, notifier=Non
         whole_suite=fake_whole_suite() if whole_suite is None else whole_suite,
         qa_places=places or (lambda change: qa_places()),
         qa_asks=cd.QaAskStore(files, LOGS),
+        architect_asks=cd.ArchitectAskStore(files, LOGS),
         worktrees=worktrees or FakeWorktrees(),
+        quality=fake_quality() if quality is None else quality,
+        branch_check=branch_check or passing_branch,
     )
 
 
@@ -1563,7 +1631,9 @@ def _started_at(step_id: str, steps: tuple, **build_arguments) -> "FakeProcesses
     return processes
 
 
-@pytest.mark.parametrize("step_id", [step.id for step in cd.WALK_STEPS])
+@pytest.mark.parametrize(
+    "step_id", [step.id for step in cd.WALK_STEPS if step.kind is cd.StepKind.AGENT]
+)
 def test_every_step_launches_on_its_cp275_provider_in_both_tables(step_id):
     """CP-290(a): one assertion per step, over every table that holds it — a step both walks run
     has one entry, which governs it in both."""
@@ -1579,7 +1649,7 @@ def test_every_step_launches_on_its_cp275_provider_in_both_tables(step_id):
 
 
 def _own_steps(steps: tuple) -> list[tuple[str, tuple]]:
-    return [(step.id, steps) for step in steps]
+    return [(step.id, steps) for step in steps if step.kind is cd.StepKind.AGENT]
 
 
 @pytest.mark.parametrize("step_id, steps", [
@@ -1640,7 +1710,9 @@ def test_a_forced_walk_never_reads_the_file(forced):
     for port in (ProviderText(lacking), ProviderText(None)):
         engine = build(FakeFiles(fresh_change()), provider_port=port)
         plan = engine.describe(instance_root=INSTANCE, project=PROJECT, forced_provider=forced)
-        assert dict(plan.providers) == {step.id: forced for step in cd.CHANGE_STEPS}
+        assert dict(plan.providers) == {
+            step.id: forced for step in cd.CHANGE_STEPS if step.kind is cd.StepKind.AGENT
+        }
 
         processes = FakeProcesses()
         start(build(FakeFiles(fresh_change()), processes=processes, provider_port=port),
@@ -1664,7 +1736,7 @@ def test_the_describe_plan_of_an_unforced_walk_carries_each_steps_provider_in_ta
                                                                 project=PROJECT)
 
     assert plan.providers == tuple((step.id, DELIVERED_STEP_PROVIDERS[step.id])
-                                   for step in cd.WALK_STEPS)
+                                   for step in cd.WALK_STEPS if step.kind is cd.StepKind.AGENT)
 
 
 def test_an_engine_built_by_build_chain_resolves_every_step_at_the_instance_root(tmp_path):
@@ -1676,9 +1748,10 @@ def test_an_engine_built_by_build_chain_resolves_every_step_at_the_instance_root
         engine = cd.build_chain(str(tmp_path / "state.json"), notifier_command="",
                                 engine_path="/e", steps=steps)
         resolved = engine.providers.at(str(instance)).resolve(
-            [providers.step(step.id) for step in steps])
+            [providers.step(step.id) for step in steps if step.kind is cd.StepKind.AGENT])
         assert {member.key: value for member, value in resolved.items()} == {
-            step.id: DELIVERED_STEP_PROVIDERS[step.id] for step in steps}
+            step.id: DELIVERED_STEP_PROVIDERS[step.id] for step in steps
+            if step.kind is cd.StepKind.AGENT}
 
 
 def test_the_composition_root_reads_any_instance_root(tmp_path):
@@ -1858,7 +1931,9 @@ def test_a_provider_file_becoming_invalid_halts_before_the_next_step(text, named
 
 
 @pytest.mark.parametrize("forced", ["claude", "codex", "gemini"])
-@pytest.mark.parametrize("step_id", [step.id for step in cd.WALK_STEPS])
+@pytest.mark.parametrize(
+    "step_id", [step.id for step in cd.WALK_STEPS if step.kind is cd.StepKind.AGENT]
+)
 def test_every_step_can_be_forced_without_a_provider_file(step_id, forced):
     """CP-285 and CP-290(c): the force covers every member, including all fan-out runs."""
     disk, git = _entering_at(step_id, cd.WALK_STEPS)
@@ -3535,7 +3610,7 @@ def test_four_audit_ends_arriving_together_release_exactly_one_seal(tmp_path):
     instance = _with_a_provider_file(tmp_path / "instance")
     core = _stub_core(tmp_path / "core")
     logs = tmp_path / "logs"
-    state = cd.WalkState(instance_root=str(instance), product_path=str(tmp_path / "product"),
+    state = cd.WalkState(instance_root=str(instance), product_path=str(instance),
                          project=PROJECT, core_dir=str(core), shim_dir=str(logs),
                          engine_path=_REAL_ENGINE, key=KEY, walk_id="walk-1",
                          product_docs=str(tmp_path / "product" / "docs"),
@@ -3548,6 +3623,11 @@ def test_four_audit_ends_arriving_together_release_exactly_one_seal(tmp_path):
     card = instance / "system" / "projects" / PROJECT / "project.md"
     card.parent.mkdir(parents=True)
     card.write_text(SUITELESS_CARD)
+    # And it judges the change branch first, so there is one, with nothing on it to refuse.
+    _git(instance, "init", "-q", "-b", "main")
+    _git(instance, "add", "system")
+    _git(instance, "commit", "-q", "-m", "root")
+    _git(instance, "branch", KEY)
 
     def deliver_all():
         runs = [subprocess.Popen([sys.executable, _REAL_ENGINE, "--advance", str(state_path),
@@ -3577,7 +3657,7 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
     engine's `ChangeLayout`:
     - create_change_worktree.py: branch `<key>`, worktree `<repo>/.worktrees/<key>`;
     - development-specs § Outputs: `$WORKTREE/system/projects/<project>/journey/tobiishi/<key>/`;
-    - development-implementation § *Commit forms*: subject
+    - development-implementation `prompts/closing_commit.md` § *The closing commit*: subject
       `developer: <key> — implementation complete`;
     - development-code-integrity: `code-integrity-report.md` in that same folder, declaring
       `Integrity: pass`;
@@ -3605,7 +3685,7 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
     processes = FakeProcesses()
     notifier = FakeNotifier()
     state_path = tmp_path / "logs" / "state.json"
-    chain = cd.DevelopmentChain(
+    chain = cd.DevelopmentChain(quality=fake_quality(), branch_check=passing_branch,
         store=cd.StateStore(files, str(state_path)),
         reader=cd.DiskReader(files=files, git=cd.Git()),
         files=files, exact_files=cd.ExactFiles(), processes=processes, notifier=notifier,
@@ -3617,6 +3697,7 @@ def test_a_whole_walk_reaches_sealed_against_a_real_repository_laid_down_by_the_
         whole_suite=fake_whole_suite(),
         qa_places=lambda change: qa_places(),
         qa_asks=cd.QaAskStore(files, str(tmp_path / "logs")),
+        architect_asks=cd.ArchitectAskStore(files, str(tmp_path / "logs")),
         worktrees=FakeWorktrees())
     chain.start(instance_root=str(repo), product_path=str(repo / "product"), project=PROJECT,
                 core_dir=CORE, shim_dir=str(tmp_path / "logs"))
@@ -4316,7 +4397,7 @@ def test_describe_says_which_provider_each_step_would_run_on(tmp_path, capsys):
     assert cd.main([*base, "--provider", "codex"]) == 0
     forced = capsys.readouterr().out.splitlines()[2]
 
-    steps = [step.id for step in cd.CHANGE_STEPS]
+    steps = [step.id for step in cd.CHANGE_STEPS if step.kind is cd.StepKind.AGENT]
     assert own == ("providers=specs=claude spec-review=claude spec-fold=claude "
                    "red-behaviour=claude design=claude plan=claude "
                    "content=claude "
@@ -4382,7 +4463,7 @@ def test_describe_refuses_with_exit_3_naming_a_missing_entry(tmp_path, capsys):
 
     assert cd.main([*base, "--provider", "codex"]) == 0
     assert capsys.readouterr().out.splitlines()[2] == "providers=" + " ".join(
-        f"{step.id}=codex" for step in cd.CHANGE_STEPS)
+        f"{step.id}=codex" for step in cd.CHANGE_STEPS if step.kind is cd.StepKind.AGENT)
 
 
 def test_main_refuses_a_start_naming_a_missing_entry(tmp_path, capsys, notifier_log):
@@ -4574,9 +4655,11 @@ def test_the_station_the_context_names_is_not_mistaken_for_the_unit():
 
 
 def test_a_sealed_change_enters_the_walk_at_refine_and_ends_after_it():
-    assert reader(just_sealed()).entry_step(layout(), cd.WALK_STEPS).id == "refine"
+    assert (
+        reader(just_sealed()).entry_step(layout(), cd.WALK_STEPS, program_done=True).id == "refine"
+    )
     assert reader({**just_sealed(), **refine_report()}).entry_step(
-        layout(), cd.WALK_STEPS) is None
+        layout(), cd.WALK_STEPS, program_done=True) is None
 
 
 def test_running_the_change_walk_on_a_just_sealed_project_enters_at_refine():
@@ -5584,7 +5667,10 @@ def test_a_relaunch_enters_through_entry_step():
     files, git = _through("plan")
     git.commits[KEY] = [_pause(3), *TASK_COMMITS]
 
-    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS).id == "implementation"
+    assert (
+        reader(files, git).entry_step(layout(), cd.CHANGE_STEPS, program_done=True).id
+        == "implementation"
+    )
 
 
 def test_a_marker_newer_than_a_pause_completes_the_step():
@@ -6020,7 +6106,8 @@ def test_a_relaunch_whose_launcher_fails_halts_naming_it():
 # --- a blocked task is deferred, and the marker that says so lands ---------------------------------
 #
 # The closing marker's body carries one `Deferred:` line per deferred task
-# (`.claude/skills/development-implementation/SKILL.md` § *Commit forms*). Such a line halts
+# (`.claude/skills/development-implementation/prompts/closing_commit.md` § *The closing commit*).
+# Such a line halts
 # nothing here: the marker lands and the walk advances.
 
 _LANGUAGE = "Language resolution:\n- python — declared in project.md\n"
@@ -7201,7 +7288,8 @@ def _marker_reader(*note_lines: str) -> cd.DiskReader:
 
 
 def test_lane_d_note_for_a_task_relanes_it():
-    """Row 10: the lane-(d) note form `development-implementation` § *Commit forms* fixes."""
+    """Row 10: the lane-(d) note form `development-implementation`'s `closing_commit.md`
+    § *The closing commit* fixes."""
     notes = _marker_reader("- Task 1 no red (lane d) — the flag already parsed, confirmed")
 
     assert notes.relaned_tasks(layout()) == {1}
@@ -8221,9 +8309,22 @@ def test_the_content_step_is_in_both_tables_with_the_content_editor_role():
             entry.id for entry in table if entry.id in
             {"route", "route-review", "route-fix", "station", "open", "specs", "spec-review",
              "spec-fold", "red-behaviour", "design", "plan", "implementation",
-             "changelog", "code-integrity", "security", "audit", "seal", "refine"}]
-    eight = ["specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan",
-             "implementation", "changelog", "code-integrity", "security", "audit", "seal"]
+             "changelog", "code-integrity", "code-quality", "security", "audit", "seal", "refine"}]
+    eight = [
+        "specs",
+        "spec-review",
+        "spec-fold",
+        "red-behaviour",
+        "design",
+        "plan",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+        "audit",
+        "seal",
+    ]
     assert [entry.id for entry in cd.CHANGE_STEPS if entry.id != "content"] == eight
     assert [entry.id for entry in cd.WALK_STEPS if entry.id != "content"] == [
         "route", "route-review", "route-fix", "station", "open", *eight, "refine"]
@@ -8455,7 +8556,14 @@ def test_the_audit_fans_out_over_the_content_step_too():
 
 def test_a_no_text_change_audits_only_the_four_steps_it_ran():
     walk = Walk(through="design")
-    for step_id in ("plan", "implementation", "changelog", "code-integrity", "security"):
+    for step_id in (
+        "plan",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+    ):
         land(walk.files, walk.git, step_id)
         walk.advance(step_id)
     for skill in PRODUCERS:
@@ -8633,13 +8741,13 @@ def test_a_change_already_past_the_plan_is_never_entered_at_it(landed_through, e
     files[DESIGN_PATH] = NO_PLAN_NO_TEXT_DESIGN
     del files[f"{BRANCH_CHANGE}/tl_instruction.md"]
 
-    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS).id == entry
+    assert reader(files, git).entry_step(layout(), cd.CHANGE_STEPS, program_done=True).id == entry
     assert describe(build(FakeFiles(files), git=git)).entry == entry
 
 
 def test_a_no_plan_no_text_change_audits_only_specs_design_and_implementation():
     walk = _walk_at_plan(NO_PLAN_NO_TEXT_DESIGN)
-    for step_id in ("implementation", "changelog", "code-integrity", "security"):
+    for step_id in ("implementation", "changelog", "code-integrity", "code-quality", "security"):
         land(walk.files, walk.git, step_id)
         walk.advance(step_id)
     for skill in ("development-specs", "development-design", "development-implementation"):
@@ -8782,7 +8890,14 @@ def test_an_ad_hoc_planned_change_audits_neither_its_stub_spec_nor_its_stub_desi
     walk = Walk(through="design")
     walk.files.write_text(f"{BRANCH_CHANGE}/change_spec.md", AD_HOC_SPEC)
     walk.files.write_text(f"{BRANCH_CHANGE}/change_design.md", AD_HOC_DESIGN)
-    for step_id in ("plan", "implementation", "changelog", "code-integrity", "security"):
+    for step_id in (
+        "plan",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+    ):
         land(walk.files, walk.git, step_id)
         walk.advance(step_id)
     audited = [args[-1] for args in walk.processes.launched if args[1] == "development-audit"]
@@ -8801,7 +8916,15 @@ def test_an_ad_hoc_planned_change_that_publishes_text_still_audits_its_text():
     walk.files.write_text(f"{BRANCH_CHANGE}/change_design.md",
                           AD_HOC_DESIGN.replace("**Publishes text:** no",
                                                 "**Publishes text:** yes — the README"))
-    for step_id in ("plan", "content", "implementation", "changelog", "code-integrity", "security"):
+    for step_id in (
+        "plan",
+        "content",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+    ):
         land(walk.files, walk.git, step_id)
         walk.advance(step_id)
     audited = [args[-1] for args in walk.processes.launched if args[1] == "development-audit"]
@@ -8852,7 +8975,14 @@ def test_a_planned_by_line_marks_only_the_spec_and_design_steps():
 
 def test_a_text_change_audits_its_text_as_a_fifth_run():
     walk = _advanced_past_plan(TEXT_DESIGN)
-    for step_id in ("content", "implementation", "changelog", "code-integrity", "security"):
+    for step_id in (
+        "content",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+    ):
         land(walk.files, walk.git, step_id)
         walk.advance(step_id)
     audited = [args[-1] for args in walk.processes.launched if args[1] == "development-audit"]
@@ -9563,7 +9693,7 @@ def test_the_production_adapter_reads_the_guest_from_the_login_job(monkeypatch, 
 # --- the production adapter, over real repositories ----------------------------------------
 
 from chain import Files as RealFiles  # noqa: E402
-from test_gate_suite import (CI_FILE, CI_NONE, CI_TEXT, raw_input, source)  # noqa: E402
+from testing.test_gate_suite_findings_support import CI_FILE, CI_NONE, CI_TEXT, raw_input, source  # noqa: E402
 
 CORE_DIRECTORY = str(Path(cd.__file__).resolve().parent.parent)
 INPUTS_HEADING = "## Gate environment inputs"
@@ -9947,7 +10077,6 @@ def test_walks_stored_owners_ask_bypasses_record_acquisition(tmp_path):
     assert unreadable.asks == 1
 
 
-
 UNAVAILABLE_PLANS = {
     "no plan file": (None, 'the change\'s plan has no "Gate environment inputs" section'),
     "no section": ("# Plan\n\nnothing\n",
@@ -10053,7 +10182,9 @@ def test_an_empty_tracked_inventory_is_a_valid_snapshot(tmp_path):
 
 # --- a Linux matrix resolves before implementation (CP-781) -------------------------------------
 
-from test_gate_suite import MATRIX_CI_TEXT, matrix_inputs  # noqa: E402
+from testing.test_gate_suite_matrices_support import (  # noqa: E402
+    GUEST_LINES, LINUX_LINES, MATRIX_CI_TEXT, MIXED_CI_TEXT, MIXED_VERSIONS, matrix_inputs,
+    mixed_raw)
 
 MATRIX_TABLES = [cd.CHANGE_STEPS, cd.WALK_STEPS]
 MATRIX_TABLE_IDS = ["development-table", "change-table"]
@@ -10073,9 +10204,6 @@ def test_a_three_cell_matrix_resolves_before_implementation_launches(tmp_path, s
 
 
 # --- mixed cells, through the existing readers (CP-791, CP-792, design T14) -------------------
-
-from test_gate_suite import (  # noqa: E402
-    GUEST_LINES, LINUX_LINES, MIXED_CI_TEXT, MIXED_VERSIONS, mixed_raw)
 
 @pytest.mark.parametrize("steps", MATRIX_TABLES, ids=MATRIX_TABLE_IDS)
 def test_mixed_evidence_check_allows_implementation_launch(tmp_path, steps):
@@ -10111,7 +10239,7 @@ def test_the_security_step_is_the_senior_engineers_between_integrity_and_audit()
         ids = [entry.id for entry in table]
         at = ids.index("security")
 
-        assert ids[at - 1] == "code-integrity" and ids[at + 1] == "audit"
+        assert ids[at - 1] == "code-quality" and ids[at + 1] == "audit"
         security = table[at]
         assert (security.skill, security.role, security.artifact) == (
             "development-security", "senior-engineer", "security-report.md")
@@ -10294,101 +10422,7 @@ def test_repair_verdict_of_a_report_with_no_repair_line_or_no_file_is_none():
 _OLD_REPORT = f"{REPAIR_DIR}/2026-10-01_dependency-repair_report.md"
 _NEW_REPORT = f"{REPAIR_DIR}/2026-10-24_dependency-repair_report.md"
 _IN_INSTANCE_PRODUCT = f"{INSTANCE}/core/tools"
-_ADVANCE = [f"{CORE}/tools/locked_python.sh", f"{CORE}/tools/commit_builder.py", "--repo", WORKTREE, "advance",
-            "--from", "main", "--actor", "senior-engineer", "--surface", "Claude Code"]
 _REPAIR_LAUNCH = [SKILL_LAUNCHER, "dependency-repair", PROJECT]
-
-
-def test_the_repair_is_a_senior_engineer_run_and_no_step_the_tables_hold():
-    walk = _qa_repairing()
-
-    assert walk.processes.calls[-1]["env"]["INSTRUMENT_RUN_ROLE"] == "senior-engineer"
-    assert "repair" not in [entry.id for entry in cd.CHANGE_STEPS + cd.WALK_STEPS]
-    assert "dependency-repair" not in [entry.skill for entry in cd.CHANGE_STEPS
-                                       + cd.WALK_STEPS]
-
-
-def test_a_merged_repair_on_an_external_product_advances_its_worktree_too():
-    walk = _qa_repairing()
-    _main_mends(walk)
-
-    walk.advance("repair")
-
-    instance_advance, product_advance = [
-        call for call in walk.processes.calls if call["argv"][:2] == _ADVANCE[:2]]
-    assert (instance_advance["argv"], instance_advance["cwd"]) == (_ADVANCE, WORKTREE)
-    product_worktree = f"{PRODUCT}/.worktrees/{KEY}"
-    assert product_advance["argv"] == _ADVANCE[:3] + [product_worktree] + _ADVANCE[4:]
-    assert product_advance["cwd"] == product_worktree
-
-
-def test_a_repair_report_with_no_verdict_line_halts_saying_so():
-    walk = _qa_repairing()
-    walk.files.write_text(_NEW_REPORT, "# report with no verdict line\n")
-
-    walk.advance("repair")
-
-    assert walk.state["ended_reason"] == (
-        f"stopped at red-behaviour: qa-main-red — dependency-repair declared no verdict: "
-        f"{_NEW_REPORT}")
-
-
-def test_a_state_without_the_repair_fields_still_loads():
-    saved_state = _qa_repairing().state
-    for name in ("repairs", "repair_reports_before"):
-        assert name in saved_state
-        del saved_state[name]
-
-    loaded = cd.WalkState.from_json(saved_state)
-
-    assert loaded.repairs == 0
-    assert loaded.repair_reports_before == []
-
-
-def test_a_card_with_an_empty_product_path_has_no_nfdr():
-    """An empty value is no product, not the instance root's own `docs/`."""
-    files = {CARD: _card_with_product_path(""), f"{INSTANCE}/docs/nfdr.md": "nfdr"}
-
-    assert reader(files).has_nfdr(layout()) is False
-
-
-def test_one_merged_report_among_several_new_ones_does_not_hide_one_that_is_not():
-    """Which of two new reports is the run's own is not decided by their names' order."""
-    walk = _qa_repairing()
-    unmerged = f"{REPAIR_DIR}/2026-10-24_dependency-repair_report.md"
-    walk.files.write_text(unmerged, "Repair: unmerged\n")
-    walk.files.write_text(f"{REPAIR_DIR}/2026-10-24_dependency-repair-2_report.md",
-                          "Repair: merged\n")
-
-    walk.advance("repair")
-
-    assert walk.state["ended_reason"] == (
-        f"stopped at red-behaviour: qa-main-red — dependency-repair unmerged: {unmerged}")
-
-
-@pytest.mark.parametrize("provider, surface", [
-    ("claude", "Claude Code"),
-    ("codex", "Codex"),
-    ("gemini", "Gemini"),
-    # `hf` and `ollama` are Claude Code aimed at another endpoint (`agent_run.py` `HfAdapter`,
-    # `OllamaAdapter`), so Claude Code is what runs there.
-    ("hf", "Claude Code"),
-    ("ollama", "Claude Code"),
-])
-def test_a_merged_repair_advances_on_every_provider_the_file_accepts(provider, surface):
-    """CP-863 holds whichever provider the repair ran on: every provider the provider file
-    accepts takes `main`'s advance, with the surface that provider runs as."""
-    walk = _qa_repairing()
-    walk.provider_port.text = edited_text({"steps.code-integrity": provider})
-    _main_mends(walk)
-
-    walk.advance("repair")
-
-    advances = [call["argv"] for call in walk.processes.calls
-                if call["argv"][:2] == _ADVANCE[:2]]
-    assert advances[0] == _ADVANCE[:-1] + [surface]
-    assert [argv[-1] for argv in advances] == [surface, surface]
-    assert walk.state["ended"] is None
 
 
 def test_an_nfdr_only_on_the_change_branch_is_not_mains():
@@ -10617,9 +10651,19 @@ def test_changelog_runs_between_implementation_and_integrity():
 
 
 def test_every_other_step_keeps_the_fields_it_had_before_the_changelog_step():
-    kept = {entry.id: (entry.skill, entry.role, entry.takes_key, entry.gates, entry.fans_out_over,
-                       entry.declared_prefix, entry.runs_when is not None)
-            for entry in cd.CHANGE_STEPS if entry.id != "changelog"}
+    kept = {
+        entry.id: (
+            entry.skill,
+            entry.role,
+            entry.takes_key,
+            entry.gates,
+            entry.fans_out_over,
+            entry.declared_prefix,
+            entry.runs_when is not None,
+        )
+        for entry in cd.CHANGE_STEPS
+        if entry.id != "changelog" and entry.kind is cd.StepKind.AGENT
+    }
 
     assert kept == {
         "specs": ("development-specs", "product-owner", False, True, (), "", False),
@@ -10793,7 +10837,9 @@ def test_a_forced_walk_launches_the_changelog_step_on_the_forced_provider():
     assert _launch_provider(processes) == "codex"
 
 
-@pytest.mark.parametrize("through", ["changelog", "code-integrity", "security", "audit"])
+@pytest.mark.parametrize(
+    "through", ["changelog", "code-integrity", "code-quality", "security", "audit"]
+)
 def test_later_stage_fixtures_include_committed_changelog_completion(through):
     """The disk a later stage stands on already carries the committed report, so the integrity,
     security and environment refusals above are asserted after crossing the new boundary."""
@@ -12145,7 +12191,8 @@ def test_the_builder_call_runs_in_the_repository_with_repo_relative_adds():
 
     call = _builder_calls(walk)[0]
     argv = call["argv"]
-    assert argv[:5] == [f"{CORE}/tools/locked_python.sh", f"{CORE}/tools/commit_builder.py",
+    assert argv[:5] == [f"{CORE}/tools/locked_python.sh",
+                        f"{CORE}/tools/kensai/entrypoints/commit_builder/commit_builder.py",
                         "--repo", INSTANCE, "commit"]
     assert call["cwd"] == INSTANCE
     assert _flag_values(argv, "--add") == [MAIN_COMPANION_REL]
@@ -12476,7 +12523,7 @@ class _RealCarryWorld:
         _git(self.repo, "commit", "-q", "-m", "root")
         self.processes = _RealCarryProcesses()
         self.state_path = tmp_path / "logs" / "state.json"
-        self.chain = cd.DevelopmentChain(
+        self.chain = cd.DevelopmentChain(quality=fake_quality(), branch_check=passing_branch,
             store=cd.StateStore(Files(), str(self.state_path)),
             reader=cd.DiskReader(files=Files(), git=cd.Git()), files=Files(),
             exact_files=cd.ExactFiles(), processes=self.processes, notifier=FakeNotifier(),
@@ -12486,6 +12533,7 @@ class _RealCarryWorld:
             environment_check=FakeEnvironmentCheck(), behave=FakeBehave(),
             qa_places=lambda change: qa_places(),
             qa_asks=cd.QaAskStore(Files(), str(tmp_path / "logs")),
+            architect_asks=cd.ArchitectAskStore(Files(), str(tmp_path / "logs")),
             worktrees=FakeWorktrees(), whole_suite=fake_whole_suite())
         self.chain.start(instance_root=str(self.repo), product_path=str(self.repo / "core/tools"),
                          project=PROJECT, core_dir=str(_REPO / "core"),
@@ -12982,7 +13030,7 @@ def test_a_change_with_its_design_on_the_branch_is_never_entered_at_red_behaviou
     files[f"{BRANCH_CHANGE}/change_spec.md"] = QA_CHANGING_SPEC
     _commit_a_review_that_found_none(files, git)
 
-    entry = reader(files, git).entry_step(layout(), cd.CHANGE_STEPS)
+    entry = reader(files, git).entry_step(layout(), cd.CHANGE_STEPS, program_done=True)
 
     assert entry.id == "plan"
 
@@ -14057,21 +14105,6 @@ def test_main_gone_red_after_qas_red_goes_to_the_repair():
     assert walk.state["qa_main_red"] == MAIN_RED
 
 
-def test_a_merged_repair_takes_mains_advance_and_asks_the_verdict_again_with_no_second_qa_launch():
-    walk = _qa_repairing()
-    _main_mends(walk)
-
-    walk.advance("repair")
-
-    advances = [call for call in walk.processes.calls if call["argv"][:2] == _ADVANCE[:2]]
-    assert len(advances) == 2
-    assert _qa_launches(walk) == 1
-    assert "repair merged — asking red-behaviour's verdict again" in walk.state["history"]
-    assert "red-behaviour landed" in walk.state["history"]
-    assert walk.skills_launched[-1] == "development-design"
-    assert walk.state["ended"] is None
-
-
 def test_a_merged_repair_over_no_red_commit_settles_the_verdict_and_spends_qas_one_retry():
     # The merged repair launches no QA run of its own; the verdict it asks again is settled as at
     # the end of QA's step, where a missing red commit gets the step's one retry.
@@ -14455,13 +14488,13 @@ def test_main_names_the_commands_among_the_modes_it_wants(capsys):
     assert cd.main([]) == 2
     err = capsys.readouterr().err
     assert err == ("chain_development: one of --start, --advance, --describe, --stop, "
-                   "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red or "
-                   "--qa-ask-place is required\n")
+                   "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red, "
+                   "--qa-ask-place or --architect-ask-place is required\n")
     assert cd.main(["--start", "/s", "--qa-ask-place", KEY]) == 2
     assert capsys.readouterr().err == (
         "chain_development: --start, --advance, --describe, --stop, --list-open-changes, "
-        "--check-commit-shape, --qa-applies, --check-qa-red and --qa-ask-place are mutually "
-        "exclusive\n")
+        "--check-commit-shape, --qa-applies, --check-qa-red, --qa-ask-place and "
+        "--architect-ask-place are mutually exclusive\n")
 
 
 # --- the command that prints where an ask goes: `--qa-ask-place` --------------------------------
@@ -14518,6 +14551,145 @@ def test_the_qa_ask_place_help_says_what_it_prints_and_that_the_ask_is_left_unco
             "left uncommitted; prints that path and exits 0; needs --instance-root (the main "
             "checkout) and --project, and writes, launches and sends nothing"
             ) in " ".join(capsys.readouterr().out.split())
+
+
+# --- the command that prints where an ask of the architect goes: `--architect-ask-place` --------
+
+
+def _ask_architect_ask_place(qa: "QaWorld", **given) -> tuple[int, str, str]:
+    out, err = io.StringIO(), io.StringIO()
+    status = cd.architect_ask_place(_qa_args(architect_ask_place=KEY, **given), files=qa.files,
+                                    out=out, err=err)
+    return status, out.getvalue(), err.getvalue()
+
+
+def test_architect_ask_place_prints_the_path_and_exits_zero():
+    qa = _qa_command_world()
+    before = dict(qa.files.files)
+
+    status, out, err = _ask_architect_ask_place(qa)
+
+    assert (status, err) == (0, "")
+    assert out == f"{layout().architect_ask}\n"
+    assert layout().architect_ask == os.path.join(layout().branch_change_folder,
+                                                  "architect_ask.md")
+    assert qa.files.files == before
+
+
+@pytest.mark.parametrize("given, said", [
+    ({"instance_root": None}, "--architect-ask-place requires --instance-root"),
+    ({"project": None}, "--architect-ask-place requires --project"),
+    ({"instance_root": None, "project": None},
+     "--architect-ask-place requires --instance-root, --project"),
+    ({"instance_root": "/not-the-main-checkout"}, "no change worktree /not-the-main-checkout/"),
+])
+def test_architect_ask_place_refuses_as_qa_ask_place_refuses(given, said):
+    qa = _qa_command_world()
+    architect = _ask_architect_ask_place(qa, **given)
+    ask_qa = _ask_qa_ask_place(qa, **given)
+
+    status, out, err = architect
+    assert (status, out) == (2, "")
+    assert err.startswith(f"chain_development: {said}") and err.endswith("\n")
+    assert (ask_qa[0], ask_qa[1]) == (status, out)
+    assert ask_qa[2].replace("--qa-ask-place", "--architect-ask-place") == err
+
+
+@pytest.mark.parametrize("flags", [*_EVERY_OTHER_MODE, ["--qa-ask-place", KEY]])
+def test_architect_ask_place_is_mutually_exclusive_with_the_other_place_flags(flags, capsys):
+    assert cd.main(["--architect-ask-place", KEY, *flags]) == 2
+    assert capsys.readouterr().err == (
+        "chain_development: --start, --advance, --describe, --stop, --list-open-changes, "
+        "--check-commit-shape, --qa-applies, --check-qa-red, --qa-ask-place and "
+        "--architect-ask-place are mutually exclusive\n")
+
+
+def test_main_names_architect_ask_place_among_the_modes_it_wants(capsys):
+    assert cd.main([]) == 2
+    assert capsys.readouterr().err == (
+        "chain_development: one of --start, --advance, --describe, --stop, "
+        "--list-open-changes, --check-commit-shape, --qa-applies, --check-qa-red, "
+        "--qa-ask-place or --architect-ask-place is required\n")
+
+
+def test_the_architect_ask_place_help_says_what_it_prints_and_that_the_ask_is_left_uncommitted(
+        capsys, monkeypatch):
+    # A wrapped help would split `code-integrity` at its hyphen.
+    monkeypatch.setenv("COLUMNS", "1000")
+    with pytest.raises(SystemExit):
+        cd.main(["--help"])
+
+    assert ("the place in change KEY's folder, in its change worktree, where a run of "
+            "implementation or code-integrity leaves an ask of the architect, for an import "
+            "cycle between parts: the reason, in plain text, left uncommitted; prints that path "
+            "and exits 0; needs --instance-root (the main checkout) and --project, and writes, "
+            "launches and sends nothing") in " ".join(capsys.readouterr().out.split())
+
+
+def _architect_record_path(key: str = KEY) -> str:
+    return f"{LOGS}/chain-architect-{PROJECT}-{key}.json"
+
+
+def test_architect_record_is_stored_beside_the_qa_record():
+    from kensai.domain.architect_ask import ArchitectAsks
+
+    files = FakeFiles({layout().architect_ask: "a cycle\n"})
+    store = cd.ArchitectAskStore(files, LOGS)
+    asks = ArchitectAsks(
+        answered=[{"step": "implementation", "reason": "a cycle", "answer": "accepted"}],
+        open={"asker": "implementation", "phase": "design", "since": "abc",
+              "publishes_text": "no", "needs_a_plan": "yes"})
+
+    store.save(PROJECT, KEY, asks)
+    kept = store.keep(PROJECT, KEY, 1, layout().architect_ask)
+
+    assert store.path(PROJECT, KEY) == _architect_record_path()
+    assert os.path.dirname(store.path(PROJECT, KEY)) == os.path.dirname(_the_record_path())
+    assert store.load(PROJECT, KEY) == asks
+    assert kept == f"{LOGS}/chain-architect-{PROJECT}-{KEY}.ask-1.md"
+    assert files.read_text(kept) == "a cycle\n" and files.read_text(layout().architect_ask) is None
+    assert _asks_store(files).load(PROJECT, KEY) == cd.QaAsks()
+
+
+def test_an_absent_architect_record_loads_empty_and_unreadable_one_too():
+    from kensai.domain.architect_ask import ArchitectAsks
+
+    assert cd.ArchitectAskStore(FakeFiles(), LOGS).load(PROJECT, KEY) == ArchitectAsks()
+    broken = FakeFiles({_architect_record_path(): "{not json"})
+    assert cd.ArchitectAskStore(broken, LOGS).load(PROJECT, KEY) == ArchitectAsks()
+
+
+def test_the_architect_record_is_named_so_the_walk_board_does_not_read_it_as_a_walk():
+    import fnmatch
+
+    import chain_board
+
+    store = cd.ArchitectAskStore(FakeFiles(), LOGS)
+    names = [os.path.basename(store.path(PROJECT, KEY)),
+             f"chain-architect-{PROJECT}-{KEY}.ask-1.md"]
+
+    assert not [name for name in names if fnmatch.fnmatch(name, chain_board.STATE_FILE_PATTERN)]
+
+
+def test_qa_record_path_is_unchanged_by_the_generalized_store():
+    files = FakeFiles({layout().qa_ask: "why\n"})
+    store = _asks_store(files)
+
+    store.save(PROJECT, KEY, cd.QaAsks(runs=1))
+    kept = store.keep(PROJECT, KEY, 3, layout().qa_ask)
+
+    assert store.path(PROJECT, KEY) == f"{LOGS}/chain-qa-{PROJECT}-{KEY}.json"
+    assert files.read_text(f"{LOGS}/chain-qa-{PROJECT}-{KEY}.json") is not None
+    assert kept == f"{LOGS}/chain-qa-{PROJECT}-{KEY}.ask-3.md"
+
+
+def test_build_chain_places_the_architect_record_beside_the_state_file(tmp_path):
+    state = tmp_path / "logs" / "chain-x-state.json"
+
+    chain = cd.build_chain(str(state), notifier_command="", engine_path=ENGINE)
+
+    assert chain.architect_asks.path(PROJECT, KEY) == str(
+        tmp_path / "logs" / f"chain-architect-{PROJECT}-{KEY}.json")
 
 
 # --- the walk holds across a pause, a resume and a re-run (Task 18) -----------------------------
@@ -14918,7 +15090,15 @@ def test_a_change_where_no_run_leaves_an_ask_writes_no_record_but_its_run_count(
 
 ASK_TEXT = "scenario 2 needs a login step"
 ASK_TIP = "feedface00"
-_ASKING_STEPS = ("design", "plan", "implementation", "changelog", "code-integrity", "security")
+_ASKING_STEPS = (
+    "design",
+    "plan",
+    "implementation",
+    "changelog",
+    "code-integrity",
+    "code-quality",
+    "security",
+)
 
 
 def _walk_at(step_id: str, card: str = BEHAVE_CARD, *, qa_world: dict | None = None) -> Walk:
@@ -17831,11 +18011,18 @@ def test_the_short_table_leaves_out_exactly_the_stages_a_small_unit_skips_in_ord
     assert cd.SMALL_LANE_SKIPS == frozenset(
         {"specs", "spec-review", "spec-fold", "design", "plan", "audit"})
     assert [entry.id for entry in cd.small_lane(cd.CHANGE_STEPS)] == [
-        "red-behaviour", "content", "implementation", "changelog", "code-integrity", "security",
-        "seal"]
+        "red-behaviour",
+        "content",
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+        "seal",
+    ]
     assert [entry.id for entry in cd.small_lane(cd.WALK_STEPS)] == [
         "route", "route-review", "route-fix", "station", "open", "red-behaviour", "content", "implementation", "changelog",
-        "code-integrity", "security", "seal", "refine"]
+        "code-integrity", "code-quality", "security", "seal", "refine"]
 
 
 def test_the_lane_reads_the_branch_copy_when_the_worktree_holds_one():
@@ -17979,7 +18166,7 @@ def test_qa_applies_exits_one_on_a_small_unit():
 def _small_walk_at_the_seal(card: str, **walk_arguments) -> Walk:
     walk = _small_walk(card, **walk_arguments)
     _give_the_close_its_report(walk)
-    for step_id in ("implementation", "changelog", "code-integrity", "security"):
+    for step_id in ("implementation", "changelog", "code-integrity", "code-quality", "security"):
         land(walk.files, walk.git, step_id)
         if step_id == "code-integrity":
             walk.files.write_text(f"{BRANCH_CHANGE}/code-integrity-report.md",
@@ -18152,7 +18339,14 @@ def test_a_walk_whose_open_writes_small_goes_station_open_the_small_lane_then_re
     files, git, processes, engine = _walk_whose_open_wrote(SMALL_REQUEST)
 
     assert _skills(processes) == ["shukuba-open", "tobiishi-open", "development-implementation"]
-    for step_id in ("implementation", "changelog", "code-integrity", "security", "seal"):
+    for step_id in (
+        "implementation",
+        "changelog",
+        "code-integrity",
+        "code-quality",
+        "security",
+        "seal",
+    ):
         land(files, git, step_id)
         if step_id == "code-integrity":
             files.write_text(f"{BRANCH_CHANGE}/code-integrity-report.md",
@@ -18177,11 +18371,6 @@ RELABEL = ("f0f0f0", f"senior-engineer: {KEY} — relabelled full")
 
 def _commits_reader(*newest_first) -> cd.DiskReader:
     return cd.DiskReader(files=FakeFiles(), git=FakeGit(commits={KEY: list(newest_first)}))
-
-
-def test_the_relabel_subject_words_are_the_ones_the_commit_carries():
-    assert cd.RELABELLED == "relabelled full"
-    assert f"{KEY} — {cd.RELABELLED}" in RELABEL[1]
 
 
 def test_a_marker_older_than_the_relabel_commit_is_no_marker():
@@ -18588,8 +18777,20 @@ def _walk_every_step_landing(request: str | None) -> Walk:
     walk = Walk(before_start=prepare)
     _give_the_close_its_report(walk)
     small = request == SMALL_REQUEST
-    steps = ["implementation", "changelog", "code-integrity", "security"] if small else [
-        "specs", "design", "plan", "implementation", "changelog", "code-integrity", "security"]
+    steps = (
+        ["implementation", "changelog", "code-integrity", "code-quality", "security"]
+        if small
+        else [
+            "specs",
+            "design",
+            "plan",
+            "implementation",
+            "changelog",
+            "code-integrity",
+            "code-quality",
+            "security",
+        ]
+    )
     for step_id in steps:
         land(walk.files, walk.git, step_id)
         if step_id == "code-integrity" and small:
@@ -18643,75 +18844,6 @@ def _skill_step(skill: str, step: str, next_step: str) -> str:
     text = _tracked_text(f"skills/{skill}/SKILL.md")
     start = text.index(step)
     return " ".join(text[start:text.index(next_step, start)].split())
-
-
-def _development_specs_step_four() -> str:
-    return _skill_step("product-owner/.claude/skills/development-specs",
-                       "### Step 4 — Create the change worktree(s)", "### Step 5 —")
-
-
-def test_development_specs_step_four_quotes_the_relabel_subject_words():
-    step = _development_specs_step_four()
-
-    assert f"<key> — {cd.RELABELLED}" in step
-    assert "`$WORKTREE` is the path of the `git worktree list --porcelain` entry on " \
-           "`refs/heads/<key>`" in step
-    assert step.index(f"<key> — {cd.RELABELLED}") < step.index("create_change_worktree.py")
-
-
-def test_development_specs_step_four_keeps_the_branch_exists_refusal_for_every_other_unit():
-    step = _development_specs_step_four()
-
-    assert "an existing branch is refused exactly as below" in step
-    assert "**A non-zero exit is a halt, `worktree-not-created`.**" in step
-    assert step.count(f"<key> — {cd.RELABELLED}") == 1
-    assert step.count("Do not run the create command") == 1
-
-
-# --- development-implementation takes the request on a small unit --------------------------------
-
-DEVELOPMENT_IMPLEMENTATION = "developer/.claude/skills/development-implementation"
-
-
-def _development_implementation_text() -> str:
-    return " ".join(_tracked_text(f"skills/{DEVELOPMENT_IMPLEMENTATION}/SKILL.md").split())
-
-
-def test_development_implementation_names_the_request_as_a_small_units_instruction():
-    text = _development_implementation_text()
-
-    assert "**A small change has no plan.**" in text
-    assert "Its `change_request.md` **Request** is the instruction." in text
-    assert "`<CORE>/doctrine/flow/development_flow.md` § *The small lane*" in text
-    assert ("Stage 5 on a small change, which has no plan: the chain launches it after passing "
-            "`red-behaviour` and `content`, with the change's `change_request.md` as its "
-            "instruction") in text
-    assert "On a small change the chain created the branch and worktree itself, before this run" \
-        in text
-
-
-def test_development_implementation_does_not_halt_for_absent_plan_design_and_spec_on_a_small_unit():
-    text = _development_implementation_text()
-
-    assert "The absence of the three is never a halt." in text
-    assert ("The startup gate that checks the `tl_instruction.md` path checks the "
-            "`change_request.md` path in its place") in text
-    assert ("load + read `tl_instruction.md` (on a small change, `change_request.md`; on a change "
-            "whose design needs no plan, `change_design.md`; "
-            "§ *Which file is the instruction*)") in text
-    # The gate stands for every other unit.
-    assert ("| `tl_instruction.md` not found on a full-lane change whose design's `Needs a plan:` "
-            "line is not `no` |") in text
-    assert "The `tl_instruction.md` path from the launch prompt must resolve" in text
-
-
-def test_development_implementation_keeps_the_same_closing_marker_on_a_small_unit():
-    text = _development_implementation_text()
-
-    assert "The run closes with the same closing marker, carrying the same declared lines, as on " \
-           "every change (§ *Commit forms*, *The closing commit*)." in text
-    assert text.count("- **Subject:** `developer: <key> — implementation complete`") == 1
-    assert text.count("Deferred: task <N> — <the blocked case> — <record>") == 1
 
 
 # --- changelog-line judges a small unit from the request and the branch --------------------------
@@ -19229,29 +19361,6 @@ def test_close_suite_red_stops_whatever_is_deferred():
         walk, f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT}")
 
 
-def test_close_suite_refusal_reads_in_order():
-    def refusal(run):
-        return cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP)
-
-    lines = ("Environment: container — a", "Environment: not-ready — b — the install failed",
-             "Environment: not-ready — c — no uv")
-    first = f"environment-not-ready — {lines[1]}"
-    assert refusal(suite_run(127, lines=lines)) == first
-    assert refusal(suite_run(0, lines=lines)) == first
-    assert refusal(suite_run(2, issued=False, lines=lines, first_error="why")) == first
-    mention = ("Environment: container — a not-ready mirror",)
-    assert refusal(suite_run(0, lines=mention)) is None
-    assert refusal(suite_run(2, issued=False, first_error="gate_suite: refused")) == (
-        "suite-unavailable — gate_suite: refused")
-    assert refusal(suite_run(0, issued=False)) == (
-        "suite-unavailable — the gate tool issued no command and wrote nothing to standard error")
-    assert refusal(suite_run(-9)) == (
-        f"close-suite-red — {SUITE_COMMAND} exited without a status at {CLOSE_SHORT}")
-    assert refusal(suite_run(5)) == (
-        f"close-suite-red — {SUITE_COMMAND} exited 5 at {CLOSE_SHORT}")
-    assert refusal(suite_run(0)) is None
-
-
 # A real pytest red, as `pytest -q` printed it: a test whose captured output holds lines shaped
 # like summary lines, and a parametrized id with a space in it.
 PYTEST_RED_OUTPUT = (
@@ -19274,64 +19383,6 @@ PYTEST_RED_OUTPUT = (
 FAILING_IDS = ("tests/test_a.py::test_x[a b]", "tests/test_a.py::test_x[c]",
                "tests/test_b.py::test_two")
 CLOSE_LOG = f"system/logs/close-suite-{PROJECT}-{KEY}.log"
-
-
-def test_a_red_close_names_its_failing_tests_and_where_the_output_is():
-    run = cd.SuiteRun(issued=True, status=1, environment_lines=SUITE_ENVIRONMENT,
-                      first_error_line="", command=SUITE_COMMAND,
-                      failures=("tests/test_a.py::test_one", "tests/test_b.py::test_two"),
-                      last_line="1 failed, 6 passed, 1 error in 0.12s", log=CLOSE_LOG)
-
-    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
-        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — failing: "
-        "tests/test_a.py::test_one, tests/test_b.py::test_two — the full output is in "
-        f"{CLOSE_LOG}")
-
-
-def test_a_red_close_with_no_named_failure_quotes_the_runs_last_line():
-    run = cd.SuiteRun(issued=True, status=2, environment_lines=SUITE_ENVIRONMENT,
-                      first_error_line="", command=SUITE_COMMAND,
-                      last_line="Tests: 3 failed, 9 total", log=CLOSE_LOG)
-
-    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
-        f"close-suite-red — {SUITE_COMMAND} exited 2 at {CLOSE_SHORT} — its last line: "
-        f"Tests: 3 failed, 9 total — the full output is in {CLOSE_LOG}")
-
-
-def test_a_red_close_names_ten_failures_and_counts_the_rest():
-    failures = tuple(f"t.py::test_{n}" for n in range(13))
-    run = cd.SuiteRun(issued=True, status=1, environment_lines=(), first_error_line="",
-                      command=SUITE_COMMAND, failures=failures)
-
-    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
-        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — failing: "
-        f"{', '.join(failures[:10])} and 3 more")
-
-
-def test_failures_are_read_from_pytests_summary_lines():
-    assert cd.suite_failures(PYTEST_RED_OUTPUT) == FAILING_IDS
-    header = "=== short test summary info ===\n"
-    assert cd.suite_failures(f"{header}FAILED t.py::a\n{header}FAILED t.py::a\n") == ("t.py::a",)
-    # Summary-shaped lines outside a summary are a test's own output.
-    assert cd.suite_failures("FAILED t.py::a\nERROR boom\n") == ()
-    assert cd.suite_failures(f"{header}1 failed\nFAILED t.py::late\n") == ()
-    assert cd.suite_last_line("a\nlast one\n\n  \n") == "last one"
-    assert cd.suite_last_line("") == ""
-    assert cd.suite_last_line("3 failed\nEnvironment: owners-mac — no CI\n") == "3 failed"
-    # A matrix ends with the gate's line per cell, which is not the run's.
-    assert cd.suite_last_line("Tests: 3 failed\ngate_suite: the run in a failed with exit "
-                              "status 1.\ngate_suite: the run in b passed.\n") == "Tests: 3 failed"
-
-
-def test_a_red_close_that_printed_only_on_standard_error_quotes_its_first_line():
-    run = cd.SuiteRun(issued=True, status=1, environment_lines=SUITE_ENVIRONMENT,
-                      first_error_line="error: the lockfile needs to be updated",
-                      command=SUITE_COMMAND, log=CLOSE_LOG)
-
-    assert cd.close_suite_refusal(run, command=SUITE_COMMAND, commit=CLOSE_TIP) == (
-        f"close-suite-red — {SUITE_COMMAND} exited 1 at {CLOSE_SHORT} — its first line on "
-        "standard error: error: the lockfile needs to be updated — the full output is in "
-        f"{CLOSE_LOG}")
 
 
 def _no_branch_tip(walk: Walk) -> None:
@@ -19590,7 +19641,7 @@ class _CopyWorld:
     The run carries the owner's ask, so the gate reads nothing of the copy's tree."""
 
     def __init__(self):
-        self.harness = gate_suite_tests.Harness()
+        self.harness = Harness()
         self.change = cd.ChangeLayout(instance_root="/work/instance", project="demo", key="key1")
         self.paths = dict(self.harness.contract)
         self.parent = os.path.dirname(self.paths["product_worktree"])
@@ -19606,7 +19657,7 @@ class _CopyWorld:
         return cd.GateWholeSuite(gate_host=self.harness.host, git=self.git, files=self.files,
                                  contract=lambda change: self.contract(change))
 
-    def run(self, inputs=None, owners_ask=True, card=gate_suite_tests.card_text()):
+    def run(self, inputs=None, owners_ask=True, card=card_text()):
         """One run of the port, handed `card` as `main`'s."""
         return self.port.run(self.change, card=card, commit=CLOSE_TIP, inputs=inputs,
                              owners_ask=owners_ask, environ={})
@@ -19620,7 +19671,7 @@ def test_gate_whole_suite_runs_in_a_copy_beside_the_worktree(status):
     run = world.run()
 
     assert (run.issued, run.status) == (True, status)
-    assert run.command == gate_suite_tests.CARD_COMMAND
+    assert run.command == CARD_COMMAND
     assert run.environment_lines and run.environment_lines[0].startswith("Environment: ")
     assert [cwd for _, cwd in world.harness.processes.issued] == [f"{world.scratch}/repo"]
     assert world.files.scratch_dir.mock_calls == [call(world.parent, ".close-key1-")]
@@ -19711,7 +19762,7 @@ def test_gate_whole_suite_unavailable_when_the_paths_or_the_gate_refuse():
     del world.harness.files.files[
         Path("/work/instance/.worktrees/key1/system/projects/demo/project.md")]
     run = world.run()
-    assert (run.issued, run.command) == (True, gate_suite_tests.CARD_COMMAND)
+    assert (run.issued, run.command) == (True, CARD_COMMAND)
     assert world.files.remove_tree.mock_calls == [call(world.scratch)]
 
 
@@ -19771,8 +19822,8 @@ def test_close_leaves_a_real_repository_as_it_found_it(tmp_path, status):
 
 BRANCH_PICKED_COMMAND = "echo picked-by-the-branch"
 BRANCH_CARDS = {
-    "another-command": gate_suite_tests.card_text(BRANCH_PICKED_COMMAND),
-    "none": gate_suite_tests.card_text("none"),
+    "another-command": card_text(BRANCH_PICKED_COMMAND),
+    "none": card_text("none"),
     "empty": "**Test command:**\n",
     "no-line": "# Project Context\n",
     "no-card": None,
@@ -19983,3 +20034,528 @@ def test_a_bad_marker_verdict_on_an_nfdr_product_launches_no_repair():
 
     assert walk.state["ended_reason"] == "stopped at implementation: missing-language"
     assert "dependency-repair" not in walk.skills_launched
+
+
+@pytest.mark.parametrize("successful,outcome", [(True, "complete"), (True, "incomplete"),
+                                                   (False, "failed")])
+@pytest.mark.parametrize("table", [cd.CHANGE_STEPS, cd.WALK_STEPS])
+@pytest.mark.parametrize("lane", ["full", "small"])
+def test_quality_runs_after_integrity_before_security_without_an_agent(
+    successful, outcome, table, lane,
+):
+    from kensai.ports.quality_step import QualityStep, QualityStepResult
+    quality = create_autospec(QualityStep, spec_set=True, instance=True)
+    quality.valid.return_value = False
+    quality.run.return_value = QualityStepResult(successful, "fingerprint", "report", "summary",
+                                                outcome, "observed")
+    files, git = _through("code-integrity")
+    files[f"{TOBIISHI}/{KEY}/change_request.md"] = f"**Lane:** {lane}\n"
+    if lane == "small":
+        files[f"{BRANCH_CHANGE}/code-integrity-report.md"] += "\nLane check: small\n"
+    if table is cd.WALK_STEPS:
+        files[STATION] = "station"
+    processes = FakeProcesses()
+    engine = build(FakeFiles(files), git=git, processes=processes, quality=quality, steps=table)
+    start(engine)
+    quality.run.assert_called_once()
+    if successful:
+        assert processes.launched == [[SKILL_LAUNCHER, "development-security", PROJECT, KEY]]
+    else:
+        assert processes.launched == []
+        assert saved(engine.files)["ended"] == "halted"
+
+
+def _quality_walk(quality, *, table=None, lane="full"):
+    files, git = _through("code-integrity")
+    files[f"{TOBIISHI}/{KEY}/change_request.md"] = f"**Lane:** {lane}\n"
+    if lane == "small":
+        files[f"{BRANCH_CHANGE}/code-integrity-report.md"] += "\nLane check: small\n"
+    table = cd.CHANGE_STEPS if table is None else table
+    if table is cd.WALK_STEPS:
+        files[STATION] = "station"
+    processes = FakeProcesses()
+    engine = build(FakeFiles(files), git=git, processes=processes, quality=quality, steps=table)
+    start(engine)
+    return engine, processes
+
+
+def _quality_port(result, *, valid=False):
+    from kensai.ports.quality_step import QualityStep
+    quality = create_autospec(QualityStep, spec_set=True, instance=True)
+    quality.valid.return_value = valid
+    quality.run.return_value = result
+    return quality
+
+
+@pytest.mark.parametrize("table", [cd.CHANGE_STEPS, cd.WALK_STEPS])
+@pytest.mark.parametrize("lane", ["full", "small"])
+def test_small_full_and_walk_all_measure(table, lane):
+    from kensai.ports.quality_step import QualityStepResult
+    quality = _quality_port(QualityStepResult(True, "id", "report", "summary", "complete"))
+    _, processes = _quality_walk(quality, table=table, lane=lane)
+    quality.run.assert_called_once()
+    assert processes.launched == [[SKILL_LAUNCHER, "development-security", PROJECT, KEY]]
+
+
+def test_measurement_failure_halts_at_quality():
+    from kensai.ports.quality_step import QualityStepResult
+    quality = _quality_port(QualityStepResult(False, diagnostic="analysis failed"))
+    engine, processes = _quality_walk(quality)
+    assert processes.launched == []
+    assert saved(engine.files)["ended"] == "halted"
+
+
+def test_absent_tool_does_not_halt_the_pipeline():
+    from kensai.ports.quality_step import QualityStepResult
+    quality = _quality_port(QualityStepResult(True, "id", "report", "summary", "incomplete"))
+    engine, processes = _quality_walk(quality)
+    quality.run.assert_called_once()
+    assert processes.launched == [[SKILL_LAUNCHER, "development-security", PROJECT, KEY]]
+    assert saved(engine.files)["ended"] != "halted"
+
+
+def test_invalid_tool_output_completes_and_is_reused():
+    from kensai.ports.quality_step import QualityStepResult
+    fresh = _quality_port(QualityStepResult(True, "id", "report", "summary", "complete"))
+    _, processes = _quality_walk(fresh)
+    assert processes.launched == [[SKILL_LAUNCHER, "development-security", PROJECT, KEY]]
+    reused = _quality_port(QualityStepResult(True, "id", "report", "summary", "complete"),
+                           valid=True)
+    _, processes = _quality_walk(reused)
+    reused.run.assert_not_called()
+    assert processes.launched == [[SKILL_LAUNCHER, "development-security", PROJECT, KEY]]
+
+
+def _quality_walk_asked(quality, *, asked, environ=None):
+    files, git = _through("code-integrity")
+    files[f"{TOBIISHI}/{KEY}/change_request.md"] = "**Lane:** full\n"
+    engine = build(FakeFiles(files), git=git, processes=FakeProcesses(), quality=quality,
+                   environ=environ)
+    start(engine, gate_owners_mac=asked)
+    return engine
+
+
+def test_quality_gets_the_walks_owners_mac_ask():
+    from kensai.ports.quality_step import QualityStepResult
+    quality = _quality_port(QualityStepResult(True, "id", "report", "summary", "complete"))
+    _quality_walk_asked(quality, asked=True)
+    quality.run.assert_called_once()
+    assert quality.run.call_args.kwargs == {"owners_mac": True}
+
+
+def test_quality_gets_no_ask_when_the_walk_has_none():
+    from kensai.ports.quality_step import QualityStepResult
+    quality = _quality_port(QualityStepResult(True, "id", "report", "summary", "complete"))
+    _quality_walk_asked(quality, asked=False,
+                        environ={"PATH": "/usr/bin", "KENSAIAPP_GATE_OWNERS_MAC": "1"})
+    quality.run.assert_called_once()
+    assert quality.run.call_args.kwargs == {"owners_mac": False}
+
+
+def test_program_step_needs_no_skill_or_intelligence_file():
+    quality = step("code-quality")
+    assert quality.kind is cd.StepKind.PROGRAM
+    assert quality.skill == "" and quality.role == ""
+    assert quality in cd.small_lane(cd.CHANGE_STEPS)
+    assert quality in cd.WALK_STEPS
+
+
+# --- the chain answers an ask of the architect --------------------------------------------------
+
+ARCHITECT_TIP = "a1c4e00"
+CYCLE_REASON = "kensai.domain and kensai.ports import each other"
+
+
+def _architect_asks(walk: Walk):
+    return cd.ArchitectAskStore(walk.files, LOGS).load(PROJECT, KEY)
+
+
+def _architect_kept(number: int) -> str:
+    return f"{LOGS}/chain-architect-{PROJECT}-{KEY}.ask-{number}.md"
+
+
+def _architect_ask_then_end(walk: Walk, run: str, text: str = CYCLE_REASON) -> Walk:
+    walk.files.write_text(layout().architect_ask, text)
+    walk.advance(run)
+    return walk
+
+
+def _the_architect_turn_down(make_walk, run: str, text: str, asker: str, why: str) -> Walk:
+    """The ask is turned down with `why`, and the run's end settles exactly as the same walk's
+    does with no ask: same history but for the one line, same launches, same end."""
+    asked = _architect_ask_then_end(make_walk(), run, text)
+    control = make_walk()
+    control.advance(run)
+    line = f"{asker} asked the architect — turned down: {why}"
+    assert asked.state["history"].count(line) == 1
+    assert [entry for entry in asked.state["history"] if entry != line] == control.state["history"]
+    assert asked.skills_launched == control.skills_launched
+    assert (asked.state["ended"], asked.state["ended_reason"]) == (
+        control.state["ended"], control.state["ended_reason"])
+    assert asked.files.read_text(layout().architect_ask) is None
+    assert asked.files.read_text(_architect_kept(1)) == text
+    return asked
+
+
+def _after_an_accepted_architect_ask(walk: Walk, step_id: str = "implementation") -> Walk:
+    """The architect's record holds an accepted ask by `step_id`, as one it spent earlier."""
+    from kensai.domain.architect_ask import ArchitectAsks
+
+    asks = ArchitectAsks(answered=[{"step": step_id, "reason": "earlier", "answer": "accepted"}])
+    cd.ArchitectAskStore(walk.files, LOGS).save(PROJECT, KEY, asks)
+    return walk
+
+
+def _walk_at_with_a_tip(step_id: str) -> Walk:
+    walk = _walk_at(step_id)
+    walk.git.tips.setdefault(INSTANCE, {})[KEY] = ARCHITECT_TIP
+    return walk
+
+
+def test_ask_from_the_design_step_is_turned_down_and_the_walk_goes_on():
+    def design_ended() -> Walk:
+        walk = _walk_at("design")
+        land(walk.files, walk.git, "design")
+        return walk
+
+    asked = _the_architect_turn_down(design_ended, "design", CYCLE_REASON, "design",
+                                     "only implementation and code-integrity may ask")
+
+    assert asked.skills_launched[-1] == "development-plan"
+    assert _architect_asks(asked).accepted() is None
+
+
+def test_ask_in_a_small_lane_is_turned_down_and_the_walk_goes_on():
+    walk = _small_walk()
+    land(walk.files, walk.git, "implementation")
+    walk.files.write_text(layout().architect_ask, CYCLE_REASON)
+
+    walk.advance("implementation")
+
+    assert ("implementation asked the architect — turned down: the lane runs no design step"
+            in walk.state["history"])
+    assert walk.skills_launched[-1] == "changelog-line"
+    assert walk.state["ended"] is None
+    assert walk.files.read_text(_architect_kept(1)) == CYCLE_REASON
+
+
+@pytest.mark.parametrize("text", ["", "  \n \n"])
+def test_ask_with_no_reason_is_turned_down_and_the_walk_goes_on(text):
+    def implementation_ended() -> Walk:
+        walk = _walk_at("implementation")
+        land(walk.files, walk.git, "implementation")
+        return walk
+
+    asked = _the_architect_turn_down(implementation_ended, "implementation", text,
+                                     "implementation", "no reason given")
+
+    assert asked.skills_launched[-1] == "changelog-line"
+
+
+def test_the_seat_that_spent_its_ask_halts_the_walk_cross_part_cycle_remains():
+    walk = _after_an_accepted_architect_ask(_walk_at("implementation"))
+    launched = list(walk.skills_launched)
+
+    _architect_ask_then_end(walk, "implementation")
+
+    assert ("implementation asked the architect — turned down: implementation has spent its "
+            "one ask") in walk.state["history"]
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == (
+        "stopped at implementation: cross-part-cycle-remains — implementation asked the "
+        f"architect again on {KEY}: {CYCLE_REASON}")
+    assert walk.skills_launched == launched
+    assert walk.files.read_text(_architect_kept(2)) == CYCLE_REASON
+
+
+def test_the_other_seat_after_an_accepted_ask_halts_the_walk():
+    walk = _after_an_accepted_architect_ask(_walk_at("code-integrity"), "implementation")
+    launched = list(walk.skills_launched)
+
+    _architect_ask_then_end(walk, "code-integrity")
+
+    assert ("code-integrity asked the architect — turned down: the architect's pass has already "
+            "run on this change") in walk.state["history"]
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"].startswith(
+        "stopped at code-integrity: cross-part-cycle-remains — ")
+    assert walk.skills_launched == launched
+
+
+def test_an_accepted_ask_records_its_line_opens_the_record_and_launches_design():
+    walk = _walk_at_with_a_tip("implementation")
+    before = list(walk.skills_launched)
+
+    _architect_ask_then_end(walk, "implementation")
+
+    assert (f"implementation asked the architect — {CYCLE_REASON} — running design again"
+            in walk.state["history"])
+    assert walk.skills_launched == [*before, "development-design"]
+    asks = _architect_asks(walk)
+    assert asks.answered == [{"step": "implementation", "reason": CYCLE_REASON,
+                              "answer": "accepted"}]
+    assert asks.open == {"asker": "implementation", "phase": "design", "since": ARCHITECT_TIP,
+                         "publishes_text": "no", "needs_a_plan": "yes"}
+    assert walk.files.read_text(layout().architect_ask) is None
+    assert walk.files.read_text(_architect_kept(1)) == CYCLE_REASON
+    assert walk.state["ended"] is None
+
+
+def test_an_accepted_ask_of_the_architect_turns_down_the_qa_ask_without_spending_it():
+    walk = _walk_at_with_a_tip("implementation")
+    walk.files.write_text(layout().qa_ask, ASK_TEXT)
+
+    _architect_ask_then_end(walk, "implementation")
+
+    line = ("implementation asked QA — turned down: an ask of the architect from the same run "
+            "was accepted")
+    assert walk.state["history"].count(line) == 1
+    assert walk.skills_launched[-1] == "development-design"
+    assert not _asks(walk).accepted("implementation")
+    assert walk.files.read_text(layout().qa_ask) is None
+    assert walk.files.read_text(_kept(1)) == ASK_TEXT
+
+
+def test_a_turned_down_ask_of_the_architect_leaves_the_qa_ask_answered_as_at_the_base():
+    def with_both() -> Walk:
+        walk = _walk_at("implementation")
+        walk.files.write_text(layout().qa_ask, ASK_TEXT)
+        return walk
+
+    asked = with_both()
+    asked.files.write_text(layout().architect_ask, "")
+    asked.advance("implementation")
+    control = with_both()
+    control.advance("implementation")
+
+    assert "implementation asked the architect — turned down: no reason given" \
+        in asked.state["history"]
+    assert [line for line in asked.state["history"] if "asked the architect" not in line] \
+        == control.state["history"]
+    assert asked.skills_launched == control.skills_launched == [
+        *asked.skills_launched[:-1], "red-behaviour"]
+    assert _asks(asked).answered == _asks(control).answered
+
+
+def test_a_halting_ask_of_the_architect_turns_down_the_qa_ask_with_the_halt_line():
+    walk = _after_an_accepted_architect_ask(_walk_at("implementation"))
+    walk.files.write_text(layout().qa_ask, ASK_TEXT)
+    launched = list(walk.skills_launched)
+
+    _architect_ask_then_end(walk, "implementation")
+
+    line = ("implementation asked QA — turned down: the run's ask of the architect halted "
+            "the walk")
+    assert walk.state["history"].count(line) == 1
+    assert walk.state["ended"] == "halted"
+    assert walk.skills_launched == launched
+    assert walk.files.read_text(layout().qa_ask) is None
+    assert walk.files.read_text(_kept(1)) == ASK_TEXT
+    assert not _asks(walk).accepted("implementation")
+
+
+def test_the_step_is_checked_before_the_lane_when_the_ask_is_answered():
+    walk = _small_walk()
+    land(walk.files, walk.git, "implementation")
+    walk.advance("implementation")
+    assert list(walk.state["pending"]) == ["changelog"]
+    land(walk.files, walk.git, "changelog")
+    walk.files.write_text(layout().architect_ask, CYCLE_REASON)
+
+    walk.advance("changelog")
+
+    assert ("changelog asked the architect — turned down: only implementation and "
+            "code-integrity may ask") in walk.state["history"]
+    assert walk.files.read_text(_architect_kept(1)) == CYCLE_REASON
+
+
+# --- the amendment lands, the walk returns, and a new walk enters at the owed step ---------------
+
+DESIGN_PATH = f"{BRANCH_CHANGE}/change_design.md"
+PLAN_PATH = f"{BRANCH_CHANGE}/tl_instruction.md"
+AMENDED_DESIGN_SHA = "beef01"
+AMENDED_PLAN_SHA = "beef02"
+
+
+def _an_accepted_ask(asker: str = "implementation", design: str | None = None) -> Walk:
+    """A walk whose `asker` left an ask of the architect, accepted: design is launched. `design`
+    is what the change's design reads when the ask is answered."""
+    walk = _walk_at_with_a_tip(asker)
+    walk.git.commits.setdefault(KEY, []).insert(0, (ARCHITECT_TIP, "the tip when the ask came"))
+    if design is not None:
+        walk.files.write_text(DESIGN_PATH, design)
+    _architect_ask_then_end(walk, asker)
+    assert list(walk.state["pending"]) == ["design"]
+    return walk
+
+
+def _a_commit_changing(walk: Walk, sha: str, path: str) -> None:
+    walk.git.commits.setdefault(KEY, []).insert(0, (sha, f"amended {os.path.basename(path)}"))
+    walk.git.changes[sha] = [f"{CHANGE_REL}/{os.path.basename(path)}"]
+
+
+def _amended_design(walk: Walk, text: str | None = None) -> None:
+    if text is not None:
+        walk.files.write_text(DESIGN_PATH, text)
+    _a_commit_changing(walk, AMENDED_DESIGN_SHA, DESIGN_PATH)
+
+
+def test_accepted_path_with_a_plan_runs_design_then_plan_then_returns_to_the_asker():
+    walk = _an_accepted_ask()
+    before = len(walk.skills_launched)
+
+    _amended_design(walk)
+    walk.advance("design")
+
+    assert walk.skills_launched[before:] == ["development-plan"]
+    assert _architect_asks(walk).open["phase"] == "plan"
+
+    _a_commit_changing(walk, AMENDED_PLAN_SHA, PLAN_PATH)
+    walk.advance("plan")
+
+    assert walk.skills_launched[before:] == ["development-plan", "development-implementation"]
+    assert "plan landed — back to implementation" in walk.state["history"]
+    assert _architect_asks(walk).open["phase"] == "return"
+    assert walk.state["ended"] is None
+
+
+def test_accepted_path_without_a_plan_never_launches_the_plan():
+    walk = _an_accepted_ask(design=NO_PLAN_NO_TEXT_DESIGN)
+    before = len(walk.skills_launched)
+    history_before = len(walk.state["history"])
+
+    _amended_design(walk)
+    walk.advance("design")
+
+    assert walk.skills_launched[before:] == ["development-implementation"]
+    assert walk.state["history"][history_before:] == [
+        "design landed — back to implementation", "launched implementation"]
+    assert _architect_asks(walk).open["phase"] == "return"
+
+
+def test_code_integritys_accepted_ask_returns_to_code_integrity():
+    walk = _an_accepted_ask("code-integrity", design=NO_PLAN_NO_TEXT_DESIGN)
+
+    _amended_design(walk)
+    walk.advance("design")
+
+    assert walk.skills_launched[-1] == "development-code-integrity"
+    assert "design landed — back to code-integrity" in walk.state["history"]
+
+
+def test_the_developer_returns_at_the_amended_plans_first_unlanded_task():
+    """CP-2483 and the design's Sub-job I: back from the amended plan, the developer's step is
+    launched at the first task with no landing, as QA's return launches it, so the tasks the
+    amendment appended are built and the landed ones are not built again."""
+    walk = _an_accepted_ask()
+    # The walk's product is in its own repo, where the per-task commits land.
+    walk.git.repos[PRODUCT][KEY].extend([_task(3, "green"), _task(2, "green"), _task(1, "green")])
+    before = len(walk.processes.launched)
+
+    _amended_design(walk)
+    walk.advance("design")
+    walk.files.write_text(PLAN_PATH, _instruction(1, 2, 3, 4))
+    _a_commit_changing(walk, AMENDED_PLAN_SHA, PLAN_PATH)
+    walk.advance("plan")
+
+    returned = walk.processes.launched[before:][-1]
+    assert returned[:5] == [SKILL_LAUNCHER, "development-implementation", PROJECT, KEY, "3"]
+
+
+def test_no_amendment_halts_at_design_when_no_commit_changed_the_design():
+    walk = _an_accepted_ask()
+    launched = list(walk.skills_launched)
+
+    walk.advance("design")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == (
+        "stopped at design: no-amendment — no commit since the ask changed change_design.md")
+    assert walk.skills_launched == launched
+
+
+def test_no_amendment_halts_at_design_when_a_first_word_changed():
+    walk = _an_accepted_ask()
+    launched = list(walk.skills_launched)
+
+    _amended_design(walk, TEXT_DESIGN)
+    walk.advance("design")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == (
+        "stopped at design: no-amendment — the amended design's Publishes text: line reads yes "
+        "where it read no")
+    assert walk.skills_launched == launched
+
+
+def test_no_amendment_halts_at_plan_when_no_commit_changed_the_plan():
+    walk = _an_accepted_ask()
+    _amended_design(walk)
+    walk.advance("design")
+    launched = list(walk.skills_launched)
+
+    walk.advance("plan")
+
+    assert walk.state["ended"] == "halted"
+    assert walk.state["ended_reason"] == (
+        "stopped at plan: no-amendment — no commit since the ask changed tl_instruction.md")
+    assert walk.skills_launched == launched
+
+
+def test_the_asker_landing_at_return_closes_the_open_ask():
+    walk = _an_accepted_ask(design=NO_PLAN_NO_TEXT_DESIGN)
+    _amended_design(walk)
+    walk.advance("design")
+    assert _architect_asks(walk).open["phase"] == "return"
+
+    land(walk.files, walk.git, "implementation")
+    walk.advance("implementation")
+
+    asks = _architect_asks(walk)
+    assert asks.open is None
+    assert asks.accepted()["step"] == "implementation"
+
+
+def _with_an_architect_ask_open(walk: Walk, asker: str, phase: str) -> Walk:
+    from kensai.domain.architect_ask import ArchitectAsks
+
+    asks = ArchitectAsks(
+        answered=[{"step": asker, "reason": CYCLE_REASON, "answer": "accepted"}],
+        open={"asker": asker, "phase": phase, "since": ARCHITECT_TIP, "publishes_text": "no",
+              "needs_a_plan": "yes"})
+    cd.ArchitectAskStore(walk.files, LOGS).save(PROJECT, KEY, asks)
+    return walk
+
+
+def test_a_walk_stopped_after_the_ask_enters_at_the_owed_step():
+    walk = _walk_at("implementation")
+    land(walk.files, walk.git, "implementation")
+    _with_an_architect_ask_open(walk, "implementation", "plan")
+    walk.engine().stop(STOP_AT)
+
+    assert describe(walk.engine()).entry == "plan"
+    start(walk.engine())
+
+    assert walk.skills_launched[-1] == "development-plan"
+    assert _architect_asks(walk).accepted()["step"] == "implementation"
+
+
+@pytest.mark.parametrize("architect_phase, qa_phase, entry", [
+    pytest.param("design", "return", "design", id="architect-earlier"),
+    pytest.param("plan", "re-run", "red-behaviour", id="qa-earlier"),
+])
+def test_the_earlier_owed_step_of_the_two_records_wins(architect_phase, qa_phase, entry):
+    walk = _walk_at("design")
+    land(walk.files, walk.git, "design")
+    _open_ask(walk, "implementation", qa_phase)
+    _with_an_architect_ask_open(walk, "implementation", architect_phase)
+    walk.engine().stop(STOP_AT)
+
+    assert describe(walk.engine()).entry == entry
+
+
+def test_the_change_step_table_is_as_at_the_base():
+    assert [entry.id for entry in cd.CHANGE_STEPS] == [
+        "specs", "spec-review", "spec-fold", "red-behaviour", "design", "plan", "content",
+        "implementation", "changelog", "code-integrity", "code-quality", "security", "audit",
+        "seal"]

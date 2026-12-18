@@ -1,5 +1,5 @@
 ---
-version: "2.7.0"
+version: "2.8.0"
 ---
 <!-- The version above is template-file metadata; it is not copied into the instantiated document. -->
 
@@ -130,12 +130,12 @@ here and nowhere else.>
 
 ## 2. Security
 
-<Trust boundaries, secrets handling, input validation, supply chain — everything about resisting an
-attacker that is not about *who someone is*, which is § 3's. From SRS § 4.3 and the SDD § 4
-data-protection conditions. Name the trust boundaries first — an obligation that names no boundary
-protects nothing in particular. The threat classes follow the product's artifact class and are not
-assumed: for skills, prompts and launchers they are the agent ones — injection via read content,
-exfiltration, excessive agency — not the web list.>
+<Secrets handling, input validation, supply chain — everything about resisting an attacker that is
+not about *who someone is*, which is § 3's. From SRS § 4.3 and the SDD § 4 data-protection
+conditions. The product's trust boundaries and threat classes live in its `docs/threats.md`, which
+the line below points at; this section does not copy them.>
+
+**Threats file:** The product's trust boundaries and threat classes are kept in `docs/threats.md`, which its security review reads.
 
 - **QC-<n>:** <obligation> — *verified by:* <check | gate> *(traces to: …)*
 - **Advisory exception record:** <path where an exception for a dependency advisory the product does not reach is kept — read by the dependency audit — with the window an entry stands under (days from the advisory's publication, by severity) and how one is renewed. With no line here, `development-security` writes `checks/deps/advisory_exceptions.toml`.>

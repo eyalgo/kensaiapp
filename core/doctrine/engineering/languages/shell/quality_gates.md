@@ -1,5 +1,5 @@
 ---
-version: "1.1.4"
+version: "1.9.1"
 ---
 
 # Shell — quality gates
@@ -14,8 +14,9 @@ apply is not here — it is in `conventions.md`, per `languages/README.md` § Th
 | Parse | `bash -n <path>` | exit status 0 |
 | Suite | the run command in `testing.md` | exit status 0 |
 
-Both ship with the machine and need no installed package — which is why these two are the gates and a
-linter and a formatter are not (§ What is not installed).
+Both ship with the machine and need no installed package — which is why these two are the gates.
+ShellCheck, which is installed, and ShellMetrics, which ships with the `code-quality` step, measure and
+report but gate nothing (§ Measured, not gated).
 
 **Parse.** `bash -n` reads the script and executes nothing. Measured 2026-08-23 against all twenty
 tracked bash files, it reported nothing and exited 0 for every one. Two things about it are worth
@@ -38,7 +39,7 @@ program or a variable that is never set. The suite carries that weight.
 launcher retired 2026-09-18) records
 "`bash -n core/launchers/ad-hoc-flow/launcher.sh` → exit 0" and says plainly it reached for the command
 "because the two packets made the shape of the question obvious, not because anything named it". And
-`core/tools/test_language_packets.py` runs each of the family's own audit commands through
+`core/tools/tests/architecture/test_language_packets.py` runs each of the family's own audit commands through
 `subprocess.run(["bash", "-n"], …)` to prove each is recoverable as one command. This file is what
 names it.
 
@@ -51,50 +52,43 @@ applies to those suites unchanged because it is the same runner. A product's she
 `tests/run.sh`, which exits `1` when the folder it is given holds no test (`testing.md` § *A product's
 shell has a unit tier of its own*).
 
-## What is not installed
+## Measured, not gated — ShellCheck and ShellMetrics
 
-**No linter and no formatter runs over shell here, and none is configured anywhere.** `command -v
-shellcheck` exited 1 on 2026-08-23 and `command -v shfmt` did the same. No `.shellcheckrc`, `.editorconfig`
-or `shfmt` configuration is tracked — `git ls-files` matching those names returned nothing — and a
-repo-wide search for `shellcheck`, `shfmt`, `bashate` and `bats` outside the shell files themselves
-returns only prose about the absence, one archived plan, and the test named below.
+The `code-quality` program step (`flow/development_flow.md` § Stage 7q) runs two tools over every Shell
+file the product's `code-quality.json` selects. Neither is a gate. No threshold turns a ShellCheck finding or a ShellMetrics number into a failed build. The command, the report schema and each counting definition belong to
+`core/tools/kensai/entrypoints/code_quality.py` and `core/tools/kensai/domain/code_quality/`, and this
+page does not restate them.
 
-That follows from the dependency position in `toolchain.md`, not from an oversight: this house installs
-nothing for shell.
+| Tool | Version | What it reports |
+|---|---|---|
+| ShellCheck | 0.12.0 | diagnostics, each with its rule, severity and location |
+| ShellMetrics | 0.5.0 with a local quoted-data correction | per-function logical length and structural cyclomatic complexity, with locations |
 
-**So every rule in `conventions.md` is reader-applied.** None of them is a gate, and a change that
-breaks one fails no command. That is the cut `languages/README.md` draws, at its sharpest: with two
-gates this narrow, almost all of this packet's practice is convention.
+Shell source (`.sh`) is also measured for per-file size by scc 4.1.0 and for duplication by jscpd 5.4.3 at
+its own default detection settings (exact clones of at least 5 lines and 50 tokens), which needs Node 18 or
+later. A file whose jscpd output its checks reject is reported for duplication as not measured because the
+tool output is invalid, at information level, and never fails the step. Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production Shell file over its file budget, or a Shell test file over its test file budget (`conventions.md` § *File and function budget*), fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A Shell file over its budget that the change did not touch is listed without failing, and so is every Shell file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that touches a production Shell file or a Shell test file over its budget and does not leave it with fewer counted lines than at its base (`<CORE>/doctrine/engineering/languages/developer_standards.md` § *One job, within a budget*).
 
-## The one open decision — ShellCheck
+**A ShellCheck diagnostic is a finding.** It is reported and fails nothing. A ShellCheck run that cannot
+analyze its input is a failure of the step: a usage, read or parse error, a nonzero exit other than the
+one that means findings, or output that is not the pinned JSON. The two cases are told apart by the
+tool's own exit contract, never by whether the output is empty.
 
-**Whether ShellCheck becomes a gate here is the owner's to answer, and it is open** — a tool nobody
-has installed is a decision, not a lookup. This file states what the house does today and settles
-nothing.
+**ShellMetrics counts structure, and its definition is not another collector's.** Its cyclomatic
+complexity omits the short-circuit `&&` and `||`, so a boolean chain counts 1. The step first parses
+each file with the exact pinned parser shell, since ShellMetrics exits 0 with a message on stderr for
+invalid syntax, and a syntax failure stops the run before ShellMetrics is called. The proven profiles
+are Bash 3.2.57 on macOS, Bash 5.2.21 in the generated CI image, and Bash 5.2.21 for arm64 in an
+Ubuntu 24.04 container on an arm64 Mac; the manifest picks the one for the system and processor. A shell that is found but is not
+the configured profile fails the step, and the step never falls back to whichever bash is on `PATH`.
+Stderr from ShellMetrics or a partial row fails the step.
 
-**What makes it a live question rather than a hypothetical one: the corpus is already annotated for a
-tool nobody runs.** Every file that `source`s another shell file carries a `# shellcheck source=`
-directive above the `source` line — seventeen of the twenty, and the three without it are the three
-that source nothing (`core/tools/detach_watcher.sh`, which is the library being sourced, and the two
-git hooks). In all 22 sourcing `core/launchers/*/launcher.sh` the directive is
-`# shellcheck source=/dev/null`: since a launcher's `<CORE>` is resolved at runtime (`CORE_DIR`, a
-prefix strip from the launcher's own location, not a fixed relative path), no static relative path can
-name where the sourced file actually sits, and `/dev/null` is shellcheck's own documented answer for
-exactly that case. The three flat `core/tools/launch-*.sh` still name a relative path, and correctly
-so — they sit beside the file they source. One suite pinned the
-annotation as a contract: `core/launchers/ad-hoc-flow/test_ad_hoc_flow.py` (at `a01eb180`, retired
-2026-09-18) asserted
-`src.count("# shellcheck source=/dev/null") == 2`, and its own docstring gave the reason the count
-matters — a directive that stopped matching the line below it would be exactly as broken as a wrong
-walk, which counting (rather than merely checking presence) still catches.
+**An analyzer that is not installed fails the step.** The measurements it would have made are reported as not measured because the tool is not installed, and every tool `toolchain.md` § Measuring shell lists is required. ShellMetrics is the one that is not installed on a machine: it ships with the step, and a ShellMetrics on `PATH` is never run. The one exception is a walk run with `--gate-owners-mac`, where the step reports what is not measured and does not fail. Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production Shell file whose size was not measured fails the step too, with the same exception.
 
-Two candidate resolutions, neither taken here:
+A file whose ShellMetrics rows name a function the file does not hold is reported, not failed. The step marks that file's function measurement as not measured because the tool output is invalid, at information level, and uses none of its rows.
 
-- **Adopt it**, install it, and this file gains a third gate with its exact invocation — at which point
-  the seventeen directives start being read, and whatever ShellCheck says about the corpus becomes a
-  finding list somebody owns.
-- **Decline it**, and the seventeen directives are documentation for a reader rather than input to a
-  tool — which is what they are today, and worth saying so where a reader meets them.
-
-Writing a gate for an uninstalled tool would be the worse third option: it would state a check that
-fails the moment anyone runs it.
+**What is not installed is the formatter.** No `shfmt` configuration is tracked and none runs. The
+`# shellcheck source=` directives above every `source` line, which a reader once had to take on
+trust, are now read by ShellCheck: `/dev/null` for the launchers, whose `<CORE>` is resolved at
+runtime, and a relative path for the flat `core/tools/launch-*.sh`, which sit beside the file they
+source. Every rule in `conventions.md` except the two file budgets, a production file's and a test file's, remains reader-applied. Either budget fails a build through the `code-quality` step where the product's `code-quality.json` sets `"size_budget": "fail"` and the change left the file over it with no fewer counted lines than at the change's base, and refuses a commit through the size guard whatever the setting reads (§ *Measured, not gated — ShellCheck and ShellMetrics*).

@@ -6,12 +6,15 @@ of them does. The journey's files and the change walk's state file are read from
 A skill's launcher.md is read from the disk, found through `skill_path.py`, and a served skill's
 files are read from its folder as bytes, any `__pycache__` folder left out. A program is run as a
 subprocess, with its two streams kept in temporary files so that the call waits for nothing the
-program leaves running. `server.py` builds the adapters here and hands each to the module that
+program leaves running. The item grammar's reading of a seed's text is had by running a program
+that holds the grammar, with the text on its standard input, and reading the JSON it writes.
+`server.py` builds the adapters here and hands each to the module that
 needs it.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import stat
 import subprocess
@@ -20,19 +23,25 @@ from pathlib import Path
 from typing import BinaryIO
 
 import skill_path
-from kensai_mcp.domain.journey.launcher_call import LauncherEnding
+from kensai_mcp.domain.journey.launcher_call import LauncherEnding, LauncherProcess
+from kensai_mcp.domain.journey.seed_item_reading import (
+    ItemTick,
+    SeedItemReading,
+    SeedItems,
+    SeedItemsUnreadable,
+)
 from kensai_mcp.ports.journey import (
     ChangeStateFiles,
     InstanceRootMarks,
     JourneyFiles,
     LauncherDeclarations,
-    LauncherProcess,
     SkillFiles,
 )
 
 _AGENTS_FILE = "AGENTS.md"
 _PROJECTS_FOLDER = Path("system") / "projects"
 _LAUNCHER_FILE = "launcher.md"
+_READING_KEYS = {"tick", "name", "slug"}
 
 
 class DiskInstanceRootMarks(InstanceRootMarks):
@@ -177,3 +186,67 @@ def _is_file_of(folder: Path, relative: Path) -> bool:
     except OSError:
         return False
     return stat.S_ISREG(status.st_mode) and status.st_nlink == 1
+
+
+class ProgramSeedItems(SeedItems):
+    """Reads a seed's items by running the program that holds the item grammar."""
+
+    def __init__(self, command: tuple[str, ...]) -> None:
+        self._command = command
+
+    def read(self, text: str) -> tuple[SeedItemReading, ...]:
+        """Run the command once with `text` on its standard input, and read the JSON it wrote.
+
+        Raises `SeedItemsUnreadable` when the program cannot be started, ends other than with exit
+        status 0, or writes anything but an array of the three-key objects the program documents.
+        """
+        try:
+            ended = subprocess.run(
+                self._command, input=text.encode("utf-8"), capture_output=True, check=False
+            )
+        except OSError as error:
+            raise SeedItemsUnreadable(
+                f"the seed-items program could not be started: {error}"
+            ) from error
+        if ended.returncode != 0:
+            raise SeedItemsUnreadable(_how_it_ended(ended))
+        try:
+            written = json.loads(ended.stdout.decode("utf-8"))
+        except ValueError as error:
+            raise SeedItemsUnreadable(
+                f"the seed-items program wrote output that is not JSON: {error}"
+            ) from error
+        if not isinstance(written, list):
+            raise SeedItemsUnreadable("the seed-items program did not write an array")
+        return tuple(_reading_of(entry) for entry in written)
+
+
+def _how_it_ended(ended: subprocess.CompletedProcess[bytes]) -> str:
+    """The message for a program that ended other than with exit status 0."""
+    how = (
+        f"was ended by signal {-ended.returncode}"
+        if ended.returncode < 0
+        else f"exited with status {ended.returncode}"
+    )
+    return (
+        f"the seed-items program {how}; "
+        f"standard error: {ended.stderr.decode('utf-8', errors='replace').strip()}"
+    )
+
+
+def _reading_of(entry: object) -> SeedItemReading:
+    """One written object as a reading; anything but the program's own shape is unreadable."""
+    wrong_shape = SeedItemsUnreadable(
+        f"the seed-items program wrote an item of the wrong shape: {entry!r}"
+    )
+    if not isinstance(entry, dict) or set(entry) != _READING_KEYS:
+        raise wrong_shape
+    tick, name, slug = entry["tick"], entry["name"], entry["slug"]
+    if not isinstance(name, str) or not (slug is None or isinstance(slug, str)):
+        raise wrong_shape
+    try:
+        return SeedItemReading(tick=None if tick is None else ItemTick(tick), name=name, slug=slug)
+    except ValueError as error:
+        raise SeedItemsUnreadable(
+            f"the seed-items program wrote a tick it does not document: {tick!r}"
+        ) from error

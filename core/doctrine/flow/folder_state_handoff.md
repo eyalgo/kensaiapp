@@ -1,5 +1,5 @@
 ---
-version: "2.0.0"
+version: "2.1.0"
 ---
 
 # Handoff via folder state
@@ -132,8 +132,9 @@ artifacts, the codebase for implementation. It never reads or writes a queue, in
 and never names a successor. The orchestrator's spawn prompt gives the role its working folder —
 knowing your folder is not knowing the pipeline.
 
-> The developer is the asymmetric case: it *reads* `tl_instruction.md` (+ cross-check artifacts)
-> from the change folder but *writes code into the codebase*, not the folder. That is why stage-5
+> The developer is the asymmetric case: it is handed each task's slice of `tl_instruction.md`,
+> `change_design.md` and `change_spec.md` from the change folder, opens none of the three itself,
+> and *writes code into the codebase*, not the folder. That is why stage-5
 > completion ("code committed") is the one progress signal recorded in `_flow.md`
 > rather than derived from folder contents — the output deliberately lives outside the blackboard.
 

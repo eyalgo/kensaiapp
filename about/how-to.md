@@ -28,11 +28,11 @@ Each change is asked about first, and a no leaves it out. Most of them are outsi
 | `.providers.toml` | The clone's root |
 | KensaiApp's commit hooks | The clone's own git settings, `.git/config`: `core.hooksPath` points at `core/githooks` |
 | Homebrew, when it is missing | `/opt/homebrew` on Apple silicon, `/usr/local` on Intel. Its startup line goes in `~/.zprofile`, or `~/.bash_profile` for bash |
-| uv, git, Claude Code, Podman, Tart, the three scanners and Node | Homebrew's folder, for every user of the Mac |
+| uv, git, Claude Code, Podman, Tart, the three scanners, Node, scc and ShellCheck | Homebrew's folder, for every user of the Mac |
 | Chromium, for a project whose scenarios open a browser | `~/Library/Caches/ms-playwright`, in your home folder |
 | The journey server, for this clone | Claude Code keeps it in `~/.claude.json`, under this clone's path. Codex has no per-clone setting: it goes in `~/.codex/config.toml`, for every session |
 | The journey server, for every session | `~/.claude.json` for Claude Code (user scope), `~/.codex/config.toml` for Codex |
-| ka-telemetry 0.3.0 | `~/.kensaiapp/venv`, in your home folder |
+| ka-telemetry 0.4.1 | `~/.kensaiapp/venv`, in your home folder |
 
 It never writes over a file that is already there. The unattended form installs nothing: it writes
 only `.providers.toml`, when the clone has none, and the hooks setting.
@@ -50,6 +50,7 @@ project in the clone needs it:
 |---|---|
 | The security step's scanners | `osv-scanner`, Semgrep and `gitleaks`. Without one, its report says that scanner did not run |
 | KensaiApp's own tests, or a JavaScript or TypeScript product's tests | Node 22.7.0 or later |
+| A walk's code-quality step | scc 4.1.0, Lizard 1.26.1, jscpd 5.4.3 with Node 18 or later, rust-code-analysis-cli 0.0.25, which `cargo` builds and so needs Rust, and ShellCheck 0.12.0, each at exactly that version. The setup script offers scc and ShellCheck, and names the install of the other three. `/bin/bash onboarding/doctor.sh --help` gives each install command. Without one, or at another version, the walk halts at that step, unless it runs with `--gate-owners-mac` |
 | The panel, or installing telemetry by hand | A `python3` of 3.13 or later first on your `PATH` |
 | Tests in a container, for a product whose CI runs on Linux | Podman, with its machine running on a Mac: `podman machine start` |
 | Tests in a macOS guest, for a product whose CI runs on macOS or that holds Swift | Tart, and the guest `core/doctrine/engineering/languages/swift/environment.md` sets up |
@@ -278,12 +279,12 @@ codex mcp remove kensaiapp-journey
 ## How to collect telemetry
 
 Install [ka-telemetry](https://github.com/eyalgo/ka-telemetry) once, start its receiver, and every
-launched run sends what it costs. The setup script offers to install it, ka-telemetry 0.3.0, in
+launched run sends what it costs. The setup script offers to install it, ka-telemetry 0.4.1, in
 `~/.kensaiapp/venv`. To install it by hand instead, run the first two lines below.
 
 ```bash
 python3 -m venv ~/.kensaiapp/venv
-~/.kensaiapp/venv/bin/pip install ka-telemetry
+~/.kensaiapp/venv/bin/pip install ka-telemetry==0.4.1
 mkdir -p ~/.claude/tools/otel-receiver
 ~/.kensaiapp/venv/bin/ka-telemetry receive --port 4318 --dir ~/.kensaiapp/telemetry \
   --publish-endpoint ~/.claude/tools/otel-receiver/endpoint

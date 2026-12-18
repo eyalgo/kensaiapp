@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.1.1"
 ---
 <!-- The version above is template-file metadata; it is not copied into the report. Nor is this block.
 
@@ -38,7 +38,7 @@ it. Or `none`.>
 
 ## What it left
 
-<On a plan: the branch, the worktree, the three files by path, the step the chain enters (`content`
+<On a plan: the branch, the worktree, the three files by path, whether the PM context was rewritten, the step the chain enters (`content`
 or `implementation`, from the design's `Publishes text:` line), how the gate-command run in
 Step 6 came out, and the next move as Step 9 names it.
 On a stop: what exists — nothing, the branch and worktrees Step 4's command printed, or on a Step 6

@@ -28,6 +28,8 @@ then runs unchanged.
   not audit the two stubs; it knows them by their `Planned by: ad-hoc-plan` line.
 - Checks the stub spec and design the way the stages after it will (headers), then commits them in one commit through the shared
   builder, with a report beside the brief.
+- For a change opened by hand, also marks it as the project's open change in `contexts/CONTEXT_PM.md`,
+  the write `tobiishi-open` would have made, so the seal finds it (`SKILL.md` Step 7, *The PM context*).
 - Writes that report, `ad_hoc_plan_report.md`, in the shape of `templates/report.md`, on every run
   but three stops (`SKILL.md` § *The run's report*). A stop's report is committed on `main`.
 - Never interviews. A stop before the worktree opens leaves nothing behind but its report; a refusal while opening

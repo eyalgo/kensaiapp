@@ -19,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "1.2.0"
+__version__ = "1.3.0"
 
 PROVENANCE_KEYS = ("provider", "model", "effort", "source")
 
@@ -84,6 +84,7 @@ _CORE = Path(__file__).resolve().parents[1]
 HOST_TOOLS = (
     "pin.py",
     "pin_run.sh",
+    "kensai/domain/pin_arguments.sh",
     "locked_python.sh",
     "agent_run.py",
     "hook_wiring.py",
@@ -111,6 +112,7 @@ def isolated_host(root: Path, script: Path, *, tools: tuple[str, ...] = HOST_TOO
     tools_dir = root / "core" / "tools"
     tools_dir.mkdir()
     for tool in tools:
+        (tools_dir / tool).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(_CORE / "tools" / tool, tools_dir / tool)
     (root / "pin.json").write_text(
         json.dumps(

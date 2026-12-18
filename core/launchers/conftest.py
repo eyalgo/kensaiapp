@@ -43,6 +43,7 @@ from pathlib import Path
 import pytest
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "tools"))
+sys.path.append(str(Path(__file__).resolve().parent.parent / "tools" / "tests" / "e2e"))
 
 from testing.pytest_guardrails import (  # noqa: E402,F401
     _no_ambient_colour,

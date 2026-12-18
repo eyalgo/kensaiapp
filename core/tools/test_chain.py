@@ -1040,10 +1040,12 @@ def _delivered_entries() -> dict[str, str]:
 
 
 def _engines_own_members() -> list[providers.Member]:
-    """The union the file must name: every document, every step of either walk, every skill
-    row of the queue, and the owed item that resolves to no document."""
+    """The union the file must name: every document, every agent step of either walk (a program
+    step has no provider entry), every skill row of the queue, and the owed item that resolves
+    to no document."""
     return ([providers.document(name) for name in chain.DOCUMENT_REGISTRY]
-            + [providers.step(s.id) for s in chain_development.WALK_STEPS]
+            + [providers.step(s.id) for s in chain_development.WALK_STEPS
+               if s.kind is chain_development.StepKind.AGENT]
             + [providers.build_idea_row(name) for name, kind in build_idea.KINDS.items()
                if kind.disposition is build_idea.Disposition.RUN_SKILL]
             + [providers.OWED_ITEM])

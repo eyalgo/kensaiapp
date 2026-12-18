@@ -15,8 +15,10 @@ def test_the_tracked_settings_hold_only_the_hook_wiring():
 
 
 RUNNER = '"${CLAUDE_PROJECT_DIR}/core/tools/locked_python.sh"'
-HOOKS_DIR = "${CLAUDE_PROJECT_DIR}/.claude/hooks"
-HOOKS_ON_DISK = TRACKED_SETTINGS.parent / "hooks"
+PROJECT_DIR = "${CLAUDE_PROJECT_DIR}/"
+PROJECT_ON_DISK = TRACKED_SETTINGS.parents[1]
+# A hook's script sits with the hooks, or among the layered package's entry points.
+HOOK_HOMES = (".claude/hooks", "core/tools/kensai/entrypoints")
 
 # (event, matcher, scripts in order) — the wiring `main` carried before the runner replaced
 # `python3`; nothing about which script runs where moves.
@@ -35,6 +37,7 @@ EXPECTED_WIRING = [
     ),
     ("SubagentStop", "delegate", ["subagent_stop_notify.py"]),
     ("PreToolUse", "Bash", ["development-bash-approve.py"]),
+    ("PreToolUse", "Read|Grep|Bash", ["prompt_read_guard.py"]),
     ("PreToolUse", "Edit|Write", ["written_forward_guard.py"]),
     ("PreToolUse", "Agent", ["brief_anchor_guard.py"]),
     ("PreToolUse", "*", ["read_first_guard.py"]),
@@ -61,18 +64,19 @@ def test_every_hook_command_runs_through_the_locked_python_runner():
 
     assert commands
     for command in commands:
-        prefix = f'{RUNNER} "{HOOKS_DIR}/'
+        prefix = f'{RUNNER} "{PROJECT_DIR}'
         assert command.startswith(prefix) and command.endswith('"'), command
-        script = command[len(prefix):-1]
-        assert (HOOKS_ON_DISK / script).is_file(), command
+        script = Path(command[len(prefix):-1])
+        assert script.parent.as_posix() in HOOK_HOMES, command
+        assert (PROJECT_ON_DISK / script).is_file(), command
 
 
 def test_no_hook_command_starts_with_python3():
     assert [c for c in _all_commands() if c.startswith("python3 ")] == []
 
 
-def test_the_wiring_keeps_its_fifteen_commands():
-    assert len(_all_commands()) == 15
+def test_the_wiring_keeps_its_sixteen_commands():
+    assert len(_all_commands()) == 16
     wired = [
         (event, matcher, [c.rsplit("/", 1)[1].rstrip('"') for c in commands])
         for event, matcher, commands in _entries()

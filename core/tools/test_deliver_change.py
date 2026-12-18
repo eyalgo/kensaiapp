@@ -13,7 +13,7 @@ import deliver_change
 import development_path
 
 TOOL = Path(__file__).with_name("deliver_change.py")
-BUILDER = Path(__file__).with_name("commit_builder.py")
+BUILDER = Path(__file__).with_name("kensai") / "entrypoints/commit_builder/commit_builder.py"
 KEY = "2026-09-30_example-change"
 
 
@@ -582,35 +582,6 @@ def test_teardown_ignores_unrelated_primary_entries(tmp_path):
     s.hook("instance", "post-merge", f"printf keep > '{repo / 'unrelated'}'")
     assert_success(s, s.call())
     assert (repo / "unrelated").read_text() == "keep"
-
-
-def test_entry_reading_keeps_a_first_unstaged_entry_unstaged():
-    entries = deliver_change.parse_entries(" M path\0?? other\0")
-    assert [(e.status, e.path) for e in entries] == [(" M", "path"), ("??", "other")]
-    refused = deliver_change.refusing_entries(entries, {"path"})
-    assert refused == [(entries[0], deliver_change.Cause.COLLISION)]
-
-
-def test_untracked_is_never_staged_and_unrelated_entries_do_not_refuse():
-    entries = deliver_change.parse_entries("?? a\0A  b\0")
-    refused = deliver_change.refusing_entries(entries, set())
-    assert [(e.path, c) for e, c in refused] == [("b", deliver_change.Cause.STAGED)]
-
-
-def test_rename_source_path_counts():
-    entries = deliver_change.parse_entries("R  new\0old\0")
-    assert entries[0].source == "old" and entries[0].path == "new"
-    entries = [deliver_change.Entry(" M", "new", "old")]
-    refused = deliver_change.refusing_entries(entries, {"old"})
-    assert [c for _, c in refused] == [deliver_change.Cause.COLLISION]
-
-
-@pytest.mark.parametrize("entry,written,collides", [
-    ("a", "ab", False), ("a", "a/b", True), ("a/b", "a", True), ("a", "a", True),
-])
-def test_collision_is_equality_or_folder_containment(entry, written, collides):
-    refused = deliver_change.refusing_entries([deliver_change.Entry("??", entry)], {written})
-    assert bool(refused) == collides
 
 
 @pytest.mark.parametrize("role", ["product", "instance"])

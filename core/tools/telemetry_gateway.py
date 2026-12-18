@@ -1,10 +1,10 @@
 """telemetry_gateway.py — the one door from kensaiapp to the optional telemetry package.
 
 WHY THIS EXISTS
-    Four readers (the context-cap hook, `chain_usage.py`, `run_provenance.py` and the
-    cache-read measurement) used to import the telemetry code as sibling modules. The package
-    now holds that code, and kensaiapp must run with the package absent, so the package cannot
-    be a hard dependency of anything that is imported at start-up.
+    Five readers (the context-cap hook, `chain_usage.py`, `run_provenance.py`, the
+    cache-read measurement and the run-size recorder) used to import the telemetry code as
+    sibling modules. The package now holds that code, and kensaiapp must run with the package
+    absent, so the package cannot be a hard dependency of anything that is imported at start-up.
 
     This file is the only Python file that names the package. It imports it inside
     `build_telemetry`, never at module top, so importing this module builds nothing, prints
@@ -31,7 +31,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-__version__ = "1.0.0"
+__version__ = "1.2.0"
 
 CONTEXT_UNAVAILABLE = (
     "context cap: the cap needs the ka_telemetry package, which this Python cannot import; "
@@ -109,6 +109,60 @@ class LogRead:
 # ── the backend, and the facade over it ─────────────────────────────────────
 
 
+class _Files:
+    def find_transcripts(self, session_id: str, projects_root: Path) -> list[Path]:
+        raise NotImplementedError
+
+    def read_lines(self, path: Path) -> list[str] | None:
+        raise NotImplementedError
+
+
+class _Processes:
+    def run(self, argv: list[str]) -> str:
+        raise NotImplementedError
+
+
+class _Runs:
+    def Files(self) -> Any:
+        raise NotImplementedError
+
+    def Processes(self) -> Any:
+        raise NotImplementedError
+
+    def runs_from(self, text: str) -> Any:
+        raise NotImplementedError
+
+    def transcript_for(self, session_id: str, projects_root: Path, files: Any) -> Path | None:
+        raise NotImplementedError
+
+    def usage_records(self, path: Path, files: Any) -> Iterator[Any]:
+        raise NotImplementedError
+
+    def spend_by_model(self, records: Iterable[Any]) -> dict[str, Any]:
+        raise NotImplementedError
+
+    def span_seconds(self, records: Iterable[Any]) -> float | None:
+        raise NotImplementedError
+
+
+class _Gauge:
+    _CONTEXT_CLASSES: tuple[str, ...] = ()
+
+    def current_context(self, path: Path, files: Any) -> int | None:
+        raise NotImplementedError
+
+    def read_context(self, path: Path, files: Any, *, transcript_format: str) -> Any:
+        raise NotImplementedError
+
+
+class _Logs:
+    def read_log_lines(self, lines: list[str]) -> Any:
+        raise NotImplementedError
+
+    def _attr(self, record: Any, key: str) -> Any:
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
 class Backend:
     """What the facade reads the package through: `runs` supplies the run-usage functions and
@@ -116,9 +170,9 @@ class Backend:
     parser and its attribute lookup. The real package modules fill it, and a test fills it with
     fakes."""
 
-    runs: Any
-    gauge: Any
-    logs: Any
+    runs: _Runs
+    gauge: _Gauge
+    logs: _Logs
 
 
 class Telemetry:
@@ -179,6 +233,23 @@ class Telemetry:
         """The size of the context the newest request in the transcript at `path` carried, or
         `None` when the transcript is unreadable or holds no usage."""
         return self._backend.gauge.current_context(path, files)
+
+    def codex_context(self, path: Path, files: Any) -> int | None:
+        """The package's latest Codex input measurement, with unknown and zero unchanged."""
+        return self._backend.gauge.read_context(
+            path, files, transcript_format="codex"
+        ).context_size
+
+    def peak_context(self, path: Path, files: Any) -> int | None:
+        """The largest context any response in the transcript at `path` carried, or `None` when
+        it holds no assistant usage. The classes summed are the ones the package's
+        `current_context` sums, read from the package and not listed here."""
+        classes = self._backend.gauge._CONTEXT_CLASSES
+        sizes = [
+            sum(usage.get(name) or 0 for name in classes)
+            for usage, _model, _timestamp in self._backend.runs.usage_records(path, files)
+        ]
+        return max(sizes, default=None)
 
     def parse_logs(self, lines: list[str]) -> LogRead:
         """Telemetry log lines → their records, opaque, and the count of lines skipped."""

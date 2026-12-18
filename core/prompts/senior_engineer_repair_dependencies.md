@@ -1,5 +1,5 @@
 ---
-version: "2.0.0"
+version: "2.1.0"
 ---
 
 # senior_engineer_repair_dependencies — answering a product's dependency advisories
@@ -38,6 +38,9 @@ and leave it out where the line names no window.
 
 ```sh
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/security_bookkeeping.py" normalise \
+  --stdout "<scratch>/audit-stdout.txt" --stderr "<scratch>/audit-stderr.txt" \
+  > "<scratch>/advisories.json"
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/security_bookkeeping.py" normalise --from cargo-audit \
   --stdout "<scratch>/audit-stdout.txt" --stderr "<scratch>/audit-stderr.txt" \
   > "<scratch>/advisories.json"
 "<CORE>/tools/locked_python.sh" "<CORE>/tools/security_bookkeeping.py" read-record \
@@ -93,11 +96,18 @@ names a dependency or advisory audit, usually under § 2 *Security* (supply chai
 of § 10 *Verification map*. Run that command as written, from where the NFDR says it runs, over the
 whole resolved dependency set — a dependency audit is only meaningful over the whole set
 (`<CORE>/templates/product-templates/nfdr_template.md` § 10, "Runs over").
+**Where the NFDR's audit is `cargo audit`**, the audit of a Rust product's dependencies, add `--json`
+to the command unless it already asks for JSON output, with `--json` or any other spelling.
+`normalise` reads a `cargo audit` report only as JSON. Adding `--json` is the one change you make to
+the NFDR's command. Every other word of it runs as the NFDR writes it, from where the NFDR says it
+runs. Every other audit command runs exactly as written.
 
 Capture the audit's standard output and its standard error each to its own file in `<scratch>`, and
 give both files to `normalise` (§ *The bookkeeping goes through one tool*). Its list is the advisories
-you answer. Remove `<scratch>` with `rm -rf "<scratch>"`, in a command of its own, once the run is done
-with the list.
+you answer. **A `cargo audit`'s two files go to `normalise` with `--from cargo-audit`**, which reads
+them as a `cargo audit` report run with `--json`. Every other audit's two files go to `normalise` with
+no `--from`. Remove `<scratch>` with `rm -rf "<scratch>"`, in a command of its own, once the run is
+done with the list.
 
 **Where the NFDR names none** — no NFDR, or one that names no audit — do not invent a command, and do
 not reach for a tool you happen to know. No advisory is answered, and the report says so in its

@@ -1,5 +1,5 @@
 ---
-version: "1.9.0"
+version: "1.9.1"
 ---
 
 # Python — toolchain
@@ -13,9 +13,8 @@ CPython, and no alternative implementation is in scope. The `core/tools/` suite,
 every launch run on the Python minor version that `.python-version` at the instance root names,
 which uv selects. The hooks are the commands in `.claude/settings.json` and the git hook shims
 under `core/githooks/`. A launch is a launcher under `core/launchers/` or a `core/tools/launch-*.sh`,
-together with the shell helpers it sources and the Python it starts. ADR-0001 under
-`core/tools/docs/adr/` records the choice for the suite. A hook and a launch reach the pinned Python
-through `core/tools/locked_python.sh`, and in a satellite or a pinned run they reach the host's or
+together with the shell helpers it sources and the Python it starts. A hook and a launch reach the
+pinned Python through `core/tools/locked_python.sh`, and in a satellite or a pinned run they reach the host's or
 the pin's instead. The one exception inside a launch is a pytest suite that
 `core/tools/kensai/domain/suite_map.py` names, which runs as the tools card's test command does,
 through `uv run --locked pytest`, on the same Python. `core/tools/test_launches_run_on_the_locked_python.py` fails when a launcher, a shell
@@ -97,6 +96,5 @@ change as three things:
 - the dependency pinned to an exact version rather than a range, so a later install cannot change
   behaviour without a diff.
 
-The instance root follows that shape. Its manager is uv, chosen for the Python version and the test
-tools in ADR-0001 under `core/tools/docs/adr/`. A product that keeps a `pyproject.toml` of its own
-names its manager in the record that adds its first dependency.
+The instance root follows that shape, and its manager is uv. A product that keeps a `pyproject.toml`
+of its own names its manager in the record that adds its first dependency.

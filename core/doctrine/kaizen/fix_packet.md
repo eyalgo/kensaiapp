@@ -1,5 +1,5 @@
 ---
-version: "1.5.0"
+version: "1.5.1"
 ---
 
 # The fix packet
@@ -154,7 +154,7 @@ resolves to and commit each group separately. Two independent per-repo commits, 
 reaching across a boundary: staging a path outside its own repo does not produce a wide commit, it
 fails.
 
-Every commit goes through `<CORE>/tools/commit_builder.py`. Never a hand-written `git commit`, never
+Every commit goes through `<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py`. Never a hand-written `git commit`, never
 a spelled-out trailer block, and never `cd` into a repo to stage — pass the paths and the builder
 stages them with `git -C`. What the packet supplies:
 

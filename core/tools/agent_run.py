@@ -68,7 +68,7 @@ import pin
 import seat
 import task_context
 
-__version__ = "2.18.0"
+__version__ = "2.19.0"
 
 BackgroundOwner = Literal["provider", "process"]
 
@@ -103,7 +103,7 @@ CLAUDE_ONLY_EFFORTS = frozenset({Effort.XHIGH, Effort.MAX})
 
 @dataclass(frozen=True)
 class RunRequest:
-    """Provider-independent description of one unattended agent run."""
+    """Provider-independent run data; inherited_git_env is the CLI's selected Git snapshot."""
 
     prompt: str
     agent: str | None = None
@@ -126,6 +126,7 @@ class RunRequest:
     # The root of the copy of the plan step's skills the runner fetched from the journey server,
     # holding `<name>/SKILL.md` for each; the folder above it is that run's own.
     served_skills: Path | None = None
+    inherited_git_env: tuple[tuple[str, str], ...] = ()
 
 
 # The seat a launched run holds, stamped by this runner and read by `seat.py`, which owns the name.
@@ -743,7 +744,16 @@ def codex_command_env_config(name: str, value: str) -> str:
     only the core set, it does not reach the commands Codex runs — so a pin's `core.hooksPath`
     (`pin.run_env`) never reached a Codex run's `git commit`, and the commit-time checks did not
     run there. A `set` entry does reach them, beside the entries the owner's own config sets."""
-    return f"shell_environment_policy.set.{name}={json.dumps(value)}"
+    encoded = json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+    return f"shell_environment_policy.set.{name}={encoded}"
+
+
+def select_inherited_git_env(environ: Mapping[str, str]) -> dict[str, str]:
+    """Copy only Git's count and ASCII-numbered key/value variables, without parsing values."""
+    return {
+        name: value for name, value in environ.items()
+        if name == "GIT_CONFIG_COUNT" or re.fullmatch(r"GIT_CONFIG_(?:KEY|VALUE)_[0-9]+", name)
+    }
 
 
 def codex_uv_cache_config(uv_cache_dir: str) -> str:
@@ -785,11 +795,13 @@ class CodexAdapter(ProviderAdapter):
     `agent` and `settings` carry semantics in Kensaiapp, and Codex has no CLI flag for either, so
     this adapter translates both itself: `agent` becomes a sentence naming the agent and its file,
     prepended to the prompt (see `_codex_agent_context`); `settings`'s `env` object becomes a
-    leading `env KEY=value …` on the argv (see `_codex_settings_env`) and one
+    leading `env KEY=value …` on the argv (see `_settings_env`) and one
     `--config shell_environment_policy.set.KEY=…` each, so it reaches the commands Codex starts
     (see `codex_command_env_config`); when that `env` carries
     telemetry, one `--config otel.exporter=…` too (see `_codex_otel_exporter_config`). `name` has
-    no Codex equivalent and is still refused. `uv_cache_dir`, when given, becomes one more
+    no Codex equivalent and is still refused. The request's inherited Git snapshot supplies the
+    base environment; validated explicit settings override it per variable.
+    `uv_cache_dir`, when given, becomes one more
     `--config` (see `sandbox_uv_cache` and `codex_uv_cache_config`).
     """
 
@@ -826,7 +838,7 @@ class CodexAdapter(ProviderAdapter):
             )
 
         _refuse_a_claude_only_effort("codex", request)
-        settings_env = _settings_env(request.settings, "codex")
+        settings_env = {**dict(request.inherited_git_env), **_settings_env(request.settings, "codex")}
         env_prefix = _env_prefix(settings_env)
         exporter_config = _codex_otel_exporter_config(settings_env)
 
@@ -1665,6 +1677,7 @@ def main(
         granted_skills=tuple(args.granted_skills),
         seat=args.seat or args.agent,
         served_skills=served_copy,
+        inherited_git_env=tuple(select_inherited_git_env(os.environ).items()),
     )
     runner = AgentRunner(ADAPTERS, processes if processes is not None else Subprocesses())
     try:

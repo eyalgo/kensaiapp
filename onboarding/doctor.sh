@@ -1,11 +1,14 @@
 #!/usr/bin/env bash
 #
 # doctor.sh — reports whether this machine has the tools kensaiapp runs on, each at its minimum
-# version, sorted into three groups: Required (uv, git, and a coding-agent command, claude or
+# version, sorted into four groups: Required (uv, git, and a coding-agent command, claude or
 # codex), Needed by the product (podman, tart, and the Chromium a project's behaviour scenarios
-# open through Playwright) and Optional (the security step's three scanners, and Node, which runs
-# tests). It exits 1 only when a required tool is missing or too old.
+# open through Playwright), Needed by the code-quality step (the five analyzers a walk's
+# `code-quality` step runs, each at exactly the version core pins) and Optional (the security
+# step's three scanners, and Node, which runs tests). It exits 1 only when a required tool is
+# missing or too old.
 #
+# Version: 1.2.0 — a fourth group checks the five code-quality analyzers at their exact pins; the browser and clone-root part moves to doctor_browser.sh
 # Version: 1.1.1 — a card that names a unit-tier command has each task run it in place of the whole suite, and every whole-suite run is recorded with its step
 # Version: 1.1.0 — the doctor checks for the Chromium core's suite opens, and the starter's browser way in names missing system libraries
 # Version: 1.0.1 — tests read nothing of the machine; the launcher suites run again; a violation is fixed where it is seen
@@ -41,10 +44,12 @@
 
 # --- the inventory: group, label, minimum version, and why that is the minimum -----------------
 # One flat array, one entry per tool in report order, each "<group> <label> <floor>" separated by
-# single spaces. <group> is `required`, `product` or `optional`, contiguous in that order, so each
-# tool is in exactly one group. <floor> is a dotted version, or `none` for the browser. A minimum is
-# the oldest release that has what kensaiapp relies on. It is not the version this Mac happens to
-# have, and not raised to turn a present tool into a failure.
+# single spaces. <group> is `required`, `product`, `quality` or `optional`, contiguous in that order,
+# so each tool is in exactly one group. <floor> is a dotted version, or `none` for the browser. A
+# minimum is the oldest release that has what kensaiapp relies on. It is not the version this Mac
+# happens to have, and not raised to turn a present tool into a failure. A `quality` entry's
+# number is not a minimum but the one version the code-quality step accepts, and nothing else
+# reads as present.
 DOCTOR_INVENTORY=(
   # uv: core/tools/locked_python.sh calls `uv run --quiet --no-sync` with `--project`.
   # `uv run --no-sync` first shipped in uv 0.4.9 and `--project` in 0.4.16
@@ -90,6 +95,15 @@ DOCTOR_INVENTORY=(
   # chromium: no minimum version, so it reads present or missing only. It is listed only for a
   # clone with a project whose behaviour scenarios open a browser (see the block below).
   "product chromium none"
+  # The code-quality step's analyzers. A walk's `code-quality` step halts on one that is not
+  # installed, and fails on one whose `--version` names any version but its pin
+  # (core/doctrine/flow/development_flow.md, Stage 7q). The command and the version are the pins of
+  # core/templates/code-quality/tools.json, and test_brewfile.py fails when the two differ.
+  "quality scc 4.1.0"
+  "quality jscpd 5.4.3"
+  "quality rust-code-analysis-cli 0.0.25"
+  "quality shellcheck 0.12.0"
+  "quality lizard 1.26.1"
   # osv-scanner: skills/senior-engineer/.claude/skills/development-security/SKILL.md runs
   # `osv-scanner scan source --format json --lockfile <file>`, and
   # core/tools/security_bookkeeping.py reads its output. `scan source` is the most recently added
@@ -127,21 +141,33 @@ DOCTOR_INVENTORY=(
 # The required tools of which one present is enough: a coding-agent command.
 DOCTOR_AGENT_COMMANDS=(claude codex)
 
-# --- the browser: Chromium for Playwright -------------------------------------------------------
-# The Behave starter's browser way in (core/templates/behave-starter/features/browser_way_in.py)
-# opens headless Chromium through Playwright, so a clone with a project whose card reads
-# `**Behave:** behave` needs the browser, and the doctor lists it for that clone only. uv.lock does
-# not carry it: the command below, run inside a .behave folder, puts it in Playwright's browser
-# folder. That folder is PLAYWRIGHT_BROWSERS_PATH when set, else Playwright's default, the user's
-# cache folder (core/tools/empty_home.py's _playwright_browsers names the same three places). A
-# headless launch uses the chromium_headless_shell build, so that build is what counts as present.
-# Whether the system libraries Chromium loads are there is not checked: the browser way in names
-# them when they are missing.
-DOCTOR_BROWSER_INSTALL='uv run --locked playwright install chromium'
+# How each code-quality analyzer is installed on a Mac, "<label> <command>". Homebrew installs the
+# two whose formula is at the pinned version (scc 4.1.0 and shellcheck 0.12.0, read 2026-12-18), and
+# the Brewfile carries exactly those two. Homebrew is not pinned: once its formula moves past the
+# pin, the doctor reads the tool as the wrong version, and the pinned release is installed instead,
+# from the commands a product's generated docs/code-quality.md gives for macOS. jscpd installs from
+# npm, which needs Node; lizard from PyPI through uv; rust-code-analysis publishes no macOS build,
+# so cargo, which Homebrew's `rust` brings, builds the pinned release.
+DOCTOR_QUALITY_INSTALL=(
+  "scc brew install scc"
+  "jscpd npm install --global jscpd@5.4.3"
+  "rust-code-analysis-cli cargo install rust-code-analysis-cli --version 0.0.25 --locked"
+  "shellcheck brew install shellcheck"
+  "lizard uv tool install lizard==1.26.1"
+)
+
+# --- the browser and the clone ------------------------------------------------------------------
+# Whether a clone needs Chromium, and where Playwright keeps it, are doctor_browser.sh's, beside
+# this file. Sourcing it defines one variable and functions and runs nothing, so this file stays
+# safe to source.
+# shellcheck source=/dev/null
+case "${BASH_SOURCE[0]}" in
+  */*) source "${BASH_SOURCE[0]%/*}/doctor_browser.sh" ;;
+  *) source "./doctor_browser.sh" ;;
+esac
 
 DOCTOR_USAGE='doctor: usage: onboarding/doctor.sh [--help]'
 DOCTOR_DOTTED_NUMBER='[0-9]+(\.[0-9]+)+'
-DOCTOR_BLANKS=$' \t'
 
 # --- version comparison -------------------------------------------------------------------------
 
@@ -201,88 +227,31 @@ _read_version() {
   version="${BASH_REMATCH[0]}"
 }
 
-# --- the clone and its cards ---------------------------------------------------------------------
-
-# _dir_of <path>: sets dir to the folder holding <path>, from the text of the path alone, so the
-# same clone reads the same whatever the working directory. A path with no `/` lies in `.`.
-_dir_of() {
-  local path="$1"
-  case "$path" in
-    */*)
-      dir="${path%/*}"
-      [ -n "$dir" ] || dir="/"
-      ;;
-    *) dir="." ;;
-  esac
-}
-
-# _clone_root_of <doctor-path>: sets clone_root to the folder above the folder holding the doctor.
-# The path is never resolved, so a doctor linked into another clone reports on that clone.
-_clone_root_of() {
-  local dir
-  _dir_of "$1"
-  case "$dir" in
-    .) clone_root=".." ;;
-    ..) clone_root="../.." ;;
-    /) clone_root="/" ;;
-    *)
-      _dir_of "$dir"
-      clone_root="$dir"
-      ;;
-  esac
-}
-
-# _needs_browser <clone-root>: 0 when at least one `<clone-root>/system/projects/*/project.md` needs
-# a browser, 1 otherwise. The first line of a card that begins with `**Behave:**` decides it: its
-# value, the rest of the line cut at the first `<!--` and trimmed of spaces and tabs, must be
-# exactly `behave`. A card with no such line, an empty value, `none — <reason>` or the stamped
-# unmade call `behave | none — <reason>` needs none. Anything that is not a readable regular file is
-# no card, so an unmatched glob and a missing folder both read as no project. Bash builtins only.
-_needs_browser() {
-  local card line value
-  for card in "$1"/system/projects/*/project.md; do
-    [ -f "$card" ] && [ -r "$card" ] || continue
-    while IFS= read -r line || [ -n "$line" ]; do
-      case "$line" in
-        '**Behave:**'*)
-          value="${line#'**Behave:**'}"
-          value="${value%%'<!--'*}"
-          value="${value#"${value%%[!$DOCTOR_BLANKS]*}"}"
-          value="${value%"${value##*[!$DOCTOR_BLANKS]}"}"
-          [ "$value" = "behave" ] && return 0
-          break
-          ;;
-      esac
-    done < "$card"
+# _read_pinned_version <executable>: sets version to every x.y.z number in the stdout of
+# `<executable> --version`, space-separated, as the code-quality step reads it
+# (core/tools/kensai/adapters/code_quality/process.py, require_version). Fails when the query fails.
+_read_pinned_version() {
+  local executable="$1" output status=0 rest found=""
+  output="$("$executable" --version 2>/dev/null </dev/null)" || status=$?
+  [ "$status" -eq 0 ] || return 1
+  rest="$output"
+  while [[ "$rest" =~ (^|[^0-9A-Za-z_])([0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z_.-]+)?) ]]; do
+    found="${found:+$found }${BASH_REMATCH[2]}"
+    rest="${rest#*"${BASH_REMATCH[2]}"}"
   done
-  return 1
+  version="$found"
 }
 
-# _browsers_folder <browsers-override> <ostype> <home> <xdg-cache-home>: sets browsers to
-# Playwright's browser folder, from its arguments alone.
-_browsers_folder() {
-  local override="$1" ostype="$2" home="$3" xdg_cache_home="$4"
-  if [ -n "$override" ]; then
-    browsers="$override"
-  else
-    case "$ostype" in
-      darwin*) browsers="$home/Library/Caches/ms-playwright" ;;
-      *) browsers="${xdg_cache_home:-$home/.cache}/ms-playwright" ;;
-    esac
-  fi
-}
-
-# _report_browser <browsers-folder>: one line for Chromium; 0 when a headless build is in the
-# folder.
-_report_browser() {
-  local build
-  for build in "$1"/chromium_headless_shell-*; do
-    if [ -d "$build" ]; then
-      echo "chromium: present"
+# _quality_install <label>: sets install to the command that installs the analyzer <label>.
+_quality_install() {
+  local entry
+  install=""
+  for entry in "${DOCTOR_QUALITY_INSTALL[@]}"; do
+    if [ "${entry%% *}" = "$1" ]; then
+      install="${entry#* }"
       return 0
     fi
   done
-  echo "chromium: missing (run once, inside a .behave folder: $DOCTOR_BROWSER_INSTALL)"
   return 1
 }
 
@@ -318,6 +287,7 @@ _report() {
       case "$group" in
         required) echo "Required:" ;;
         product) echo "Needed by the product:" ;;
+        quality) echo "Needed by the code-quality step:" ;;
         optional) echo "Optional:" ;;
       esac
       current_group="$group"
@@ -325,6 +295,16 @@ _report() {
     if [ "$floor" = "none" ]; then
       if [ "$needs_browser" -eq 0 ]; then
         _report_browser "$browsers_folder" || true
+      fi
+      continue
+    fi
+    if [ "$group" = "quality" ]; then
+      if ! _find_executable "$label" "$search_path"; then
+        echo "$label: missing"
+      elif _read_pinned_version "$found_path" && [ "$version" = "$floor" ]; then
+        echo "$label: present ($version)"
+      else
+        echo "$label: wrong version (${version:-unreadable}, needs exactly $floor)"
       fi
       continue
     fi
@@ -354,14 +334,15 @@ _report() {
 }
 
 _help() {
-  local entry rest floor
+  local entry rest floor install
   echo 'usage: onboarding/doctor.sh [--help]'
   echo
-  echo "Checks whether this machine has the tools kensaiapp runs on, in three groups, each tool at its minimum version."
+  echo "Checks whether this machine has the tools kensaiapp runs on, in four groups, each tool at its minimum version, and each code-quality analyzer at its pinned version."
   echo "Required: uv, git, and a coding-agent command, claude (Claude Code) or codex (Codex); one of the two is enough."
   echo "Needed by the product: podman and tart; and chromium, the browser a product's behaviour scenarios open, listed only when a project in this clone has behaviour scenarios."
+  echo "Needed by the code-quality step: scc, jscpd, rust-code-analysis-cli, shellcheck and lizard, the analyzers a walk's code-quality step runs; it halts on one that is missing or at another version."
   echo "Optional: osv-scanner, semgrep and gitleaks, the security step's scanners. Node is needed to run kensaiapp's tests and any JavaScript or TypeScript product's tests."
-  echo "Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing."
+  echo "Prints each group's name, then one line per tool: present, missing or too old; chromium reads present or missing; an analyzer reads present, missing or wrong version."
   echo "Ends with a verdict line: ready, or not ready when a required tool is missing or too old."
   echo "A tool is checked where your PATH finds it first, so a tool outside your PATH is reported missing."
   echo "Nothing is installed, upgraded or changed."
@@ -371,7 +352,16 @@ _help() {
   for entry in "${DOCTOR_INVENTORY[@]}"; do
     rest="${entry#* }"
     floor="${rest#* }"
+    [ "${entry%% *}" = "quality" ] && continue
     [ "$floor" = "none" ] || echo "${rest%% *}: $floor"
+  done
+  echo
+  echo 'Pinned analyzers, and how to install each on a Mac:'
+  for entry in "${DOCTOR_INVENTORY[@]}"; do
+    [ "${entry%% *}" = "quality" ] || continue
+    rest="${entry#* }"
+    _quality_install "${rest%% *}"
+    echo "${rest%% *}: ${rest#* } — $install"
   done
 }
 

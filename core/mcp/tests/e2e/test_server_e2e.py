@@ -17,6 +17,7 @@ from pathlib import Path
 
 import pytest
 import seat
+from kensai.domain.seed_items import Tick, parse_items
 from kensai_mcp.entrypoints.kensaiapp.server import READ_CHANGE_STEP, READ_JOURNEY
 from server_test_support import INITIALIZE, PACKAGE_DIR, START_FILE, _build_tree
 
@@ -177,10 +178,15 @@ def _picked_seed_text_file(journey: Path) -> Path | None:
     return seeds[0] if len(seeds) == 1 else None
 
 
-def _checklist_in(seed_file: Path) -> list[tuple[str, bool]]:
-    box_line = re.compile(r"^[ \t]*- \[([ x])\] ?(.*)$", re.MULTILINE)
+def _stations_by_the_parser(seed_file: Path) -> list[tuple[str, bool]]:
+    """The stations the item grammar reads from the seed: each open or ticked item, by its slug
+    else its name, with whether it is ticked."""
     text = seed_file.read_text(encoding="utf-8")
-    return [(rest.split(" \u2014 ")[0].strip(), box == "x") for box, rest in box_line.findall(text)]
+    return [
+        (item.slug or item.name, item.tick is Tick.TICKED)
+        for item in parse_items(text)
+        if item.tick in (Tick.OPEN, Tick.TICKED)
+    ]
 
 
 def _tree_snapshot(tree: Path) -> dict[str, bytes | None]:
@@ -209,7 +215,7 @@ def test_check_1_the_server_starts_as_its_own_process_lists_its_reading_tools_an
 def test_check_2_the_returned_stations_equal_the_picked_seeds_checklist_lines(built_root):
     seed_file = _picked_seed_text_file(_built_journey(built_root))
     assert seed_file is not None
-    expected = _checklist_in(seed_file)
+    expected = _stations_by_the_parser(seed_file)
 
     with _running_server() as child:
         _open_session(child)

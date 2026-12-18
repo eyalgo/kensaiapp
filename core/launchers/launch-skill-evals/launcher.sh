@@ -2,6 +2,7 @@
 #
 # launcher.sh (launch-skill-evals) — deterministic, pollution-proof launcher for one skill-evals round.
 #
+# Version: 1.16.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.15.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.15.1 — launchers run on the locked Python
 # Version: 1.15.0 — the other six launchers run on the package's turn-on
@@ -162,10 +163,8 @@
 set -euo pipefail
 
 # --- resolve the instance root (the caller's cwd) and cd there ----------------------
-#   This tool lives in <CORE>/launchers/launch-skill-evals/ and is shared across instances, so it
-#   CANNOT derive its instance from its own location. The instance is the caller's cwd;
-#   --instance-root overrides. The cd is load-bearing: `claude --bg` inherits THIS shell's cwd, and
-#   stage_fixtures.py writes a repo-RELATIVE Product path that only resolves from the repo root.
+#   The shared argument reader selects the instance root from the caller's cwd or its override.
+#   The agent inherits that cwd so the repo-relative Product path from stage_fixtures.py resolves.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <CORE>/launchers/launch-skill-evals
 CORE_DIR="${SCRIPT_DIR%/launchers/*}"
 [ "$CORE_DIR" != "$SCRIPT_DIR" ] || { echo "launch-skill-evals: no /launchers/ ancestor above $SCRIPT_DIR — refusing to guess <CORE>" >&2; exit 1; }
@@ -173,10 +172,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=/dev/null
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root launch-skill-evals "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 WATCHER="${LAUNCH_EVALS_WATCHER:-$CORE_DIR/tools/watch_agent.py}"
 NOTIFIER="${LAUNCH_EVALS_NOTIFIER:-${KENSAIAPP_NOTIFIER:-}}"
@@ -209,6 +207,7 @@ for arg in "${@:2}"; do
     --dry-run)    dry_run=1 ;;
     --keep-awake) keep_awake=1 ;;
     --force)      force=1 ;;
+    *)            die "$(pin_argument_refusal "$arg")" ;;
   esac
 done
 [ -n "$skill" ] || die "usage: launch-skill-evals <skill> [--dry-run] [--keep-awake] [--force]"

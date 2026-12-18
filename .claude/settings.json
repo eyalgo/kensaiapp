@@ -68,6 +68,15 @@
         ]
       },
       {
+        "matcher": "Read|Grep|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PROJECT_DIR}/core/tools/locked_python.sh\" \"${CLAUDE_PROJECT_DIR}/core/tools/kensai/entrypoints/prompt_read_guard.py\""
+          }
+        ]
+      },
+      {
         "matcher": "Edit|Write",
         "hooks": [
           {

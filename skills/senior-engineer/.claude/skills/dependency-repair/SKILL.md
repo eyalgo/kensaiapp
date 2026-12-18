@@ -19,7 +19,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "2.0.0"
+  version: "2.1.2"
   created: "2026-10-24"
   category: execution
   tags: dependencies, advisories, repair, main, senior-engineer
@@ -109,12 +109,17 @@ The branch is `main` as it stands. **The red is the audit's** — the red this s
 audit reporting advisories, whether or not the product's suite runs the audit. Run the audit the shared
 file's § *The audit command is the product's, not yours* names, in the `code_worktree`, with its standard
 output and its standard error each captured to its own file in `<scratch>`, a folder made with
-`mktemp -d` outside the worktrees. Give both files to `normalise`, then give its list and the product's
-exception record to `find-lapsed`, with the NFDR's window as `--window` where it names one. The calls are
-the shared file's § *The bookkeeping goes through one tool*. An advisory whose entry comes back
-**holding** is answered. Output that `normalise` refuses counts as an audit that cannot run, and the
-closing message quotes the refusal. **No audit named, an audit that cannot run, or no advisory it has not
-already answered** — an exception within its window is answered — → there is no red of the audit's.
+`mktemp -d` outside the worktrees. **Where the NFDR's audit is `cargo audit`**, the audit of a Rust
+product's dependencies, add `--json` to the command unless it already asks for JSON output, with
+`--json` or any other spelling. Adding `--json` is the one change you make to the NFDR's command. Every
+other word of it runs as the NFDR writes it. Give both files to `normalise`, then give its list and the
+product's exception record to `find-lapsed`, with the NFDR's window as `--window` where it names one.
+A `cargo audit`'s two files go to `normalise` with `--from cargo-audit`. Every other audit's two files
+go to `normalise` with no `--from`. The calls are the shared file's § *The bookkeeping goes through one
+tool*. An advisory whose entry comes back **holding** is answered. Output that `normalise` refuses
+counts as an audit that cannot run, and the closing message quotes the refusal. **No audit named, an
+audit that cannot run, or no advisory it has not already answered** — an exception within its window is
+answered — → there is no red of the audit's.
 
 Then there is nothing this skill repairs: nothing has been committed, so remove `<scratch>`
 (`rm -rf "<scratch>"`, in a command of its own), remove the worktrees
@@ -166,7 +171,7 @@ once the code it describes has. `<repository>` is that repository's **main worki
 `main` (the first entry `git -C <any worktree> worktree list` prints), because the merge runs there.
 
 The builder refuses a merge to `main` whose branch adds no entry under `## [Unreleased]` in a
-`CHANGELOG.md`, unless the merge declares `--user-invisible "<reason>"` (`<CORE>/tools/commit_builder.py`,
+`CHANGELOG.md`, unless the merge declares `--user-invisible "<reason>"` (`<CORE>/tools/kensai/domain/commit_builder/changelog_contract.py`,
 "A merge into `main` lands only when the branch adds an entry under `## [Unreleased]`"). So every merge
 carries an entry or a declaration, and every repository is checked before any of them merges.
 
@@ -212,7 +217,7 @@ first and the instance last. Pass `--reasoning-effort` exactly as the run's boot
 and omit it when the bootstrap names none (`<CORE>/doctrine/governance/commit_via_builder.md` item 7).
 
 ```sh
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo "<repository>" merge \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo "<repository>" merge \
   --check-only \
   --branch <key> --target-branch main \
   --description "dependency-repair — <what was fixed and excepted, in a phrase>" \

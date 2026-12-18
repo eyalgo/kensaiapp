@@ -1,0 +1,78 @@
+# The tools product's gate image: the container its test suite runs in, on this Mac and on CI.
+# The owner's rulings, 2026-12-09: tests and analyzers run in a container that carries their tools
+# pinned, never on the machine; the image is CI's system (Ubuntu 24.04), built native arm64 for the
+# Mac and amd64 for GitHub. Every download below is pinned by version and checksum, per processor.
+#
+# Build:  podman build --arch arm64 -t localhost/kensai-tools-gate:1 core/tools/gate-image
+#         (amd64 for CI: --arch amd64)
+FROM docker.io/library/ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
+
+ARG TARGETARCH
+
+ENV DEBIAN_FRONTEND=noninteractive \
+    PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright \
+    PATH=/opt/python/bin:/opt/node/bin:/opt/quality/bin:/opt/quality/npm/node_modules/.bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+RUN apt-get update -qq \
+ && apt-get install -y -qq --no-install-recommends ca-certificates curl xz-utils git libatomic1 tzdata \
+ && rm -rf /var/lib/apt/lists/*
+
+# Python 3.14.5, the standalone build CI pins (the amd64 checksum is CI's own).
+RUN case "$TARGETARCH" in \
+      amd64) arch=x86_64;  sum=dc10977b0db3bef1ee2275107fde6fe9c148135b556fa352e83c6baa67d17ed6 ;; \
+      arm64) arch=aarch64; sum=bea1aa66159eaf97ade1225e40b7060d709154da961aa37792bb8066d8f6af49 ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://releases.astral.sh/github/python-build-standalone/releases/download/20260510/cpython-3.14.5%2B20260510-${arch}-unknown-linux-gnu-install_only_stripped.tar.gz" -o /tmp/python.tar.gz \
+ && echo "$sum  /tmp/python.tar.gz" | sha256sum -c - \
+ && mkdir -p /opt/python && tar -xzf /tmp/python.tar.gz -C /opt/python --strip-components=1 \
+ && rm /tmp/python.tar.gz
+
+# Node 26.10.0, the build CI pins (the amd64 checksum is CI's own).
+RUN case "$TARGETARCH" in \
+      amd64) arch=x64;   sum=ca70e9e349de048b9522abb3adc05b3bd6f43c5ffd3ec57916c7da292f59f022 ;; \
+      arm64) arch=arm64; sum=7a6353f63eb3d04765004b4adf172616243e4522434635cb1d26288658b04ab5 ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL "https://nodejs.org/dist/v26.10.0/node-v26.10.0-linux-${arch}.tar.xz" -o /tmp/node.tar.xz \
+ && echo "$sum  /tmp/node.tar.xz" | sha256sum -c - \
+ && mkdir -p /opt/node && tar -xJf /tmp/node.tar.xz -C /opt/node --strip-components=1 \
+ && rm /tmp/node.tar.xz
+
+# uv 0.11.14, the version the instance's test command runs.
+COPY --from=ghcr.io/astral-sh/uv:0.11.14@sha256:1025398289b62de8269e70c45b91ffa37c373f38118d7da036fb8bb8efc85d97 /uv /uvx /usr/local/bin/
+
+# Chromium, for the Behave starter's browser scenario, at the Playwright the starter locks.
+RUN uvx --python /opt/python/bin/python3 --from playwright==1.65.1 playwright install --with-deps chromium \
+ && rm -rf /var/lib/apt/lists/* /root/.cache/uv
+
+# The code-quality analyzers, at the versions and checksums the code-quality manifest
+# (core/templates/code-quality/tools.json) pins. rust-code-analysis publishes no arm64 Linux build,
+# so the arm64 image carries it only where one exists: amd64.
+RUN case "$TARGETARCH" in \
+      amd64) scc=Linux_x86_64; scc_sum=c7328436d3027f4357d3d7853f7dc3ac2bbcb4ca08f1adad91a27c593884079b; \
+             sc=x86_64; sc_sum=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754; \
+             jscpd=jscpd-linux-x64-gnu; jscpd_sum='sha512-BbL0HypadbjpxNfK/KY4CfpD4sCd2zf9HpFnGwwOjdryjdTG098isft/95BiS/XvZjVT3p6lwLf5ToI97OoqCg==' ;; \
+      arm64) scc=Linux_arm64; scc_sum=6e0d2a1f8d3540ba7df185477dec40bb7340f1b214bfd303147de5cad2bd7b8b; \
+             sc=aarch64; sc_sum=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491; \
+             jscpd=jscpd-linux-arm64-gnu; jscpd_sum='sha512-08d2DKt9BELglfZj0ZfhEs7I4gxiAk9Iflgjnsd0z4pB1OjWA4+DGDbfWmGOf6W2sVMDpwkVoa5Q5DWaOMPyoA==' ;; \
+      *) echo "unsupported architecture: $TARGETARCH" >&2; exit 1 ;; \
+    esac \
+ && mkdir -p /opt/quality/bin /tmp/q && cd /tmp/q \
+ && curl -fsSL "https://github.com/boyter/scc/releases/download/v4.1.0/scc_${scc}.tar.gz" -o scc.tar.gz \
+ && echo "$scc_sum  scc.tar.gz" | sha256sum -c - && tar -xzf scc.tar.gz -C /opt/quality/bin scc \
+ && curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v0.12.0/shellcheck-v0.12.0.linux.${sc}.tar.xz" -o sc.tar.xz \
+ && echo "$sc_sum  sc.tar.xz" | sha256sum -c - && tar -xJf sc.tar.xz \
+ && cp shellcheck-v0.12.0/shellcheck /opt/quality/bin/shellcheck \
+ && if [ "$TARGETARCH" = amd64 ]; then \
+      curl -fsSL https://github.com/mozilla/rust-code-analysis/releases/download/v0.0.25/rust-code-analysis-linux-cli-x86_64.tar.gz -o rca.tar.gz \
+      && echo '9ec2a217b8ff191e02dab5d5f2eee6158b63fd975c532b2c5d67c2e6c7249894  rca.tar.gz' | sha256sum -c - \
+      && tar -xzf rca.tar.gz -C /opt/quality/bin; \
+    fi \
+ && npm install --prefix /opt/quality/npm --no-audit --no-fund jscpd@5.4.3 \
+ && node -e 'const p = require("/opt/quality/npm/package-lock.json").packages; const pins = {"node_modules/jscpd": "sha512-2Ult/j407sgAx4Z8kW4nOB3wfGwvtyKyPN9XE+tbvNEP/QemBN8pijKtG6zC+8nfMuIiiWjNcez7VZo5ZjJRtA==", ["node_modules/" + process.argv[1]]: process.argv[2]}; for (const k in pins) { if (!p[k] || p[k].integrity !== pins[k]) { console.error("npm integrity mismatch for " + k); process.exit(1); } }' "$jscpd" "$jscpd_sum" \
+ && PIP_ROOT_USER_ACTION=ignore /opt/python/bin/python3 -m pip install --quiet lizard==1.26.1 \
+ && cd / && rm -rf /tmp/q /root/.npm
+
+# The suite runs git in a checkout the container's root does not own.
+RUN git config --system --add safe.directory '*'

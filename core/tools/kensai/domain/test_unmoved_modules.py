@@ -68,7 +68,7 @@ git ls-files 'core/tools/*.py' | grep -v -E '(^|/)(test_[^/]*|conftest\\.py)$'
 **Count:** 2
 
 - `core/tools/chain.py`
-- `core/tools/commit_builder.py`
+- `core/tools/deliver_change.py`
 
 ## Part 4 — four
 
@@ -86,7 +86,7 @@ git ls-files 'core/tools/*.py' | grep -v -E '(^|/)(test_[^/]*|conftest\\.py)$'
 WELL_FORMED_ENTRIES = (
     ("core/tools/gate_suite.py", Part(2)),
     ("core/tools/chain.py", Part(3)),
-    ("core/tools/commit_builder.py", Part(3)),
+    ("core/tools/deliver_change.py", Part(3)),
     ("core/launchers/walk/launcher.sh", Part(4)),
     (".claude/hooks/context_cap.py", Part(5)),
 )
@@ -342,7 +342,7 @@ def test_several_faults_are_all_named_with_the_path_lines_sorted_by_path_first()
     text = edited(
         ("**Total:** 5\n", "**Total:** 8\n- `core/tools/zed.py`\n"),
         ("`core/tools/chain.py`", "`core/tools/walk_stop.py`"),
-        ("`core/tools/commit_builder.py`", "`core/tools/walk_stop.py`"),
+        ("`core/tools/deliver_change.py`", "`core/tools/walk_stop.py`"),
     )
 
     assert parse_queue(text).findings == (

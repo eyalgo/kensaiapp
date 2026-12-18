@@ -19,12 +19,12 @@ from kensai_mcp.adapters.journey import (
     DiskSkillFiles,
     SubprocessLauncherProcess,
 )
+from kensai_mcp.domain.journey.launcher_call import LauncherProcess
 from kensai_mcp.ports.journey import (
     ChangeStateFiles,
     InstanceRootMarks,
     JourneyFiles,
     LauncherDeclarations,
-    LauncherProcess,
 )
 from server_test_support import _launcher_md
 

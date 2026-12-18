@@ -1,5 +1,5 @@
 ---
-version: "1.2.5"
+version: "1.7.0"
 ---
 
 # Shell — toolchain
@@ -68,8 +68,10 @@ as `"$SCRIPT_DIR/locked_python.sh"`.
 
 ## What may be depended on, and how a new dependency is admitted
 
-**Nothing is installed for shell.** There is no dependency to add, pin or lock, so the question a
+**Nothing is installed to run shell.** There is no dependency to add, pin or lock, so the question a
 toolchain file usually answers becomes a narrower one: which programs a file may assume are present.
+Two analyzers measure it, both required: ShellCheck is installed, and ShellMetrics ships with the
+code-quality step (§ Measuring shell below).
 
 Three tiers, all visible in the corpus:
 
@@ -102,6 +104,34 @@ tier 3 and a skipped-with-a-reason line.
 `sed -i` (which takes a mandatory argument on BSD and not on GNU) appears nowhere in the corpus, and
 `sort -V` is rejected by name at `core/tools/launch-fix-author.sh`. `languages/README.md` § Audit
 records the same trap one level up for `find -printf`.
+
+## Measuring shell
+
+`quality_gates.md` § Measured, not gated says what the step reports. These are the tools it reads,
+each pinned exactly in the tools manifest (`code-quality-tools.json`, from
+`core/templates/code-quality/tools.json`), and each **required**. ShellMetrics ships with the step.
+Every other row is an installed prerequisite, and without one the step reports what the absent tool
+left not measured and fails, except on a walk run with `--gate-owners-mac`.
+
+| Tool | Pin | Role |
+|---|---|---|
+| ShellCheck | 0.12.0 | lint diagnostics |
+| ShellMetrics | 0.5.0 with a local quoted-data correction; upstream revision b3bfff2af6880443112cdbf2ea449440b30ab9b0, patch Git blob c683639e0f9fec50cddb703134fb705ca4485886, bundled script SHA-256 3e441936e204ca655c8551e73402d57c6e5b3cf995f2664320404a79959647da | function size and cyclomatic complexity |
+| scc | 4.1.0 | per-file size |
+| jscpd | 5.4.3 at its own default detection settings, on Node 18 or later | duplication |
+| Parser shell | Bash 3.2.57 (macOS system bash), Bash 5.2.21 (the CI image), or Bash 5.2.21 for arm64 (an Ubuntu 24.04 container on an arm64 Mac), named by the manifest's profile for the system and processor | syntax preflight and the shell ShellMetrics runs under |
+
+ShellMetrics is never installed, on a Mac or in CI. It is the data file
+`core/tools/kensai/adapters/code_quality/vendor/shellmetrics`, which the portable measurement command
+carries in its archive. The file is the pinned upstream source with the local correction for quoted
+data. Applying `core/tools/gate-image/shellmetrics.patch` to
+`core/tools/kensai/adapters/code_quality/fixtures/shellmetrics_upstream.txt` reproduces it byte for
+byte, which `core/tools/tests/architecture/test_shellmetrics_pins.py` checks. Running ShellMetrics
+unmodified means passing the hash-verified bundled script to Bash unchanged during analysis.
+
+The ceiling above is about what a shell file may use, and this table does not move it: the analyzers are
+tools run over the file and never part of it. A parser shell of another version is refused rather than
+accepted, so a profile is added to the manifest with its fixtures before it is used.
 
 ## Versioning
 

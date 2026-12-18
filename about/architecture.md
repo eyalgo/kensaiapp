@@ -188,7 +188,7 @@ core/launchers/walk/launcher.sh my-app
 
 ## Rules the system enforces
 
-Some of KensaiApp's rules are held by code rather than by the model: hooks, a commit check and the
+Some of KensaiApp's rules are held by code rather than by the model: hooks, commit checks and the
 launchers.
 
 | Guard | What it does |
@@ -197,10 +197,12 @@ launchers.
 | `read_first_guard.py` | Refuses an agent run's acting calls until it has read the files its agent file tells it to read first |
 | `brief_anchor_guard.py` | Refuses to spawn an agent whose brief cites something that is not there |
 | `written_forward_guard.py` | Refuses a write that narrates a file's own state into a scoped document |
+| `prompt_read_guard.py` | Refuses a launched developer run that reads its skill's phase instructions directly, and sends it to the program that hands each phase's instructions only in that phase |
 | `context_cap.py` | Tells a developer run past its context cap to finish its task, commit, and hand over to a fresh run. It reads the run's context through ka-telemetry; without the package, it caps nothing and says so |
 | `task_map_salience.py`, `manifest_salience.py`, `standing_rules_salience.py` | Inject, at every session and subagent start, the task-to-rule map, the map of where files live, and the rules that bind without being looked up |
-| `commit-msg` check | Refuses a commit or merge that lacks its required trailers, such as `Role:` and `Surface:` |
-| `pre-commit` check | Refuses a commit that narrates a file's own state into a scoped document, a test that reads the machine it runs on, and a record that names the machine |
+| `commit-msg` check | Refuses a commit or merge that lacks its required trailers, such as `Role:` and `Surface:`, and a launched developer run's commit made in a phase whose instructions it was never handed |
+| `pre-commit` check | Refuses a commit that narrates a file's own state into a scoped document, a test that reads the machine it runs on, a record that names the machine, a file left over its size budget and no smaller than before, a piece moved out of a file while its tests stay behind, a station on a seed's checklist the journey cannot read, and a new module of KensaiApp's own placed outside its layers |
+| `pre-merge-commit` check | Holds a one-step merge to the size guard, the moved-tests check, the seed-item check and the queue of unmoved modules |
 | Permission mode | A launched Claude run uses Claude Code's auto permission mode, and no launcher bypasses permissions. A run started in the background, the default, can still stop on a prompt and wait; a print run takes none, so an action it would have to ask about is denied and the run carries on |
 | Product checkout | A run that leaves new uncommitted changes in the product's checkout halts the walk, with nothing relaunched over them |
 | Pins | A launched run reads a frozen copy of the shared core, so an edit made after the launch cannot reach it. `build-idea` takes a new pin when the host has changed |

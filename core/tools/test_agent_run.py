@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -611,9 +612,7 @@ def test_codex_settings_env_prefixes_the_command():
 
 
 def test_codex_settings_env_reaches_the_commands_codex_starts():
-    """The pin's `core.hooksPath` travels as `GIT_CONFIG_*` in the settings `env`. Under the
-    owner's `shell_environment_policy` (inherit = "core") only a `set` entry reaches the `git` a
-    Codex run starts, so each variable is a `set` entry too — or a Codex commit skips the hooks."""
+    """Explicit settings deliver Git entries; this does not exercise inherited variables."""
     settings = json.dumps({"env": {"GIT_CONFIG_COUNT": "1",
                                    "GIT_CONFIG_KEY_0": "core.hooksPath",
                                    "GIT_CONFIG_VALUE_0": "/pin/core/githooks"}})
@@ -624,6 +623,185 @@ def test_codex_settings_env_reaches_the_commands_codex_starts():
     for name, value in (("GIT_CONFIG_COUNT", "1"), ("GIT_CONFIG_KEY_0", "core.hooksPath"),
                         ("GIT_CONFIG_VALUE_0", "/pin/core/githooks")):
         assert ("--config", f"shell_environment_policy.set.{name}={json.dumps(value)}") in pairs
+
+
+def _synthetic_git_bundle():
+    values = ("", "two words", 'a"quote', "back\\slash", "line\nbreak", "/synthetic/hooks")
+    bundle = {"GIT_CONFIG_COUNT": "6"}
+    for index, value in enumerate(values):
+        bundle[f"GIT_CONFIG_KEY_{index}"] = "core.hooksPath" if index == 5 else "test.repeat"
+        bundle[f"GIT_CONFIG_VALUE_{index}"] = value
+    return bundle
+
+
+def _explicit_shell_env(command):
+    prefix = "shell_environment_policy.set."
+    result = {}
+    for flag, value in zip(command, command[1:]):
+        if flag == "--config" and value.startswith(prefix):
+            name, encoded = value[len(prefix):].split("=", 1)
+            assert name not in result, f"duplicate explicit variable: {name}"
+            result[name] = tomllib.loads(f"value={encoded}")["value"]
+    return result
+
+
+def _process_env_prefix(command):
+    if command[0] != "env":
+        return {}
+    result = {}
+    for entry in command[1:]:
+        if "=" not in entry:
+            break
+        name, value = entry.split("=", 1)
+        result[name] = value
+    return result
+
+
+def test_codex_inherited_git_bundle_is_explicit():
+    bundle = _synthetic_git_bundle()
+    request = RunRequest(prompt="work", inherited_git_env=tuple(bundle.items()))
+
+    command = CodexAdapter().command(request)
+
+    assert _process_env_prefix(command) == bundle
+    assert _explicit_shell_env(command) == {**bundle, "KENSAIAPP_RUN_PROVIDER": "codex"}
+    assert request.inherited_git_env == tuple(bundle.items())
+
+
+@pytest.mark.parametrize("value", [
+    "/synthetic/\U0001f680/hooks", "caf\u00e9\x7f", "literal \\ud83d\\ude80",
+    "\b\f\n\r\t\x01 \"quoted\" \\",
+])
+@pytest.mark.parametrize("explicit", [False, True])
+def test_codex_git_values_round_trip_as_toml(value, explicit):
+    bundle = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath",
+              "GIT_CONFIG_VALUE_0": value}
+    request = RunRequest(
+        prompt="work",
+        inherited_git_env=() if explicit else tuple(bundle.items()),
+        settings=json.dumps({"env": bundle}) if explicit else None,
+    )
+
+    command = CodexAdapter().command(request)
+
+    assert _process_env_prefix(command) == bundle
+    assert _explicit_shell_env(command) == {**bundle, "KENSAIAPP_RUN_PROVIDER": "codex"}
+
+
+def test_codex_inherited_git_allowlist_is_exact():
+    allowed = {"GIT_CONFIG_COUNT": "6", "GIT_CONFIG_KEY_001": "test.repeat",
+               "GIT_CONFIG_VALUE_001": "value", "GIT_CONFIG_KEY_9": "test.other"}
+    excluded = {name: "synthetic-only" for name in (
+        "API_KEY", "TOKEN", "SECRET", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_KEY_",
+        "GIT_CONFIG_VALUE_-1", "GIT_CONFIG_KEY_1x", "GIT_CONFIG_KEY_١",
+        "GIT_CONFIG_VALUE_１", "GIT_CONFIG_COUNT_EXTRA", "XGIT_CONFIG_KEY_1",
+        "GIT_CONFIG_KEY_1\n", "git_config_count",
+    )}
+
+    selected = agent_run.select_inherited_git_env({**allowed, **excluded})
+    command = CodexAdapter().command(
+        RunRequest(prompt="work", inherited_git_env=tuple(selected.items()))
+    )
+
+    assert selected == allowed
+    assert _process_env_prefix(command) == allowed
+    assert _explicit_shell_env(command) == {**allowed, "KENSAIAPP_RUN_PROVIDER": "codex"}
+    policy = [value for flag, value in zip(command, command[1:]) if flag == "--config"]
+    assert all(value.startswith("shell_environment_policy.set.") for value in policy)
+
+
+@pytest.mark.parametrize("count", ["6", "0"])
+def test_codex_explicit_settings_override_inherited_git(count):
+    inherited = _synthetic_git_bundle()
+    explicit = {"OTEL_FIRST": "first", "GIT_CONFIG_COUNT": count,
+                "GIT_CONFIG_VALUE_1": "override", "OTEL_LAST": "last"}
+    command = CodexAdapter().command(RunRequest(
+        prompt="work", inherited_git_env=tuple(inherited.items()),
+        settings=json.dumps({"env": explicit}),
+    ))
+
+    effective = {**inherited, **explicit}
+    assert _process_env_prefix(command) == effective
+    assert _explicit_shell_env(command) == {**effective, "KENSAIAPP_RUN_PROVIDER": "codex"}
+    assert list(_explicit_shell_env(command)).index("OTEL_FIRST") < list(
+        _explicit_shell_env(command)
+    ).index("OTEL_LAST")
+
+
+@pytest.mark.parametrize("bundle", [
+    {}, {"GIT_CONFIG_COUNT": "bad"}, {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "x.y"},
+    {"GIT_CONFIG_VALUE_7": "orphan"}, {"GIT_CONFIG_COUNT": "0"},
+])
+def test_codex_absent_or_incomplete_git_is_not_synthesized(bundle):
+    selected = agent_run.select_inherited_git_env(bundle)
+    request = RunRequest(prompt="work", inherited_git_env=tuple(selected.items()))
+    command = CodexAdapter().command(request)
+
+    assert _process_env_prefix(command) == bundle
+    assert _explicit_shell_env(command) == {**bundle, "KENSAIAPP_RUN_PROVIDER": "codex"}
+    if not bundle:
+        assert command == CodexAdapter().command(RunRequest(prompt="work"))
+
+
+@pytest.mark.parametrize("shape", ["foreground", "background", "resume", "native"])
+def test_codex_inherited_git_reaches_each_run_shape(shape):
+    bundle = _synthetic_git_bundle()
+    fields = {"inherited_git_env": tuple(bundle.items())}
+    if shape == "resume":
+        fields["resume_session_id"] = "thread-1"
+    if shape == "native":
+        fields.update(skill_name="example", skill_path=Path("/synthetic/SKILL.md"))
+    request = RunRequest(prompt="work", **fields)
+    adapter = CodexAdapter()
+    command = (adapter.background_command(request) if shape == "background"
+               else adapter.command(request))
+
+    assert _process_env_prefix(command) == bundle
+    assert _explicit_shell_env(command) == {**bundle, "KENSAIAPP_RUN_PROVIDER": "codex"}
+    for other in (ClaudeAdapter(), GeminiAdapter()):
+        other_request = replace(request, skill_name=None, skill_path=None)
+        assert not _explicit_shell_env(other.command(other_request))
+        assert not _process_env_prefix(other.command(other_request))
+
+
+@pytest.mark.parametrize("args", [[], ["--background", "--log", "synthetic-log"],
+                                  ["--resume-session", "thread-1"]])
+def test_codex_cli_carries_inherited_git_without_git_settings(tmp_path, args):
+    home = tmp_path / "home"
+    home.mkdir()
+    bundle = _synthetic_git_bundle()
+    explicit = {"OTEL_SERVICE_NAME": "synthetic-service"}
+    result = subprocess.run(
+        [sys.executable, "-S", str(_SCRIPT), "--provider", "codex", "--prompt", "work",
+         "--settings", json.dumps({"env": explicit}), "--print-argv", *args],
+        cwd=tmp_path, env={"HOME": str(home), "TMPDIR": str(tmp_path),
+                           **bundle, "UNRELATED_SECRET": "synthetic-only"},
+        capture_output=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    command = result.stdout.decode().rstrip("\0").split("\0")
+    effective = {**bundle, **explicit}
+    assert _process_env_prefix(command) == effective
+    assert _explicit_shell_env(command) == {
+        **effective, "KENSAIAPP_RUN_PROVIDER": "codex",
+        "UV_CACHE_DIR": str(tmp_path / f"kensaiapp-uv-cache-{os.getuid()}"),
+    }
+
+
+def test_codex_captures_git_after_environment_loading(monkeypatch):
+    bundle = _synthetic_git_bundle()
+    processes = create_autospec(agent_run.Processes, spec_set=True, instance=True)
+    processes.run.return_value = 0
+    loader = create_autospec(agent_run._load_environment_files, spec_set=True)
+    loader.side_effect = lambda: [monkeypatch.setenv(key, value) for key, value in bundle.items()]
+
+    assert agent_run.main(["--provider", "codex", "--prompt", "work"],
+                          processes=processes, load_environment=loader) == 0
+
+    loader.assert_called_once_with()
+    command = processes.run.call_args.args[0]
+    assert all(_explicit_shell_env(command)[key] == value for key, value in bundle.items())
 
 
 def test_codex_settings_env_keeps_document_order():

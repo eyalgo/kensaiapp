@@ -365,6 +365,9 @@ _CARRIED = {
     "seat",
     # Carried by the pin delivery, so refused only with no pin.
     "served_skills",
+    # The routed Claude Code child inherits the process environment, which holds the Git
+    # snapshot the field records; only the Codex adapter needs it handed over explicitly.
+    "inherited_git_env",
 }
 _REFUSED = {"core_root", "skill_name", "skill_path"}
 

@@ -15,6 +15,9 @@ from pathlib import Path
 import pytest
 
 import chain_development
+from kensai.domain import closing_text
+from kensai.domain.phase_prompts import Phase
+from kensai.entrypoints.phase_prompt import Printed, printed_text, read_prompt_bytes
 
 _REPO = Path(__file__).resolve().parents[2]
 _SECTION = "Asking QA to change its scenarios"
@@ -77,7 +80,20 @@ def _seat(step_id: str, skill: str, path: Path) -> Seat:
     assert len(headed) == 1, f"{skill}: {_SECTION} is headed in {headed}"
     read = [path] if headed[0] == path else files
     text = " ".join(_collapse(file.read_text("utf-8")) for file in read)
-    return Seat(step_id, skill, path, text, _collapse(headed[0].read_text("utf-8")))
+    return Seat(step_id, skill, path, text, _collapse(_as_handed(headed[0])))
+
+
+def _as_handed(file: Path) -> str:
+    """The file as a run is handed it. A phase prompt holding the closing commit's slot reaches
+    the run only through `phase_prompt.py`, which fills the slot with that phase's part of the
+    closing text, so the section is read as that command prints it."""
+    data = file.read_bytes()
+    if not closing_text.has_slot(data):
+        return data.decode("utf-8")
+    phase = next(phase for phase in Phase if phase.prompt_file == file.name)
+    printed = printed_text(phase, _REPO / "core", read_prompt_bytes)
+    assert isinstance(printed, Printed), f"{file.name}: {printed}"
+    return printed.text.decode("utf-8")
 
 
 _SEATS = _seats()

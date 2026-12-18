@@ -13,7 +13,7 @@ description: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.13.0"
+  version: "1.13.1"
   created: "2026-09-14"
   category: journey
   tags: nemawashi, pick, pm, journey
@@ -102,7 +102,7 @@ bootstrap names the level, and omit it when the bootstrap names none
 (`<CORE>/doctrine/governance/commit_via_builder.md` item 7). Drop `--add` when step 3 printed the skip line:
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<old path>" "<new path>" --add "<context path>" \
   --subject "pick: <seed>" --body "$(cat <record file>)" \
   --actor pm --skill seed-pick --prompt seed-pick/thin \

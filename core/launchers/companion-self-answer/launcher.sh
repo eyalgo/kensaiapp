@@ -2,6 +2,7 @@
 #
 # launcher.sh (companion-self-answer) — deterministic, pollution-proof launcher for a
 # companion-self-answer run: answering an open-issues companion with nobody in the room.
+# Version: 4.12.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 4.11.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 4.11.1 — the two launcher permission tests refuse through a seam, not a file mode
 # Version: 4.11.0 — the Definition of Done becomes the finish line
@@ -192,10 +193,8 @@ set -euo pipefail
 #   This tool lives in <CORE>/launchers/companion-self-answer/ and is shared across instances, so
 #   it CANNOT derive its instance from its own location. The instance is the caller's cwd;
 #   --instance-root overrides. The cd is load-bearing: the run inherits THIS shell's cwd.
-#   SCRIPT_DIR is a sibling of <CORE>/tools/; the watcher and the shared completion-watch home
-#   resolve via CORE_DIR — derived from this folder's own location, not a fixed number of parent
-#   steps. The sibling-launchers dir is one hop up. The agent groups are found under the host root,
-#   and the loaders under <CORE>.
+#   CORE_DIR resolves the watcher and loaders from this script's location.
+#   The agent groups live under the host root.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"   # <CORE>/launchers/companion-self-answer
 CORE_DIR="${SCRIPT_DIR%/launchers/*}"
 [ "$CORE_DIR" != "$SCRIPT_DIR" ] || { echo "companion-self-answer: no /launchers/ ancestor above $SCRIPT_DIR — refusing to guess <CORE>" >&2; exit 1; }
@@ -204,10 +203,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
 SKILLS_ROOT="${LAUNCH_COMPANION_SELF_ANSWER_SKILLS_ROOT:-${CORE_DIR%/core}}"   # the host root: a satellite holds no skills of its own
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root companion-self-answer "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 # Completion-notification pair (see the watcher block at the bottom).
 WATCHER="${LAUNCH_COMPANION_SELF_ANSWER_WATCHER:-$CORE_DIR/tools/watch_process.py}"

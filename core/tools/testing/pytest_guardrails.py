@@ -47,8 +47,8 @@ host it would reach. These exist for the test that forgets, as `conftest.py`'s n
 6. **No live Ollama server.** An `ollama` command is refused unless a server answers at
    `KENSAIAPP_OLLAMA_URL`, else `http://localhost:11434`, which is the owner's own server. Left
    alone, a suite would pass or fail on whether that server happens to be running, and a test could
-   spend the owner's local model. Every test is given an `http://127.0.0.1:<port>` address where
-   nothing listens; a test that needs a server sets its own over it.
+   spend the owner's local model. Every test is given `http://127.0.0.1:0`, where no server can
+   listen, without opening a socket to choose it; a test that needs a server sets its own over it.
 7. **No real home.** A test may read only what is committed beside it or what it makes itself
    (`<CORE>/doctrine/engineering/testing_doctrine.md` § *A test reads nothing of the machine it
    runs on*). `HOME` (and `USERPROFILE`) point at an empty folder made for each test, and the
@@ -219,7 +219,7 @@ import pytest
 
 import empty_home
 
-__version__ = "1.13.1"
+__version__ = "1.13.2"
 
 
 class RealNetworkConnectionError(Exception):
@@ -343,12 +343,10 @@ def _no_ambient_provider_force(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_ambient_ollama(monkeypatch):
-    """No test reaches the owner's Ollama server — see guard 6 in the module docstring. The port
-    is one the OS just handed out and this fixture has closed again, so nothing listens on it."""
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        port = probe.getsockname()[1]
-    monkeypatch.setenv("KENSAIAPP_OLLAMA_URL", f"http://127.0.0.1:{port}")
+    """No test reaches the owner's Ollama server — see guard 6 in the module docstring. Port 0 is
+    the one no server can listen on, so the address answers nowhere, and naming it opens no socket:
+    a sandbox that refuses every bind, as Codex's does, still runs the suite."""
+    monkeypatch.setenv("KENSAIAPP_OLLAMA_URL", "http://127.0.0.1:0")
 
 
 # The real home and environment, read at import, before any fixture has replaced the home.

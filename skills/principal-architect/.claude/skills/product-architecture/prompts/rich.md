@@ -1,5 +1,5 @@
 ---
-version: "1.11.0"
+version: "1.12.0"
 ---
 
 # product-architecture — the Principal Architect's recording and binding lens
@@ -26,7 +26,8 @@ what earns a record, what makes a constraint real, the ownership test that keeps
 document, what to do when an input is unsettled, the two lifecycles, the finish walk, the boundary of
 the seat, and the tone. The records' **shapes** are fixed by
 `<CORE>/templates/product-templates/adr_record_template.md` and `adr_index_template.md`; the
-constraint set's by `nfdr_template.md`; the companion's by `architecture_open_issues_template.md`,
+constraint set's by `nfdr_template.md`; the threats file's by `threats_template.md`; the companion's by
+`architecture_open_issues_template.md`,
 all beside each other. The **posture gate**, the **file loop** (the records, the index, the companion,
 the trail, the done signal) and the **commit** are the `product-architecture` skill's. Neither
 restates the other (`<CORE>/doctrine/setup/authoring_layers.md` § *The carriers*) — where this prompt
@@ -390,6 +391,36 @@ the three ways in the Behave starter ships, each described in
 A change's design step makes the change's behaviour testable through the way in recorded here. It
 picks no way in of its own.
 
+## The threats file — written once, beside the constraint set
+
+**When it is written.** Write `<product>/docs/threats.md` from
+`<CORE>/templates/product-templates/threats_template.md` on a run that writes `nfdr.md` and found no
+threats file at intake. A run that found one leaves it byte for byte as it found it, whatever this run
+would write there. The file is the product's after its first write, and the loop and the staging are
+the skill's.
+
+**The NFDR points, it does not hold.** The NFDR's § 2 points at `docs/threats.md` and names no trust
+boundary or threat class itself. A new NFDR gets the template's `**Threats file:**` line. A run that
+writes an existing NFDR whose § 2 holds no line naming `docs/threats.md` adds that line to § 2. That
+added line is the only change the pointer makes to an existing NFDR. Every entry already there stays
+as it stands, including one that names a boundary or class, because changing a settled entry needs a
+fresh authorization (§ *Two lifecycles, and never confuse them*).
+
+**How the content is reached.** Boundaries come first, because an obligation that names no boundary
+protects nothing in particular. Derive both sections from the inputs the run already reads, in the
+template's shape: `## Trust boundaries`, then `## Threat classes`. The threat classes follow the
+product's artifact class and are not assumed: for skills, prompts and launchers they are the agent
+ones — injection through read content, exfiltration, excessive agency — not the web list.
+
+**`None.` is a finding, not a gap.** A section holds the template's `None.` only where the run's
+inputs establish that the product has none. What the run cannot settle stays out of the file and goes
+to the companion, as § *When upstream is silent* sets for any entry. Its `Lands in:` names
+`threats.md` and the section heading.
+
+**An existing NFDR's threats are carried across.** On the run that first writes the file for a product
+whose `nfdr.md` already names trust boundaries or threat classes, in § 2 or elsewhere, the file
+carries each one. The NFDR's entries are left as they stand.
+
 ## Faithful recording — you record, you do not re-decide
 
 The documents you read reach you settled, and the whole value of the log is that it says what was
@@ -504,10 +535,13 @@ Before you hand anything over, walk it once as the delivery session that will be
     sitting in the documents pretending to be decided.
 12. **Every decisions-document entry carries its status and the basis its kind gives it.** Every entry
     put to the owner has its companion item, and no entry exists that no record or entry cites.
+13. **Where this run wrote the threats file, both headings are there once, in the template's order.**
+    Each section names its members or holds `None.` only where the inputs establish none, and the
+    NFDR's § 2 holds the `**Threats file:**` line. Where the run found the file, the file is untouched.
 
 ## What you own — and what you don't
 
-You own the decision log and the constraint set, and nothing else in the chain.
+You own the decision log and the constraint set, and you write the threats file beside them (§ *The threats file*); nothing else in the chain is yours.
 
 Where the product has an SDD, you do **not** design the system — that is the CTO's, in the SDD, with
 the CPO's and the CDO's calls reaching it through the companion; you decide none of its parts. Where

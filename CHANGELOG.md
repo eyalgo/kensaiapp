@@ -11,6 +11,130 @@ clone of the release before must act, the release says so first, under *Upgradin
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-18
+
+### Upgrading from 0.7.1
+
+- **The commit builder moved.** `core/tools/commit_builder.py` is now
+  `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`, and nothing is left at the old
+  path. Where you run it by hand or from a script, type the new path, as in
+  `core/tools/locked_python.sh core/tools/kensai/entrypoints/commit_builder/commit_builder.py --repo . commit …`.
+  Its commands and options are unchanged.
+- **ka-telemetry 0.4.1.** KensaiApp runs on version 0.4.1 of the telemetry package. The setup script
+  installs it only where it is missing, so upgrade a copy you already have with
+  `~/.kensaiapp/venv/bin/pip install ka-telemetry==0.4.1`, then restart a running receiver. The setup
+  script's telemetry part moved to `onboarding/setup_telemetry.sh`, which `onboarding/setup.sh` runs;
+  run the setup script as before.
+- **Install the code-quality analyzers.** Every walk now runs a code-quality step, and it needs scc
+  4.1.0, Lizard 1.26.1, jscpd 5.4.3 with Node 18 or later, rust-code-analysis-cli 0.0.25 and
+  ShellCheck 0.12.0, each at exactly that version. Run `/bin/bash onboarding/setup.sh` again: it
+  offers scc and ShellCheck through Homebrew, and names the install of the other three, which
+  `/bin/bash onboarding/doctor.sh --help` also lists. rust-code-analysis is built with `cargo`, so it
+  needs Rust. An analyzer that is missing or at another version halts the walk at `code-quality`,
+  unless it runs with `--gate-owners-mac`.
+- **A product with no `code-quality.json` is measured by core's default.** The step reads the
+  product's own `code-quality.json` first, then, for a product inside the instance but not under
+  `products/`, the instance root's, and otherwise core's default,
+  `core/templates/code-quality/code-quality.json`, which sets `"size_budget": "fail"`. A product made
+  before this release has no file of its own, so a file the change touched and left over its budget,
+  and no smaller, now fails its walk. To have such files listed instead, give the product a
+  `code-quality.json` that sets `"size_budget": "report"`. A product's own file must set
+  `"size_budget"` to `"fail"` or `"report"`.
+
+### Added
+
+- **A code-quality step on every change.** After Prove and before Security, a program, with no
+  model, measures the product: each file's size, each function's length and complexity, duplication,
+  and ShellCheck's findings on Shell code. Its report separates production code from tests. Each
+  language gives a production file 400 counted lines and a test file 800. Where the product's
+  `code-quality.json` sets `"size_budget": "fail"`, a file the change touched and left over its budget,
+  and no smaller than at the change's base, fails the step; with `"report"`, it is listed. Every other
+  finding is reported and fails nothing. It runs on the small lane too, and a resume with the same
+  inputs measures nothing again. A product the skeleton creates gets the same measurement as a command
+  of its own, `tools/code_quality.pyz`, with its `code-quality.json`, a CI job and, in
+  `docs/code-quality.md`, the commands that install each analyzer on Linux and on a Mac.
+- **The doctor checks the code-quality analyzers.** `onboarding/doctor.sh` has a fourth group,
+  *Needed by the code-quality step*, which checks the five analyzers at their exact versions and
+  reads one at another version as `wrong version`. They do not change its verdict. `onboarding/setup.sh`
+  offers a missing scc or ShellCheck through Homebrew and names the install of each other analyzer, and
+  `brew bundle --file onboarding/Brewfile` installs scc and ShellCheck too.
+- **tracker17.** `products/tracker17/code-quality.json` names what a walk's code-quality step
+  measures in the example app.
+- **Files are held to a size budget.** Every language guide now states the budget, 400 counted lines
+  for a production file and 800 for a test file, and a change that touches a file over its budget
+  leaves it smaller, by moving at least one piece out. The piece's tests move with it. The design names
+  each file a change touches and its budget, the plan puts a split first, and the senior engineer
+  splits what is still over. Two commit checks hold it: the size guard refuses a commit that leaves a
+  touched file over its budget and no smaller, and the moved-tests check refuses a piece moved out
+  while its tests stay behind. A walk runs both over the change branch before the code-quality step
+  and at the close, sends a first refusal back to the developer, and halts `branch-refused` on a
+  second.
+- **No import cycles inside a unit.** The architectural defaults now state that the modules inside
+  one unit form no import cycle, in every language, and require an architecture test for each unit of
+  two or more modules. Each language guide names the tool that checks it: import-linter for Python,
+  cargo-modules for Rust and madge for JavaScript and TypeScript. The developer breaks a cycle inside
+  one part itself. For a cycle between two parts, the developer or the senior engineer may send the
+  walk back to the architect once on a change, and the design and the plan are amended.
+- **A seed's stations have one grammar.** A commit that adds a station to a seed's checklist, or
+  changes one other than by ticking it, is refused when the line breaks the item grammar: a new item
+  reads `- [ ] <slug> — <clause>` on one line. Ticking and moving a seed are never refused. The journey
+  page, the board and the journey server's `read_journey` read stations by the same grammar.
+- **Each product names its threats in a file of its own.** `docs/threats.md` names a product's trust
+  boundaries and threat classes. `product-architecture` writes it with the NFDR, which points at it,
+  the security step reads it, and the PM's review asks for a part it leaves unstated.
+- **The size of each change, before it is built.** `stations-from-seed` and `tobiishi-open` now judge
+  whether one walk can carry a change, against the changes the product, or else the instance, already
+  sealed, and cut one that does not fit. `core/tools/kensai/entrypoints/sealed_sizes.py --project
+  <project>` lists the biggest changes a project has sealed.
+- **A record of each run's size.** Every run the pipeline launches leaves a record in
+  `system/logs/run-sizes/`: the files it read and changed, with their counted lines, beside its tokens
+  and its peak context. `core/tools/kensai/entrypoints/run_sizes.py compare` prints whether runs that
+  touched an over-budget file spent more.
+- **A baseline for the scanners' findings over the tools.**
+  `core/tools/kensai/entrypoints/finding_baseline.py` tells the Semgrep and gitleaks findings a
+  committed baseline already holds from new ones.
+- **Rust's dependency audit.** The security step reads `cargo audit --json`, and ranks an advisory
+  rated only by a CVSS v3 vector by its base score.
+
+### Changed
+
+- **The developer takes each task's slice, not the documents whole.**
+  `core/tools/kensai/entrypoints/task_slice.py` hands a developer run each task of the plan with only
+  the parts of the design and the spec that task cites, and the plan now has every task name what it
+  cites. `phase_prompt.py`, beside it, hands the instructions for each phase of the run only when the
+  run is in that phase, a hook refuses a launched developer run that reads them directly, and the
+  commit hook refuses its commit made in a phase it was never handed. The developer's review of the
+  plan is saved once and reused by every later run of the change while the plan, the design and the
+  spec are unchanged.
+- **KensaiApp's own code is held to its own rules.** Its Python is being laid out in layers, domain,
+  ports, adapters and entrypoints, under `core/tools/kensai/` and `core/mcp/kensai_mcp/`, with a test
+  for import cycles, every test in its layer's folder and every file within the same budgets. The
+  commit builder and the security tool moved into the layers in this release, and every test moves to
+  its layer's folder in the change that alters it. The older modules still wait on
+  `core/tools/unmoved_modules.md`, a queue that only shrinks.
+- **The commit builder commits only what its own call declares.** A path another session stages
+  after its check stays out of the commit, and a refused or failed call puts back only its own
+  staging.
+- **The launchers refuse an argument they do not know.** `--instance-root <dir>` is taken only as
+  the first argument and never empty, and an unknown flag or a spare argument is refused, where some
+  launchers ignored it.
+- **Front door.** The README, Under the hood, the agentic description, the architecture overview, What
+  is in it, the how-to guide and the glossary name the code-quality step, the size budgets and the
+  commit checks behind them, the developer's task slices and ka-telemetry 0.4.1, and say what a walk's
+  code-quality step needs installed. The README's version badge names this release, and Currently
+  working on names the work under way.
+
+### Fixed
+
+- **The Codex context cap works again.** It reads the latest request's input through the telemetry
+  gateway, and tells the developer to finish the task, commit and end the run past the cap.
+- **Codex runs keep the git settings they inherit**, the pinned hooks path among them.
+- **Swift's code-quality measurement** accepts a protocol requirement with no body and a function
+  holding `defer`.
+- **The developer no longer drops the tasks after a gap** in a plan's task numbers.
+- **Front door.** The glossary's contents reach the Prove entry, where an empty heading of the same
+  name took the link.
+
 ## [0.7.1] - 2026-12-04
 
 ### Added
@@ -987,7 +1111,9 @@ clone of the release before must act, the release says so first, under *Upgradin
 - The first release: the shared core, the roles, the skills, the tools, the launchers, the hooks and
   the templates a fresh clone needs, with two example projects, tracker17 and swe-benchmark-poc.
 
-[unreleased]: https://github.com/eyalgo/kensaiapp/compare/v0.7.0...HEAD
+[unreleased]: https://github.com/eyalgo/kensaiapp/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/eyalgo/kensaiapp/compare/v0.7.1...v0.8.0
+[0.7.1]: https://github.com/eyalgo/kensaiapp/compare/v0.7.0...v0.7.1
 [0.7.0]: https://github.com/eyalgo/kensaiapp/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/eyalgo/kensaiapp/compare/v0.5.1...v0.6.0
 [0.5.1]: https://github.com/eyalgo/kensaiapp/compare/v0.5.0...v0.5.1

@@ -549,8 +549,24 @@ class TestNoAmbientOllama:
 
         assert address.scheme == "http"
         assert address.hostname == "127.0.0.1"
-        with pytest.raises(ConnectionRefusedError):
-            socket.create_connection((address.hostname, address.port)).close()
+        assert address.port == 0
+        with pytest.raises(OSError):
+            socket.create_connection((address.hostname, address.port), timeout=5).close()
+
+    def test_the_guard_opens_no_socket_where_binding_is_refused(self, tmp_path):
+        """A sandbox that refuses every bind, as Codex's does, must still run the suite: the
+        guard names its address without opening a port to find one."""
+        result = _run_pytest(
+            tmp_path,
+            "import os, socket\n"
+            "def _refused(self, address):\n"
+            "    raise PermissionError(1, 'Operation not permitted')\n"
+            "socket.socket.bind = _refused\n"
+            "def test_guarded():\n"
+            "    assert os.environ['KENSAIAPP_OLLAMA_URL'] == 'http://127.0.0.1:0'\n",
+            {},
+        )
+        assert result.returncode == 0, result.stdout[-2000:]
 
     def test_the_guard_overrides_an_inherited_ollama_address(self, tmp_path):
         result = _run_pytest(

@@ -1,5 +1,5 @@
 ---
-version: "2.5.0"
+version: "2.6.0"
 ---
 
 # TypeScript — testing
@@ -118,8 +118,20 @@ family disagreed with itself on a question only one of them had finished.
 No second dependency: layers 1–4 already install Vitest, and naming a dedicated architecture library
 here would push a toolchain decision into every TypeScript product, which `toolchain.md` § *Adding one*
 makes the product's call. A product that wants one anyway — dependency-cruiser and ts-arch are the
-standing options — records it in `docs/nfdr.md` § 9.
+standing options — records it in `docs/nfdr.md` § 9. That reasoning does not cover the cycle rule, whose tool is madge (§ *The cycle rule (layer 6)*).
 
 **Where the rule itself lives.** The *content* of a layer-6 rule is the product's, in
 `docs/nfdr.md` § 1.2, and the entry there names this layer in its `verified by:` tail. This table says
 only what runs it.
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). The required architecture test checks the rule for every unit of two or more modules (`testing_doctrine.md` § *The required architecture test*). In TypeScript the rule's words mean what `../javascript/testing.md` § *The cycle rule (layer 6)* states for JavaScript, with the differences below.
+
+- **A module** is a production file with a `.ts`, `.tsx`, `.mts` or `.cts` extension that another file can import. A declaration file (`.d.ts`, `.d.mts`, `.d.cts`) is not a module, because it describes code that lives elsewhere and emits none.
+- **One import edge** includes an `import type`.
+- **A unit's entry** is `index.ts` where `package.json` names none.
+- **The cycle command** is `madge --circular --extensions ts,tsx,mts,cts --ts-config tsconfig.json <unit>`.
+- **It runs within the `Test command:`** as a layer-6 Vitest case, which runs madge as a child process and fails on its exit of `1`.
+
+**madge is the required tool for the cycle rule, not one standing option among others.** A product whose `docs/nfdr.md` § 9 already names dependency-cruiser holds the rule as dependency-cruiser's `no-circular` rule instead.

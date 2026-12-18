@@ -25,7 +25,7 @@ when_to_use: >-
 license: MIT
 metadata:
   author: Eyal Golan
-  version: "1.15.0"
+  version: "1.16.0"
   created: "2026-09-05"
   category: journey
   tags: nemawashi, shukuba, stations, split, pm, journey
@@ -46,7 +46,7 @@ stop a run, the in-place rewrite, and the commit. It makes no judgment about the
 **The method is `prompts/rich.md`** — the one body this file points at. Read it in full
 at Step 2 and apply it. Everything about *what* the stations are and *whether* the seed can be split
 lives there — its § *What a station is, and what it is not*, § *The checklist you were handed is a
-proposal*, § *How one seed becomes 1 to N stations*, § *Every station carries a reached-when that can
+proposal*, § *How one seed becomes 1 to N stations*, § *Every station's changes are named and sized*, § *Every station carries a reached-when that can
 be checked against the world*, § *The six defects, hunted by name*, § *A divergence from the proposal
 is logged in the seed*, § *What you do not write* and § *When you stop*. None of it is repeated here,
 and where a step below needs a judgment it names the section that makes it.
@@ -130,9 +130,14 @@ that stop the run. On a product with an SDD, the judgments made there include wh
 taking only part of one is cut together with a split item. Both are the prompt's § *How one seed becomes 1 to N stations*, read
 with its § *Inputs you work from*.
 
+The run also names the changes each station would take and sizes every one of them, in the prompt's § *Every station's changes
+are named and sized*.
+
 ### Step 3 — Rewrite the checklist in place
 
-Replace the seed's route section with the route, one line per station in the shape the template fixes.
+Replace the seed's route section with the route, one line per station in the shape the template fixes,
+and under each station still `[ ]` the note of its changes in the shape the prompt's § *Every station's
+changes are named and sized* fixes.
 Where the seed has no such section, add it in the template's position. **For a folder-seed, the rewrite
 lands in `seed.md`** — the one file inside the folder this skill ever edits.
 
@@ -182,7 +187,7 @@ toward its terminus.
 ### Step 5 — Close, or stop
 
 On a clean close, report: how many stations the seed now carries, how many it arrived with, every
-divergence and its reason, and the next move. After a cut that did not fold a review, that is **a blind
+divergence and its reason, the changes each station would take with each one's size answer, and the next move. After a cut that did not fold a review, that is **a blind
 review of the route** — `stations-blind-review`, started as a fresh run. After one that folded it, it is
 **open the first unticked station** — `shukuba-open` — and then `tobiishi-open` for the change units
 that reach it. The walk (`core/launchers/walk/launcher.sh`) makes the same moves in the same order on
@@ -200,6 +205,7 @@ checklist is worse than none: it reads as a settled route.
 | File / effect | Produced when |
 |---|---|
 | The picked seed's `## Stations — dynamic checklist` rewritten, one commit | Success (Step 3) |
+| A note under each station still `[ ]`, naming its changes and each one's size answer, same commit | Success (Step 3) |
 | The seed's `**Route:** cut <date>` line, or `… — review folded`, same commit | Success (Step 3) |
 | Divergence lines in the seed's prose, same commit | The re-cut departed from the proposal |
 | A split item raised on the SDD's companion, asking for a slice and its *Reached when* checks to be split | A station delivering only part of an SDD slice is cut (Step 2) |
@@ -221,6 +227,8 @@ in this file.
 - **A cut route carries its mark.** The `**Route:**` line is written on every clean close, and
   `review folded` only after a review read in full and answered. Without the line the walk cuts again
   and `shukuba-open` refuses.
+- **Every station still `[ ]` names its changes, each with its size answer.** No size answer cuts a
+  station.
 - **A ticked item is history.** Never re-order, re-word or un-tick an `[x]`; its station's record is in
   `shukuba/trail/` and would contradict you.
 - **Never split a seed being walked.** Gate B stops the run. The fix is an order — the open work seals

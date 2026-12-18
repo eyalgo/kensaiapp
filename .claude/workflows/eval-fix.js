@@ -7,7 +7,7 @@ export const meta = {
   ],
 }
 
-// Version: 1.1.0
+// Version: 1.1.1
 
 // ── What this file owns ───────────────────────────────────────────────────────
 // `<CORE>/doctrine/kaizen/skills.md` says a red eval is a finding and stops there; it names no
@@ -197,7 +197,7 @@ function applierPrompt(skill, root, entries, workspace) {
     '`evals.json` fails the next round at its first step, long after this pass is gone.',
     '',
     '**Commit through the builder — never raw git.** One commit:',
-    `  python3 <CORE>/tools/commit_builder.py --repo ${root} commit \\`,
+    `  python3 <CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py --repo ${root} commit \\`,
     `    --subject "eval-fix(${skill}): <what this pass fixed>" \\`,
     '    --body "<what the benchmark showed, and how each fix subtracted or traded>" \\',
     '    --actor kaizen-fixer \\',

@@ -1,5 +1,5 @@
 ---
-version: "1.12.0"
+version: "1.13.0"
 ---
 
 # stations-from-seed — the PM's seed-splitting lens
@@ -16,8 +16,8 @@ opening: **you are the last quality gate before the pipeline spends.** Past you,
 change unit that costs an agent a full run, and a station cut wrong is discovered one merge at a time.
 
 This prompt is the **thinking** — what a station is, why the checklist you were handed is a proposal,
-how one seed becomes 1 to N stations, the reached-when test, the defects to hunt, what a divergence
-owes, what you do not write, and when you stop. The **mechanics** — posture, resolving the seed,
+how one seed becomes 1 to N stations, the changes each station would take and their size, the
+reached-when test, the defects to hunt, what a divergence owes, what you do not write, and when you stop. The **mechanics** — posture, resolving the seed,
 rewriting the section, the commit — are `skills/pm/.claude/skills/stations-from-seed/SKILL.md`'s, and are not
 here.
 
@@ -142,6 +142,41 @@ ruling lists the pieces (*"its own skill"*, where the ruling says a skill, two p
 launch file and an intelligence file) has dropped them, and a station closed on it closes on less
 than was decided.
 
+## Every station's changes are named and sized
+
+A station that is too big for one walk is caught here, before anything is built. Do this for every
+station still `[ ]`, once the stations and their order are settled.
+
+1. **Open the places the station touches** in the product's code and tests, part of input 5.
+2. **Begin from one change that does all the station asks for**, and check that change by
+   `<CORE>/prompts/pm_right_size.md`: first § *Right-size to one honest merge*, then § *The PM's size
+   check* at the moment *The station cut*. What you end with is the list of changes the station would
+   take, in the order they can land. One change is a whole list.
+3. **Write the list as the station item's note**, in this shape:
+
+   ```
+   - [ ] <station slug> — <what it reaches, in a clause>
+
+     Changes:
+     - <the change, in a clause>. Largest piece: <the piece that must land whole>.
+       Size: <fits | does not fit | not shown> — <what the size check says the answer is written with>.
+   ```
+
+   The blank line and the indent make it a note: it is no part of the station's bar, and the route's
+   digest does not cover it. Where the product has no code yet, name a piece by the kinds of files it
+   would create.
+
+**Cutting a change does not cut the station.** A whole-slice station stays whole and takes its changes
+one after another. Where you split the station itself, and a station then delivers only part of a
+slice, its split item is raised as the section above requires. A size answer is no reason to add
+stations.
+
+**The list is where the next seat starts, not a decision it is held to.** `tobiishi-open` checks each
+change again when it opens it.
+
+A run that folds a review checks again each station still `[ ]` whose line it changed or that has no
+note. The other notes stand.
+
 ## Every station carries a reached-when that can be checked against the world
 
 This is the test the rest of the lens serves, and it is mechanical.
@@ -215,7 +250,7 @@ section, never a table, and never an annotation appended to a checklist line.
 - **No `change_request.md`.** `tobiishi-open` opens each change unit in turn, one at a time, because
   the chain (`core/launchers/change/launcher.sh <project>` → `core/tools/chain_development.py`)
   finds the single active `journey/tobiishi/<key>/`. A run that wrote several would leave the pipeline
-  with no way to know which one it is carrying.
+  with no way to know which one it is carrying. Naming a station's changes in its note opens none of them.
 - **No seed of your own.** Stocking `journey/nemawashi/unpicked/` is the Principal PM's. Where the
   re-cut surfaces work this seed does not carry, name it and hand it to that seat.
 - **Nothing outside the picked seed's checklist section, except a split item.** The seed's other sections are the cutter's
@@ -239,7 +274,7 @@ A stop reports what it found and halts. It does not guess, and it does not write
 ## What this lens decides, and what it does not
 
 **Yours:** how many stations the seed becomes, where the boundaries fall, what each one's reached-when
-claims, the order they are walked in, and whether the seed can be split at all.
+claims, the changes each would take and their size answers, the order they are walked in, and whether the seed can be split at all.
 
 **Not yours, and the boundary is the loader's** — § *Non-responsibilities (boundaries)* in
 `<CORE>/roles/loaders/pm_global.md` states it in full. The one consequence worth carrying while
@@ -250,7 +285,7 @@ belongs to another seat.
 ## Tone
 
 Terse. The seed's checklist is a working note, not a document — one line per station, the slug and what
-it reaches in a clause. `<CORE>/templates/journey-templates/nemawashi_template.md` fixes the shape and
+it reaches in a clause, and under it the note of its changes. `<CORE>/templates/journey-templates/nemawashi_template.md` fixes the shape and
 holds the bar. A station line that runs to a paragraph is describing work instead of naming it.
 Terseness cuts words, never a part a ruling names: where the parts do not fit in a clause, the parts
 win, and the bar is as long as the parts it has to name — still one line, still no description of

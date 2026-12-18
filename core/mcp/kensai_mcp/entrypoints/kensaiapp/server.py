@@ -10,11 +10,12 @@ output. The server serves until its standard input closes.
 
 The server does five things, and the last is its boundary.
 
-- It reads. read_journey reads a project's journey files, and read_change_step reads the two state
-  files a project's change walk is kept in under system/logs/, the change launcher's and the walk
-  launcher's. read_walk_states reads the state files the launchers keep there for the project's four
-  kinds of walk, and the next moves of the project's latest refine report. Each call reads the files
-  as they stand when it is made, so a later call sees what was written since.
+- It reads. read_journey reads a project's journey files, and runs the item grammar's reader on the
+  picked seed, a program of its own, to take the seed's stations. read_change_step reads the two
+  state files a project's change walk is kept in under system/logs/, the change launcher's and the
+  walk launcher's. read_walk_states reads the state files the launchers keep there for the
+  project's four kinds of walk, and the next moves of the project's latest refine report. Each call
+  reads the files as they stand when it is made, so a later call sees what was written since.
 - It asks for a move on the list in core/mcp/kensai_mcp/domain/journey/journey_moves.py. A move
   tool, such as ask_shukuba_retire, asks the skill launcher, launchers/skill/launcher.sh, to start
   the move's skill as a run of its own, under the agent of the seat that owns the move. It returns
@@ -240,6 +241,9 @@ that it is not on that list.
         journey_moves.py.
     nemawashi-drop: Dropping kills a seed that was ruled out or superseded. It is not a turn of
         the journey's loop. The skill is not on the list of moves in journey_moves.py.
+    product-card: The card skill writes what a product turned out to be, after its foundation step:
+        the project card's derived fields and the product's README.md. It is not a turn of the
+        journey's loop. The skill is not on the list of moves in journey_moves.py.
 
 Licences:
 
@@ -263,12 +267,14 @@ from typing import TextIO
 
 import seat
 from kensai_mcp.entrypoints.kensaiapp import __version__
+from kensai_mcp.entrypoints.kensaiapp.server_move_descriptions import MOVE_DESCRIPTIONS
 from kensai_mcp.adapters.journey import (
     DiskChangeStateFiles,
     DiskInstanceRootMarks,
     DiskJourneyFiles,
     DiskLauncherDeclarations,
     DiskSkillFiles,
+    ProgramSeedItems,
     SubprocessLauncherProcess,
 )
 from kensai_mcp.domain.journey.change_step_reading import (
@@ -349,9 +355,14 @@ _INSTRUCTIONS = (
 _TOOL_DESCRIPTION = (
     "Read one project's journey from an instance's files and return it as data. "
     "The reading has three parts. "
-    "The stations are one per checklist line of the picked seed in journey/nemawashi/, "
-    "in the order the lines stand, each with its name, whether it is ticked, "
+    "The stations are one per open or ticked item on the checklist of the picked seed in "
+    "journey/nemawashi/, as kensaiapp's checklist item grammar reads them, "
+    "in the order the items stand. "
+    "The checklist is the section of the seed whose heading begins \"## Stations\". "
+    "A picked seed with no such section has no stations. "
+    "Each station has its name, whether it is ticked, "
     "and the path of the seed file it was read from. "
+    "A station's name is the item's slug, or the item's name where it has no slug. "
     "When journey/nemawashi/ holds no seed or more than one, no seed is picked, "
     "the reading says so, and it has no stations. "
     "The trail is one entry per .md file in journey/shukuba/trail/, in file-name order, "
@@ -647,230 +658,6 @@ _LAUNCHERS_FOLDER_OPTION_HELP = (
 )
 _LAUNCHERS_FOLDER = "launchers"
 _LAUNCHER_PARTS = (_LAUNCHERS_FOLDER, "skill", "launcher.sh")
-
-# Each move's description, one paragraph, as change_text.md gives it.
-_MOVE_DESCRIPTIONS = {
-    "seed-pick": (
-        "Ask for a project's next seed to be picked. The run chooses one seed from the "
-        "project's journey/nemawashi/unpicked/ pool and lifts it to the seedbed root, "
-        "journey/nemawashi/. The move is the PM's, and the run goes under the pm agent. "
-        "This tool asks the skill launcher, launchers/skill/launcher.sh, to start the "
-        "seed-pick skill as a run of its own in the instance root given. It returns as "
-        "soon as the launcher has answered, without waiting for the run or reading the "
-        "run's output. The outcome is started when the launcher exits with status 0, and "
-        "refused in every other case. The result carries the launcher's exit status, or "
-        "the signal that ended it, or the reason it could not be run, with what it wrote "
-        "to standard output and to standard error, each kept apart. Started means the run "
-        "was started, not that the move was made: the run's own checks may still stop it "
-        "after it starts. A call is refused before the launcher runs, with a message "
-        "naming the input, when an input is missing or is not one of this tool's, or when "
-        "a value would be read by the launcher as one of its own options. The server "
-        "writes no file in the journey. What the started run writes there is the move's "
-        "own work."
-    ),
-    "stations-from-seed": (
-        "Ask for the station checklist of a project's picked seed, the single seed at the "
-        "root of journey/nemawashi/, to be re-cut into the stations that will be walked. "
-        "The run re-cuts it from the proposal the seed arrived with. The move is the "
-        "PM's, and the run goes under the pm agent. This tool asks the skill launcher, "
-        "launchers/skill/launcher.sh, to start the stations-from-seed skill as a run of "
-        "its own in the instance root given. It returns as soon as the launcher has "
-        "answered, without waiting for the run or reading the run's output. The outcome "
-        "is started when the launcher exits with status 0, and refused in every other "
-        "case. The result carries the launcher's exit status, or the signal that ended "
-        "it, or the reason it could not be run, with what it wrote to standard output and "
-        "to standard error, each kept apart. Started means the run was started, not that "
-        "the move was made: the run's own checks may still stop it after it starts. A "
-        "call is refused before the launcher runs, with a message naming the input, when "
-        "an input is missing or is not one of this tool's, or when a value would be read "
-        "by the launcher as one of its own options. The server writes no file in the "
-        "journey. What the started run writes there is the move's own work."
-    ),
-    "stations-blind-review": (
-        "Ask for a blind review of the station checklist of a project's picked seed, the "
-        "single seed at the root of journey/nemawashi/. The run is a fresh session that "
-        "did not write the checklist, and it writes its review in the project's docs/ "
-        "folder. The move is the PM's, and the run goes under the pm agent. This tool "
-        "asks the skill launcher, launchers/skill/launcher.sh, to start the "
-        "stations-blind-review skill as a run of its own in the instance root given. It "
-        "returns as soon as the launcher has answered, without waiting for the run or "
-        "reading the run's output. The outcome is started when the launcher exits with "
-        "status 0, and refused in every other case. The result carries the launcher's "
-        "exit status, or the signal that ended it, or the reason it could not be run, "
-        "with what it wrote to standard output and to standard error, each kept apart. "
-        "Started means the run was started, not that the move was made: the run's own "
-        "checks may still stop it after it starts. A call is refused before the launcher "
-        "runs, with a message naming the input, when an input is missing or is not one of "
-        "this tool's, or when a value would be read by the launcher as one of its own "
-        "options. The server writes no file in the journey. What the started run writes "
-        "there is the move's own work."
-    ),
-    "shukuba-open": (
-        "Ask for a project's next station to be opened. The run opens the next unticked "
-        "station on the picked seed as a file in journey/shukuba/. The move is the PM's, "
-        "and the run goes under the pm agent. This tool asks the skill launcher, "
-        "launchers/skill/launcher.sh, to start the shukuba-open skill as a run of its own "
-        "in the instance root given. It returns as soon as the launcher has answered, "
-        "without waiting for the run or reading the run's output. The outcome is started "
-        "when the launcher exits with status 0, and refused in every other case. The "
-        "result carries the launcher's exit status, or the signal that ended it, or the "
-        "reason it could not be run, with what it wrote to standard output and to "
-        "standard error, each kept apart. Started means the run was started, not that the "
-        "move was made: the run's own checks may still stop it after it starts. A call is "
-        "refused before the launcher runs, with a message naming the input, when an input "
-        "is missing or is not one of this tool's, or when a value would be read by the "
-        "launcher as one of its own options. The server writes no file in the journey. "
-        "What the started run writes there is the move's own work."
-    ),
-    "tobiishi-open": (
-        "Ask for a project's next change unit to be opened. When a station is open, the "
-        "run writes the change request that station determines, under journey/tobiishi/. "
-        "When no station is open, the run takes the one next move instead. The move is "
-        "the PM's, and the run goes under the pm agent. This tool asks the skill "
-        "launcher, launchers/skill/launcher.sh, to start the tobiishi-open skill as a run "
-        "of its own in the instance root given. It returns as soon as the launcher has "
-        "answered, without waiting for the run or reading the run's output. The outcome "
-        "is started when the launcher exits with status 0, and refused in every other "
-        "case. The result carries the launcher's exit status, or the signal that ended "
-        "it, or the reason it could not be run, with what it wrote to standard output and "
-        "to standard error, each kept apart. Started means the run was started, not that "
-        "the move was made: the run's own checks may still stop it after it starts. A "
-        "call is refused before the launcher runs, with a message naming the input, when "
-        "an input is missing or is not one of this tool's, or when a value would be read "
-        "by the launcher as one of its own options. The server writes no file in the "
-        "journey. What the started run writes there is the move's own work."
-    ),
-    "shukuba-refine": (
-        "Ask for a project's route to be re-read after a change unit has landed. The run "
-        "reviews the sealed or halted unit against the picked seed's route, and writes "
-        "the route's moves, a report and recommendations beside the seed. The move is the "
-        "PM's, and the run goes under the pm agent. This tool asks the skill launcher, "
-        "launchers/skill/launcher.sh, to start the shukuba-refine skill as a run of its "
-        "own in the instance root given. It returns as soon as the launcher has answered, "
-        "without waiting for the run or reading the run's output. The outcome is started "
-        "when the launcher exits with status 0, and refused in every other case. The "
-        "result carries the launcher's exit status, or the signal that ended it, or the "
-        "reason it could not be run, with what it wrote to standard output and to "
-        "standard error, each kept apart. Started means the run was started, not that the "
-        "move was made: the run's own checks may still stop it after it starts. A call is "
-        "refused before the launcher runs, with a message naming the input, when an input "
-        "is missing or is not one of this tool's, or when a value would be read by the "
-        "launcher as one of its own options. The server writes no file in the journey. "
-        "What the started run writes there is the move's own work."
-    ),
-    "tobiishi-drop": (
-        "Ask for a halted change unit whose request will not be walked as written to be "
-        "dropped. The run moves the unit to journey/tobiishi/drop/, closes its worktrees "
-        "and keeps its branches. The move is the PM's, and the run goes under the pm "
-        "agent. This tool asks the skill launcher, launchers/skill/launcher.sh, to start "
-        "the tobiishi-drop skill as a run of its own in the instance root given. It "
-        "returns as soon as the launcher has answered, without waiting for the run or "
-        "reading the run's output. The outcome is started when the launcher exits with "
-        "status 0, and refused in every other case. The result carries the launcher's "
-        "exit status, or the signal that ended it, or the reason it could not be run, "
-        "with what it wrote to standard output and to standard error, each kept apart. "
-        "Started means the run was started, not that the move was made: the run's own "
-        "checks may still stop it after it starts. A call is refused before the launcher "
-        "runs, with a message naming the input, when an input is missing or is not one of "
-        "this tool's, or when a value would be read by the launcher as one of its own "
-        "options. The server writes no file in the journey. What the started run writes "
-        "there is the move's own work."
-    ),
-    "shukuba-retire": (
-        "Ask for an open station whose reached-when is met to be closed. The run moves "
-        "the station to journey/shukuba/trail/ and ticks its item on the picked seed. The "
-        "move is the Scrum Master's, and the run goes under the scrum-master agent. This "
-        "tool asks the skill launcher, launchers/skill/launcher.sh, to start the "
-        "shukuba-retire skill as a run of its own in the instance root given. It returns "
-        "as soon as the launcher has answered, without waiting for the run or reading the "
-        "run's output. The outcome is started when the launcher exits with status 0, and "
-        "refused in every other case. The result carries the launcher's exit status, or "
-        "the signal that ended it, or the reason it could not be run, with what it wrote "
-        "to standard output and to standard error, each kept apart. Started means the run "
-        "was started, not that the move was made: the run's own checks may still stop it "
-        "after it starts. A call is refused before the launcher runs, with a message "
-        "naming the input, when an input is missing or is not one of this tool's, or when "
-        "a value would be read by the launcher as one of its own options. The server "
-        "writes no file in the journey. What the started run writes there is the move's "
-        "own work."
-    ),
-    "nemawashi-retire": (
-        "Ask for a project's picked seed to be retired once its whole checklist is "
-        "walked. The run moves the seed to journey/nemawashi/trail/. The move is the "
-        "Scrum Master's, and the run goes under the scrum-master agent. This tool asks "
-        "the skill launcher, launchers/skill/launcher.sh, to start the nemawashi-retire "
-        "skill as a run of its own in the instance root given. It returns as soon as the "
-        "launcher has answered, without waiting for the run or reading the run's output. "
-        "The outcome is started when the launcher exits with status 0, and refused in "
-        "every other case. The result carries the launcher's exit status, or the signal "
-        "that ended it, or the reason it could not be run, with what it wrote to standard "
-        "output and to standard error, each kept apart. Started means the run was "
-        "started, not that the move was made: the run's own checks may still stop it "
-        "after it starts. A call is refused before the launcher runs, with a message "
-        "naming the input, when an input is missing or is not one of this tool's, or when "
-        "a value would be read by the launcher as one of its own options. The server "
-        "writes no file in the journey. What the started run writes there is the move's "
-        "own work."
-    ),
-    "nemawashi-refine": (
-        "Ask for a retired seed to be answered and the project's pool of candidate seeds "
-        "to be re-read. The run processes every recommendation the seed's walk left, "
-        "keeps, modifies or drops candidate seeds, and writes its report under the "
-        "project's docs/nemawashi-refine/ folder. The move is the Principal PM's, and the "
-        "run goes under the principal-pm agent. This tool asks the skill launcher, "
-        "launchers/skill/launcher.sh, to start the nemawashi-refine skill as a run of its "
-        "own in the instance root given. It returns as soon as the launcher has answered, "
-        "without waiting for the run or reading the run's output. The outcome is started "
-        "when the launcher exits with status 0, and refused in every other case. The "
-        "result carries the launcher's exit status, or the signal that ended it, or the "
-        "reason it could not be run, with what it wrote to standard output and to "
-        "standard error, each kept apart. Started means the run was started, not that the "
-        "move was made: the run's own checks may still stop it after it starts. A call is "
-        "refused before the launcher runs, with a message naming the input, when an input "
-        "is missing or is not one of this tool's, or when a value would be read by the "
-        "launcher as one of its own options. The server writes no file in the journey. "
-        "What the started run writes there is the move's own work."
-    ),
-    "seeds-from-product-docs": (
-        "Ask for the settled documents of the product a project's card names to be cut "
-        "into seeds. The run writes candidate seeds, each with a proposed station "
-        "checklist, into the project's journey/nemawashi/unpicked/ pool. The move is the "
-        "Principal PM's, and the run goes under the principal-pm agent. This tool asks "
-        "the skill launcher, launchers/skill/launcher.sh, to start the "
-        "seeds-from-product-docs skill as a run of its own in the instance root given. It "
-        "returns as soon as the launcher has answered, without waiting for the run or "
-        "reading the run's output. The outcome is started when the launcher exits with "
-        "status 0, and refused in every other case. The result carries the launcher's "
-        "exit status, or the signal that ended it, or the reason it could not be run, "
-        "with what it wrote to standard output and to standard error, each kept apart. "
-        "Started means the run was started, not that the move was made: the run's own "
-        "checks may still stop it after it starts. A call is refused before the launcher "
-        "runs, with a message naming the input, when an input is missing or is not one of "
-        "this tool's, or when a value would be read by the launcher as one of its own "
-        "options. The server writes no file in the journey. What the started run writes "
-        "there is the move's own work."
-    ),
-    "product-fdr": (
-        "Ask for the FDR, the behavioural contract of the product a project's card names, "
-        "to be written or revised. The run writes the FDR in the product's docs/ folder "
-        "from the product's PRD, and from its SRS and SDD where the product has them. What "
-        "the run cannot settle it writes into a companion file beside the FDR for the owner"
-        " to answer, and a later run folds the answers in. The move is the Principal PM's, "
-        "and the run goes under the principal-pm agent. This tool asks the skill launcher, "
-        "launchers/skill/launcher.sh, to start the product-fdr skill as a run of its own in"
-        " the instance root given. It returns as soon as the launcher has answered, without"
-        " waiting for the run or reading the run's output. The outcome is started when the "
-        "launcher exits with status 0, and refused in every other case. The result carries "
-        "the launcher's exit status, or the signal that ended it, or the reason it could "
-        "not be run, with what it wrote to standard output and to standard error, each kept"
-        " apart. Started means the run was started, not that the move was made: the run's "
-        "own checks may still stop it after it starts. A call is refused before the "
-        "launcher runs, with a message naming the input, when an input is missing or is not"
-        " one of this tool's, or when a value would be read by the launcher as one of its "
-        "own options. The server writes no file in the journey or in the product's docs/ "
-        "folder. What the started run writes there is the move's own work."
-    ),
-}
 
 _STRING = {"type": "string"}
 _NULLABLE_STRING = {"type": ["string", "null"]}
@@ -1394,7 +1181,7 @@ def _move_tool(move: MoveDeclaration, asker: MoveAsker, default_root: Path | Non
 
     return Tool(
         name=move_tool_name(move.skill),
-        description=_MOVE_DESCRIPTIONS[move.skill],
+        description=MOVE_DESCRIPTIONS[move.skill],
         input_schema=_move_input_schema(move),
         output_schema=_MOVE_OUTPUT_SCHEMA,
         annotations=_MOVE_ASKING,
@@ -1773,6 +1560,11 @@ def default_launcher(server_file: Path) -> Path:
     return server_file.parents[4].joinpath(*_LAUNCHER_PARTS).absolute()
 
 
+def default_seed_items_program(server_file: Path) -> Path:
+    """The program that reads a seed's items, in the `core/` folder that holds the server file."""
+    return server_file.parents[4] / "tools" / "kensai" / "entrypoints" / "read_seed_items.py"
+
+
 def default_launchers_folder(server_file: Path) -> Path:
     """The folder of the owner's five launchers in the `core/` folder that holds the server file,
     as an absolute path that is never canonicalized, as `default_launcher` is."""
@@ -1786,6 +1578,7 @@ def build_server(
     diagnostics: TextIO,
     launcher: Path,
     launchers_folder: Path,
+    seed_items_command: tuple[str, ...],
     skills_root: Path,
     working_directory: Path | None,
     role: str | None,
@@ -1795,7 +1588,8 @@ def build_server(
     and the server are built. A move left out is written to `diagnostics`, one line each. The
     instance root a call that leaves `instance_root` out answers for is found once, here, from
     `working_directory`; `None` there, a working directory that could not be read, gives no
-    default. The launcher runner finds the five launchers under `launchers_folder`.
+    default. The launcher runner finds the five launchers under `launchers_folder`. A seed's items
+    are read by running `seed_items_command`, the program that holds the item grammar.
 
     The listing is decided here, once: a seat stamp in `environment` lists no tool; a `role` of
     pm, principal-pm or scrum-master lists the reading tools and that seat's moves; any other
@@ -1814,7 +1608,7 @@ def build_server(
         []
         if stamped
         else server_tools(
-            journey_reader=JourneyReader(DiskJourneyFiles()),
+            journey_reader=JourneyReader(DiskJourneyFiles(), ProgramSeedItems(seed_items_command)),
             change_step_reader=ChangeStepReader(DiskChangeStateFiles()),
             walk_states_reader=WalkStatesReader(DiskChangeStateFiles()),
             refine_report_reader=RefineReportReader(
@@ -1970,6 +1764,7 @@ def run(
         diagnostics=diagnostics,
         launcher=launcher.absolute(),
         launchers_folder=launchers_folder.absolute(),
+        seed_items_command=(sys.executable, str(default_seed_items_program(server_file))),
         skills_root=server_file.parents[5],
         working_directory=_working_directory(),
         role=options.role,

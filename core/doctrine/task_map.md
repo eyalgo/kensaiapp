@@ -1,5 +1,5 @@
 ---
-version: "1.49.1"
+version: "1.52.0"
 ---
 
 # Task map — where to look, by what you're about to do
@@ -80,6 +80,7 @@ adding a row, read the destination's opening declaration and check it answers **
 | Hand off between flow steps / let the orchestrator derive sequencing | `folder_state_handoff.md` | flow |  |
 | Report a flow step's outcome to the orchestrator | `step_outcome_contract.md` | flow |  |
 | Classify a change on the two axes | `change_classification.md` | flow |  |
+| Judge whether a change fits one walk, before it is built — at the station cut, before its change request, or on its plan — or measure again what a walk can carry | `delivery_size.md` | flow |  |
 | Author a skill, a prompt, an agent file, a loader, or a launcher — what may be written in each | `authoring_layers.md` | setup |  |
 | Point from an instruction, skill, prompt, loader, agent, or launcher into shared core | `kensaiapp_structure.md` | setup |  |
 | Author a language's skeleton tree — the frame a product of that language is stamped with, and which packet fixes each choice | `engineering/languages/README.md` | engineering |  |

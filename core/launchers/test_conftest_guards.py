@@ -57,7 +57,8 @@ def test_the_ollama_address_points_where_nothing_listens():
     address = urllib.parse.urlsplit(os.environ["KENSAIAPP_OLLAMA_URL"])
 
     assert address.hostname == "127.0.0.1"
-    with pytest.raises(ConnectionRefusedError):
+    assert address.port == 0
+    with pytest.raises(OSError):
         socket.create_connection((address.hostname, address.port), timeout=5).close()
 
 

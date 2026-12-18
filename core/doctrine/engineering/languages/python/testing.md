@@ -1,5 +1,5 @@
 ---
-version: "2.10.0"
+version: "2.11.0"
 name: testing-python
 description: Python implementation of testing_doctrine.md. Tooling and file conventions for layers 1–6. Layer 7 says where the Behave scenarios live and how the chain runs them.
 ---
@@ -53,6 +53,8 @@ standard library carry it, so naming an architecture-testing library here would 
 decision into every Python product, which `toolchain.md` § *Adding one* makes the product's call and
 not this packet's. Same reasoning the JavaScript packet gives for answering layer 6 with `node:test`.
 
+That reasoning does not cover the cycle rule, whose tool is import-linter (§ *The cycle rule (layer 6)*).
+
 **Read off the repo rather than reasoned.** This instance's own layer-6 tests are exactly this shape
 — `core/tools/test_keep_awake_binding.py` and `core/tools/test_agent_id_handover.py` are plain pytest
 asserting a property over every file on disk. The shell packet cites them as *its* layer 6 because
@@ -67,9 +69,22 @@ test wearing layer 6's name.
 **Where the rule itself lives.** The *content* of a layer-6 rule — which module may import which — is
 the product's, in `docs/nfdr.md` § 1.2, and the entry there names this layer in its `verified by:`
 tail. This table says only what runs it. A product that wants a dedicated contract library instead
-(import-linter and pytest-archon are the standing options) records that in `docs/nfdr.md` § 9 as a
+(import-linter and pytest-archon are the standing options for every rule but the cycle rule, which § *The cycle rule (layer 6)* gives import-linter) records that in `docs/nfdr.md` § 9 as a
 toolchain decision, and its § 1.2 entries are unaffected.
 
 ## Layer 7 — Specification
 
 Layer 7 is Behave scenarios written from a change's spec, after the spec and before the design, by QA's `red-behaviour` step. They live in the product's `.behave` folder, which has its own `pyproject.toml` and `uv.lock`. The chain judges them by running `uv run --locked behave` there, on a throwaway copy of the code before the change. A product records the way its scenarios reach it in `docs/nfdr.md` § 9.
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). The required architecture test checks the rule for every unit of two or more modules (`testing_doctrine.md` § *The required architecture test*). In Python the rule's words mean what follows.
+
+- **A unit** is a top-level package: a folder holding `__init__.py` whose parent folder holds none.
+- **A module** is a `.py` file of the package that is not a test file, `__init__.py` included. A test file is a file `conventions.md` § *File and function budget* calls one. A test file is not a module, and its imports are no edges.
+- **One import edge** is an `import` or a `from … import` anywhere in a module that names another module of the same unit. An import inside a function body counts, and so does one under `if TYPE_CHECKING:`. A relative import counts once it is resolved to the module it names.
+- **A unit's public items** are exactly the names in `__all__`, where the package's `__init__.py` defines `__all__`. Otherwise they are the names the package's `__init__.py` binds that do not start with `_`.
+- **The cycle command is import-linter's `acyclic_siblings` contract.** The product's `pyproject.toml` holds one such contract per unit, with `ancestors = <package>` and with `exclude_type_checking_imports` left false. `lint-imports` checks the contracts.
+- **It runs within the `Test command:`** through the layer-6 test `tests/architecture/test_import_cycles.py`, which runs `lint-imports`. The contract decides whether a cycle exists. The test then names each import of the cycle from grimp's import details, because import-linter's own report names the sibling dependencies and their counts, not the import lines. Grimp is the graph library import-linter is built on.
+
+**import-linter is the required tool for the cycle rule, not one standing option among others.**

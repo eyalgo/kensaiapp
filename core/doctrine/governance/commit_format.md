@@ -1,5 +1,5 @@
 ---
-version: "4.0.0"
+version: "4.2.4"
 ---
 
 # Commit format doctrine
@@ -12,10 +12,10 @@ uses git** — both the message a commit carries and the operations that produce
 commit conventions alone on 2026-08-24, because the operation rules had accumulated in three other
 places and a rule about the index is not a rule about a skill.
 
-The trailer format below is *constructed* by `core/tools/commit_builder.py` (added 2026-07-07) —
+The trailer format below is *constructed* by `core/tools/kensai/entrypoints/commit_builder/commit_builder.py` (added 2026-07-07) —
 the one executable a caller hands a subject + body and its own actor identity to, and gets back a
 commit with every trailer in canonical order, the git op already run. This doc stays the format's
-single source of truth; the builder is its executable source, not a second definition.
+single source of truth; its executable source, which the builder runs, is `core/tools/kensai/domain/commit_builder/message_format.py`, not a second definition.
 
 ---
 
@@ -153,20 +153,20 @@ Role tracks *origination* (for CPO / CTO / CDO / Tech Lead / Developer / Content
 
 ### How the `Role:` value is supplied — derived from the actor, not the skill (added 2026-07-07)
 
-Skills say **nothing** about `Role:`. It is supplied by the **commit builder** (`core/tools/commit_builder.py`) — the one place every skill-driven committer calls to construct the trailer block. Construction and verification are separate: the builder writes `Role:`, and the git-native `commit-msg` hook (`core/githooks/commit-msg` → `core/tools/verify_commit_msg.py`) presence-checks it afterward, blocking any commit missing `Role:`/`Surface:`. The hook never injects — it only verifies.
+Skills say **nothing** about `Role:`. It is supplied by the **commit builder** (`core/tools/kensai/entrypoints/commit_builder/commit_builder.py`) — the one place every skill-driven committer calls to construct the trailer block. Construction and verification are separate: the builder writes `Role:`, and the git-native `commit-msg` hook (`core/githooks/commit-msg` → `core/tools/verify_commit_msg.py`) presence-checks it afterward, blocking any commit missing `Role:`/`Surface:`. The hook never injects — it only verifies.
 
 - **In the chain** (`core/launchers/change/launcher.sh` → `core/tools/chain_development.py`), each step is its own run under the `**Agent:**` its skill's `launcher.md` names (`skill/launcher.sh`, its `field Agent` read), and it passes that agent as `--actor`; the builder maps it to a Role via its `AGENT_ROLE` table: `product-owner → Product Owner`, `architect → Architect`, `tech-lead → Tech Lead`, `developer → Developer`, `senior-engineer → Senior Engineer`, `content-manager → Content Manager`, `content-editor → Content Editor`, `pm → PM`, `kensaiapp-auditor → KensaiApp Auditor`. Switching a stage's engineer (as the roles split did — the `code-integrity` stage now runs the `senior-engineer` actor) is then an `**Agent:**` edit in that step's skill `launcher.md`, plus the step's `role` in the chain's step table, which stamps telemetry (`chain_development.py`'s `CHANGE_STEPS` table, and `INSTRUMENT_RUN_ROLE` set from `step.role`) — no skill change. Add the new actor to the builder's `AGENT_ROLE` map **and** to the Role list above, together.
 - **Interactively** there is no subagent identity, so the session passes its own posture `Role:` to the builder verbatim as `--role` (role-prefix → that role; user-directed → Product; interface-only → Meta). The builder takes exactly one of `--actor`/`--role`.
 - **One `Role:`, no injection layer:** the builder always writes exactly one `Role:` (derived or verbatim), so there is nothing that could silently overwrite a caller's value. On a **merge** the builder replaces `Role:` and the directional trailer with `Merge-Authorized:`, derived the same way — from `--actor` via a `MERGE_AUTHORIZER` table. On an **advance** it writes `Merge-Authorized:` in place of `Role:` and the directional trailer too, but derives it from `AGENT_ROLE` directly for `--actor` (or `INTERACTIVE_MERGE_AUTHORIZERS` for `--authorizer`) rather than from `MERGE_AUTHORIZER` — an advance lands nothing on `main`, so any commit actor may authorize it. `MERGE_AUTHORIZER` stays the narrower, to-`main` set.
 - **`Skill-Version:` is decoupled from the actor (2026-07-24).** `Role:` stays actor-derived (this section); skill provenance is **not** — it is supplied by an explicit `--skill <name>` only, never inferred from `--actor`. A commit's `Role:` says *who committed*; its `Skill-Version:` (when present) says *what skill produced the output* — two independent facts, so `--actor` no longer does double duty. See §`Skill-Version:` trailer.
 
-This replaced per-skill hardcoded `Role:` lines (prototype `bugs-and-hygiene` item f, 2026-07-07) and the earlier `enforce_commit_role.py` PreToolUse inject-and-block hook (retired 2026-07-07 — construction moved to the builder, verification to the `commit-msg` hook). A skill baking in a specific Role coupled a task to an identity, so changing the actor forced a skill edit. Because the automated seal now derives from its `pm` actor, its bookkeeping commit is `Role: PM` — and the merge it makes records `Merge-Authorized: PM`, derived the same way from the `pm` actor (the chain's seal has no human gate, so the mechanical authorizer is PM, not Product). An interactive, human-gated merge derives `Merge-Authorized: Product` — **not** through the `MERGE_AUTHORIZER` map, which is keyed by actor and has no `product` actor to key on, but through the merge path's `--authorizer` flag against `INTERACTIVE_MERGE_AUTHORIZERS` (see `core/tools/commit_builder.py`, and the paragraphs below). Until 2026-07-27 this paragraph said the map "admits it as a data change"; that was wrong, and putting `Product` there would have broken the strict-subset property the map exists to state.
+This replaced per-skill hardcoded `Role:` lines (prototype `bugs-and-hygiene` item f, 2026-07-07) and the earlier `enforce_commit_role.py` PreToolUse inject-and-block hook (retired 2026-07-07 — construction moved to the builder, verification to the `commit-msg` hook). A skill baking in a specific Role coupled a task to an identity, so changing the actor forced a skill edit. Because the automated seal now derives from its `pm` actor, its bookkeeping commit is `Role: PM` — and the merge it makes records `Merge-Authorized: PM`, derived the same way from the `pm` actor (the chain's seal has no human gate, so the mechanical authorizer is PM, not Product). An interactive, human-gated merge derives `Merge-Authorized: Product` — **not** through the `MERGE_AUTHORIZER` map, which is keyed by actor and has no `product` actor to key on, but through the merge path's `--authorizer` flag against `INTERACTIVE_MERGE_AUTHORIZERS` (in `core/tools/kensai/domain/commit_builder/role_tables.py`, and see the paragraphs below). Until 2026-07-27 this paragraph said the map "admits it as a data change"; that was wrong, and putting `Product` there would have broken the strict-subset property the map exists to state.
 
 **`MERGE_AUTHORIZER` is deliberately narrower than `AGENT_ROLE`, and that narrowness is the policy it exists to state (2026-07-27).** Every authorizer in it is spelled exactly as that actor's `Role:`, so as a translation table it would be duplication; what it does that `AGENT_ROLE` cannot is *exclude*. `AGENT_ROLE` is everyone who may author a commit. `MERGE_AUTHORIZER` is the subset who may authorize a merge to `main` — the highest-consequence operation in the repo.
 
 The exclusion carrying the rule: **`developer` is a commit actor and does not authorize a merge to `main`.** A developer does not merge its own branch; the `senior-engineer` runs `development-code-integrity` over it and merges on the strength of that pass. That is the worker/reviewer split — the Developer implements, the Senior Engineer reviews and merges — written down where the merge is actually constructed. `senior-engineer` was added to the map on 2026-07-27 for exactly that flow — an ad-hoc branch reviewed and merged outside the change pipeline, where `tobiishi-seal`'s `pm` actor does not apply because there is no Tobiishi to seal.
 
-**This is a stated policy, not enforcement.** The actor is self-declared, so a `developer` passing `--actor pm` would produce `Merge-Authorized: PM` and nothing in the builder would catch it. What the map buys is an explicit set and the friction of having to edit it — not a control. `core/tools/test_commit_builder.py` pins the strict-subset property and the `developer` exclusion, because an intentional absence has no line to read and is otherwise indistinguishable from a forgotten row.
+**This is a stated policy, not enforcement.** The actor is self-declared, so a `developer` passing `--actor pm` would produce `Merge-Authorized: PM` and nothing in the builder would catch it. What the map buys is an explicit set and the friction of having to edit it — not a control. `core/tools/tests/unit/test_role_tables.py` pins the strict-subset property and the `developer` exclusion, because an intentional absence has no line to read and is otherwise indistinguishable from a forgotten row.
 
 **An interactive, human-gated merge is authorized by `Product`, on its own axis (2026-07-27).** The merge path takes exactly one of `--actor` (an agent, resolved through `MERGE_AUTHORIZER`) or **`--authorizer`** (an interactive caller, supplied verbatim) — mirroring the `--actor` / `--role` split the commit path has always had, and which the merge path lacked. Until this existed, a merge the owner directed had no way to say so, and the only honest-looking option was to borrow an actor that had not done the authorizing.
 
@@ -184,7 +184,7 @@ The exclusion carrying the rule: **`developer` is a commit actor and does not au
 
 **Absence means no producing skill authored this commit.** The line is omitted entirely (no `N/A` placeholder) whenever no `--skill` was passed — a **legitimate, common state, not a gap**: a role or general-purpose session hand-authoring an artifact, a `pm` seal/bookkeeping commit, and every **merge** (a merge is authored by the merge authorizer, not a producing skill). Absence positively means "no producing skill produced this commit's output" — it does **not** mean "unknown," "missing," or "error," and it never blocks a commit (the required set `verify_commit_msg.py` enforces is unchanged).
 
-**How it is supplied:** the builder (`core/tools/commit_builder.py`) stamps `Skill-Version:` **iff** the caller passes `--skill <name>`, naming the producing skill outright. It then reads that skill's declared version from its `SKILL.md` frontmatter and its source's last-modifying commit SHA (`git log -1 --format=%H -- .claude/skills/<name>/`) — never repo `HEAD`, which would change on every commit and carry no drift signal. If either can't be read, the builder omits the line rather than fabricate a value or block the commit. Provenance is **explicit-only** (2026-07-24): the earlier `--actor` → `ACTOR_SKILL` derivation was retired because it inferred *what skill produced the output* from *who committed*, so a role or general-purpose session that committed via `--actor` without running a skill got a skill falsely stamped. A producing skill records its own name via `--skill` (the shared recipe `<CORE>/doctrine/governance/commit_via_builder.md` names it); a caller that ran no skill passes none and correctly carries no line.
+**How it is supplied:** the builder (`core/tools/kensai/entrypoints/commit_builder/commit_builder.py`) stamps `Skill-Version:` **iff** the caller passes `--skill <name>`, naming the producing skill outright. It then reads that skill's declared version from its `SKILL.md` frontmatter and its source's last-modifying commit SHA (`git log -1 --format=%H -- .claude/skills/<name>/`) — never repo `HEAD`, which would change on every commit and carry no drift signal. If either can't be read, the builder omits the line rather than fabricate a value or block the commit. Provenance is **explicit-only** (2026-07-24): the earlier `--actor` → `ACTOR_SKILL` derivation was retired because it inferred *what skill produced the output* from *who committed*, so a role or general-purpose session that committed via `--actor` without running a skill got a skill falsely stamped. A producing skill records its own name via `--skill` (the shared recipe `<CORE>/doctrine/governance/commit_via_builder.md` names it); a caller that ran no skill passes none and correctly carries no line.
 
 **Position:** below `Reasoning-Effort:` when it is present, otherwise below `Claude-Session:`, and above `Prompt-Version:` and `Workflow-Version:` when they are present (see below and in §Surface tracking).
 
@@ -321,21 +321,57 @@ The guard exists because **the index is shared**. Another session working in the
 own work there, and without the guard that work rides along inside the next commit anyone makes —
 silently, with a SHA reported as success.
 
-**A refusal is information, not an obstacle.** It names the undeclared paths. If a path is not yours,
-**stop and look**: another session is live, and forcing past the guard produces exactly the
+**A refusal is information, not an obstacle.** It names the undeclared paths. If a path is not
+yours, **stop and look**: another session is live, and forcing past the guard produces exactly the
 contaminated commit it exists to prevent. If it is yours — a `git mv` you ran — declare it with
-`--staged` and re-run. A refusal leaves `--add`/`--rm` staging in place, so re-running is safe and
-idempotent; a refused call is not "nothing happened."
+`--staged` and re-run. A refused call makes no commit and puts back what its own `--add` and `--rm`
+staged, as the paragraph on a failed call below says. Once that put-back has completed, re-running
+the call is safe and idempotent. Where git refused the put-back, the identical re-run can fail, and
+the paragraph on a failed call says what the call's message gives then.
 
 `--take-index` waives the guard for one call. It is for an interactive session that staged by hand and
 cannot usefully enumerate the paths. **It is not a way past a refusal you did not expect.**
 
 `--only` commits the declared paths and nothing else, and leaves every other staged entry staged. The commit is `HEAD` plus those paths, so nothing undeclared can ride along, and the guard is not consulted. The hooks run as on any other commit. It is for a caller that commits its own files into a repository whose index another writer may share, and the start-of-run Behave check is the standing case. `--only` with `--take-index` is refused, because one keeps the rest of the index out of the commit and the other takes all of it in.
 
-One hole stays open by design: the milliseconds between the guard's read and the `git commit` itself.
-Closing it would mean `git commit-tree`, which bypasses the `commit-msg` hook that verifies every
-trailer — a worse trade. So **check `git show --stat` after committing** when another session may be
+**What the commit takes does not rest on the guard's read.** The guard reads the index once, and
+another session can stage a path between that read and the commit. Without `--take-index` or
+`--only`, the builder therefore makes the commit from a private index, an index file of the call's
+own: `HEAD`'s tree with each path the call declared set to what the shared index holds for it when
+the private index is built. A path the call did not declare stays out of the commit and stays staged
+for the session that staged it, whenever that session stages it. A path the call declared takes
+whatever the shared index holds for it at that moment, including content another session staged for
+that path after the guard's read. The commit still runs through `git commit`, so every hook runs on
+what it lands. `git commit-tree` stays rejected, because it bypasses the `commit-msg` hook that
+verifies every trailer. `--take-index` commits the whole shared index as it stands when the commit
+is made, so **check `git show --stat` after a `--take-index` commit** when another session may be
 active.
+
+**A call that fails puts back its own staging, and nothing else.** A `commit` call can end without a
+commit after its `--rm` or `--add` began staging, for example when a guard or a hook refuses it, a
+staging step fails, the commit itself fails, or the call is interrupted (SIGINT, as Ctrl-C sends).
+Each index entry its own `--rm` and `--add` changed is then put back to what it held before the
+call. Nothing else in the index is written, so another session's staging and a path declared with
+`--staged` stay as they were. No file in the working tree is written either. A file `--rm` deleted
+stays deleted, and `git status` shows it as deleted and unstaged. If git refuses the put-back, the
+call exits non-zero, and its message quotes git's refusal. Where the call read the index back and
+git refused only the write, the message names each path that still holds the call's staging. Where
+git refused to read the index back, or to match the call's declared paths against it, the message
+instead lists the paths the call declared with `--rm` and `--add`, and says it is not known which of
+them still hold the call's staging. Where the message lists no path, it offers no command. Where it
+lists at least one, it offers two ways as whole shell commands, to run from the folder the call ran
+in once git can read and write the index again, and before anything else commits in the repository.
+A command holding a value with a line break runs across more than one printed line, and the shell
+still reads that value as one argument. One way unstages the listed paths and writes no file in the
+working tree. The other unstages them and then runs the call again through the builder, which stages
+them from the working tree. The re-run commits them only once whatever stopped the call no longer
+stops it, because it meets the same guards and hooks the call met. Its commit carries the call's
+trailers, `Role:` among them, and runs the repository's commit hooks.
+
+**A call killed from outside puts nothing back.** When the call's process is killed by any signal
+other than an interrupt, such as SIGTERM or SIGKILL, every index entry its own `--rm` and `--add`
+had changed by then stays as the call left it in the shared index. A killed call may still land the
+commit it had already started.
 
 ### Never `cd` into a repo to run git
 
@@ -376,14 +412,18 @@ removing the file if the copy created it. Where no allow rule matches a command,
 attempted: the owner adds the rule first.
 
 **A refusal is final for the run.** A refusal here is the harness denying the call, so the call did
-not run. A refused write is never retried in another shape or another environment. If the copy landed
-and the commit was refused, the run undoes the copy with its planned command. It then checks that the
-other repository's status matches the status it read before the copy, and defers or halts as its own
-skill says. **A commit the builder or the other repository's hook refuses is a different case:** the
-builder has already staged the copy there. The run does not re-run it or unstage by hand. For a write into another repository this overrides the
-re-run that § *A commit carries what its caller declared, and nothing else* allows. It stops
-the write and reports the other repository's status, deferring or halting as its own skill says. So
-does a status that still differs after the undo.
+not run. A refused write is never retried in another shape or another environment. If the copy
+landed and the commit was refused, the run undoes the copy with its planned command. It then checks
+that the other repository's status matches the status it read before the copy, and defers or halts
+as its own skill says. **A commit the builder or the other repository's hook refuses is a different
+case.** The builder puts back its own staging there. The other repository's shared index then holds,
+for the copy's path, what it held before the call. The copy stays in that repository's working tree.
+Where git refused that put-back, the builder's message lists the paths it could not put back. The
+run does not re-run the commit or unstage by hand. For a write into another repository
+this overrides both the re-run that § *A commit carries what its caller declared, and nothing else*
+allows and the two ways a refused put-back's message offers. The run stops the write and reports the
+other repository's status, deferring or halting as its own skill says. So does a status that still
+differs after the undo.
 
 Measured 2026-10-13 on two runs making the same write. Written as two plain calls under allow rules
 naming them, the write landed. Written as one script with shell variables, the same write under the same

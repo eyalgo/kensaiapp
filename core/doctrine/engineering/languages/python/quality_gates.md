@@ -1,5 +1,5 @@
 ---
-version: "1.0.5"
+version: "1.5.0"
 ---
 
 # Python — quality gates
@@ -53,8 +53,8 @@ proposal recording this same grep. No `ruff.toml`, `mypy.ini`, `setup.cfg`, `.fl
 That follows from the dependency position in `toolchain.md`, not from an oversight: every one of
 these tools is an installed package, and this house installs no linter, formatter or type checker.
 
-**So every rule in `conventions.md` is reader-applied.** None of them is a gate, and a change that
-breaks one fails no command. That is the cut `languages/README.md` draws, at its sharpest: with two
+**So every rule in `conventions.md` except the two file budgets is reader-applied.** None of the others is a gate, and no command refuses a change for breaking one of them. The two file budgets, a production file's and a test file's, can each fail the `code-quality` step and refuse a commit through the size guard, as § *Measured, not gated* says.
+That is the cut `languages/README.md` draws, at its sharpest: with two
 gates this narrow, almost all of this packet's practice is convention.
 
 ## What a product installs, when it installs one
@@ -84,3 +84,7 @@ position. The named alternative for the second is Pyright, recorded by a product
 Astral's `ty` was not chosen because its vendor announced "the Beta release of ty" on 2025-12-16 and
 said "we're working towards a Stable release next year" (`https://astral.sh/blog/ty`, read
 2026-08-21).
+
+## Measured, not gated
+
+Python source (`.py`) is measured for per-file size by scc 4.1.0, for per-function size and cyclomatic complexity by rust-code-analysis 0.0.25, a function being what that collector natively emits as a function space, and for duplication by jscpd 5.4.3 at its own default detection settings (exact clones of at least 5 lines and 50 tokens), which needs Node 18 or later. A lambda counts as part of its enclosing function, as the collector defines it. Output that an installed analyzer returns and its checks reject for one file is reported for that file as not measured because the tool output is invalid, at information level. It fails the step only where it leaves a production file's size not measured, as the sentences on the setting below say. An analysis that cannot run or whose output is partial for the run still fails the step. These are reported by the `code-quality` program step (`flow/development_flow.md` § Stage 7q). A function's size, its cyclomatic complexity and a duplicated block never fail a build. Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget (`conventions.md` § *File and function budget*), fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that touches a production file or a test file over its budget and does not leave it with fewer counted lines than at its base (`<CORE>/doctrine/engineering/languages/developer_standards.md` § *One job, within a budget*). Every tool is required. One that is not installed leaves its measurements reported as not measured and fails the step, whatever the setting, except on a walk run with `--gate-owners-mac`. Where the setting is `"fail"`, a production file whose size was not measured fails the step, with the same exception. The command, the report schema and each counting definition belong to `core/tools/kensai/entrypoints/code_quality.py` and `core/tools/kensai/domain/code_quality/`, and this page does not restate them.

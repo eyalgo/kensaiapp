@@ -21,7 +21,7 @@ license: MIT
 metadata:
   author: Eyal Golan
   category: kensaiapp-setup
-  version: "1.8.0"
+  version: "1.8.1"
   created: "2026-10-04"
   risk: safe
   tags: kensaiapp, project, setup, interview, front-door
@@ -209,7 +209,7 @@ the open-issues file resolve into the body).
 
 The first runs refuse an uncommitted companion, so both are committed before anything starts. Read
 `<CORE>/doctrine/governance/commit_via_builder.md` and commit through
-`<CORE>/tools/commit_builder.py` with `--role Product --skill project-setup`, and
+`<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py` with `--role Product --skill project-setup`, and
 `--directional "Finish-line: none — <one line>"` — no finish line is declared yet.
 
 - **Nothing written down first** (`--definition none`) — one commit in the instance:

@@ -54,11 +54,20 @@ Every change passes through the same roles.
   for, and they fail first. The developer and the architect may each send the walk back to QA once,
   saying why. The diagram above does not show it yet.
 - **Build.** The developer writes a failing test, then the code that passes it, then the refactor.
-  A task that skips its failing test halts the walk.
+  A task that skips its failing test halts the walk. The developer does not read the plan, the design
+  and the spec whole: a program hands it each task, with only the parts of the design and the spec
+  that task cites, and the instructions for each phase of its work only when it reaches that phase. The developer reviews the plan once, and a later
+  run of the same change reuses that review while the plan, the design and the spec stay as they were.
+  An import cycle between two parts may send the walk back to the architect, once on a change.
 - **Changelog.** The content editor writes the change's CHANGELOG entry, and takes off the product's
   list of what is left whatever the change wholly builds. It runs for every change. The diagram
   above does not show it yet.
 - **Prove.** The senior engineer checks the code against the intent, not against itself.
+- **Code quality.** A program, with no model, measures the product: each file's size, each
+  function's length and complexity, duplication, and ShellCheck's findings on Shell code. Each
+  language gives a production file 400 counted lines and a test file 800. Where the product says so, a
+  file the change touched and left over its budget, and no smaller than before, fails the step. The
+  other findings are reported and fail nothing. The diagram above does not show it yet.
 - **Security.** It runs the product's dependency audit and three scanners, `osv-scanner`, Semgrep and
   `gitleaks`, reads the change for holes, fixes what its rules allow and reports the rest. One command
   lists the security reports a commit holds under the NIST SSDF (SP 800-218) controls each is evidence
@@ -75,8 +84,8 @@ Every change passes through the same roles.
 
 **A short lane for a small change.** The PM marks a change small when it opens it, when the request
 already settles what is built, or the work is mechanical. Its walk skips the spec, QA's scenarios,
-the design, the plan and the audit, and keeps the build, the changelog, Prove, Security, the close
-and the seal. A change Prove does not confirm as small is marked full and walks every step from the
+the design, the plan and the audit, and keeps the build, the changelog, Prove, Code quality, Security,
+the close and the seal. A change Prove does not confirm as small is marked full and walks every step from the
 start.
 
 <details>
@@ -217,9 +226,12 @@ run cannot start another walk through it. The how-to's
 
 ## Rules held by code
 
-Hooks, a commit check and the launchers hold what the model must not bend. Where an AI decision and
+Hooks, commit checks and the launchers hold what the model must not bend. Where an AI decision and
 a mechanical rule conflict, the rule wins
-([Rules the system enforces](architecture.md#rules-the-system-enforces)).
+([Rules the system enforces](architecture.md#rules-the-system-enforces)). Among the commit checks:
+a file that grows past its size budget is refused, and so is a piece moved out of a file while its
+tests stay behind, a test that patches the code it tests, and a station on a seed's checklist that
+the journey cannot read.
 
 ## Layers
 
@@ -290,7 +302,9 @@ A launcher exports a run's telemetry only to a receiver at a loopback address, a
 host. It tags each run with its provider, model and effort, so they are read back from what actually
 landed, not from what the launcher meant to send. `core/tools/chain_usage.py` reads it per chain,
 and `core/tools/run_provenance.py` one run's provider, model and effort. Without the package, a
-launcher starts its runs with no telemetry and says so in one line.
+launcher starts its runs with no telemetry and says so in one line. Each run the pipeline launches
+also leaves a record of its size, in `system/logs/run-sizes/`: the files it read and changed, with
+their counted lines, beside the tokens it spent and its peak context.
 
 ## Satellites
 
@@ -324,6 +338,11 @@ instance, walked by the same roles, through the same pipeline, sealed onto its o
   feed the skills' improvement. The evals and the kaizen audit are still experimental.
 - **Its own tests.** The shared core carries its own test suite, run through uv on a locked Python
   and test tools.
+- **Its own code, by the same rules.** KensaiApp's own code is held to the engineering rules it
+  holds a product to. Its Python is laid out in layers, domain, ports, adapters and entrypoints,
+  under `core/tools/kensai/` and `core/mcp/kensai_mcp/`. A test checks that their imports form no
+  cycle, each test sits in its layer's folder, and every file keeps to the same size budgets. The
+  older modules wait on a queue that only shrinks, and move into the layers as changes touch them.
 
 ### What it cost to build one product
 

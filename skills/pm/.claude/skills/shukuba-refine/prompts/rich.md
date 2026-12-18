@@ -1,5 +1,5 @@
 ---
-version: "2.31.0"
+version: "2.34.0"
 ---
 
 # shukuba-refine — the PM's review lens, after a seal or a halt
@@ -35,7 +35,8 @@ beats every record**: a record says what a run found when it looked; you check w
 2. **What moved upstream.** Every document under the product's `docs/` that changed since the seed was
    first committed, and every live `*_open_issues.md` there. A document can settle under the route
    without anyone telling the seeds cut from it. Shape 6 also reads the rows that define the gates a
-   station's bar names, whether or not they moved.
+   station's bar names, whether or not they moved. § *The threats file's trust boundaries and threat classes*
+   reads the product's `docs/threats.md` on every run, whether or not it moved.
 3. **The project's journey.** The active seed and every seed in `unpicked/`; the open station and every
    station in `parked/`. `trail/` and `drop/` are read for context — what was already walked or killed
    — and never written.
@@ -64,14 +65,69 @@ carries it forward.
   `<CORE>/doctrine/governance/found_while_walking.md`, and cutting a seed is not yours.
 - **The security report.** Its first line is the verdict. A `reported` and a `stopped` report can
   both leave lines under § *Left for the PM*; the questions under § *Why the run stopped* are the
-  owner's, not yours. Account for each line under § *Left for the PM* on its own. A line that says what
+  owner's, not yours. Account for each line under § *Left for the PM* on its own, and account for its
+  acceptance before you consider any route move for it.
+
+  **Acceptance comes first.** The register's output, its exit status and the captured commit come from
+  `SKILL.md`. Match a left line to an entry of the register's `## Left for the PM` by the report's
+  repository-relative path and the line's starting number, both exactly, and by nothing else. A
+  malformed record, a record for another report or line, and an entry under `## Acceptance records not
+  taken` supply no acceptance. A line with no entry keeps the base accounting and routing below.
+  - **`accepted`.** Write the line into the report's `security report` row as `<report> line <number>:
+    accepted. Record: <record>. Accepted by: <person>. Until: <date>. Routed nowhere.`, with the
+    report, number, record, person and date copied from the register's entry. Then take the line out
+    of the findings you consider for routing: it produces no companion item, no amendment of a seed
+    or a station, no recommendation, no `## Moves` row and no `## Next moves` row. This comes before
+    you decide whether the line is an NFDR statement or work, whether an occurrence is found, whether a
+    carrier is held, and which moves come next.
+  - **`lapsed`.** Write `<report> line <number>: lapsed. Record: <record>. Until: <date>.` into the
+    row, followed by the routing outcome in the form it takes below, then give the line to the routing
+    below unchanged.
+  - **A hole that is also an owner's question.** The question stays beside the accounting, whichever
+    way the line was accounted for. For an accepted line the row ends `Owner's question: <question>.
+    The review leaves the question unanswered.` after `Routed nowhere.`, and for a lapsed or
+    uncovered line the same two sentences follow the recommendation. The question is quoted whole.
+    No question is answered.
+  - **The row's shape.** For each left line, name its report path and starting line number. For an
+    accepted line, write accepted, the covering record's path, who accepted it, until when, and routed
+    nowhere. For a lapsed line, write lapsed, the covering record's path, until when, and the routing
+    outcome. For an uncovered line, keep the existing accounting. The routing outcome is a companion
+    item on the NFDR, a security seed recommended, or the route line that carries the work. Name an
+    owner's question beside an accepted line when both concern the same hole. When the report leaves
+    any left line, name the full starting commit and its committer date in UTC as the judged date:
+    `Commit read: <commit>. Judged on: <date> — the committer date of the commit read, in UTC.`
+    `<commit>` is the full 40-character starting commit and `<date>` the register's `YYYY-MM-DD`.
+  - **No left line.** A report with none, an empty section, a section reading only `none`, or no
+    security report keeps the base accounting. No commit or date is owed, and no move follows from
+    acceptance.
+  - **A register that could not be read.** Write `The security register could not be read at
+    <commit>. The command exited <status>: <reason>. No acceptance was established from that read.`
+    into the row, with machine details replaced by the record-safe forms. Every line is then routed
+    as an uncovered line.
+
+  The routing below is for a line that is lapsed or has no covering record. A line that says what
   the product's `docs/nfdr.md` should state — it names no dependency audit, or a default window was
-  used — is a companion item on the NFDR (move 5). Every other line is work: a hole left unfixed, a
+  used — is a companion item on the NFDR (move 5). A line about the threats file is the exception.
+  The security review writes two, quoted here word for word:
+  `` No threats file: the product has no `docs/threats.md`, so the review read its threats off its artifact class. ``
+  and `The threats file states no <part> and does not say it has none, so the review read them off the product's artifact class.`,
+  `<part>` written as `<part>`, `trust boundaries` or `threat classes`. Either line is carried by the
+  one outcome of § *The threats file's trust boundaries and threat classes*, whichever it is, and
+  gets no move 5 of its own. The row of a line that outcome carries reads as that section gives it: for a lapsed line, the lapsed prefix of the row form in the
+  next sentence, then that section's carried-by words in place of
+  `Raised as a companion item on the NFDR: <item>.`; for a line no record covers, that section's own
+  sentence. The row of any other such line reads `<report> line
+  <number>: lapsed. Record: <record>. Until: <date>. Raised as a companion item on the NFDR: <item>.`
+  where a record covers it. Every other line is work: a hole left unfixed, a
   reached advisory with no fix, an audit the NFDR names that could not run, an audit that does not read
   the exception record, anything else the review could not do. A hole is never a companion item. Work
   the route already carries is taken there by move 1 or move 2, which adds the report's line to the
-  seed or station that carries it. Otherwise you recommend the cut of a **security seed**, citing the
-  unit by its triple and the report's line. The pick rule names such a seed
+  seed or station that carries it, and a lapsed line's row reads `<report> line <number>: lapsed.
+  Record: <record>. Until: <date>. Carried by <carrier>.`, the carrier being the seed or station's
+  journey citation and the route line that carries the work. Otherwise you recommend the cut of a
+  **security seed**, citing the unit by its triple and the report's line, and a lapsed line's row reads
+  `<report> line <number>: lapsed. Record: <record>. Until: <date>. Security seed recommended:
+  <recommendation>.` The pick rule names such a seed
   (`<CORE>/docs/michi_agari.md` § *How we work — walking a project's journey*, step 1). A hole that is
   also one of the owner's questions is recommended with that question named beside it. A unit that
   ran no security step has the report stated absent.
@@ -96,20 +152,28 @@ carries it forward.
     or commits; no companion item), **already said** (the record now says the correction and no unit
     commit changed its file; no companion item), or **owed outside this change's reach** (the record does
     not say the correction, whether or not a unit commit touched its file; a companion item on the
-    companion that holds that record, move 5). What the record now says decides between the first two
+    companion that holds that record, move 5, except a correction saying the product has no threats
+    file, or that its threats file states no trust boundaries or no threat classes, which the one
+    outcome of § *The threats file's trust boundaries and threat classes* carries). What the record now says decides between the first two
     and the third. A touched file never discharges an entry. Read "changed the record's file" off the
     unit's commits from the source table's *The unit's commits* row, run with `-- <the record's path>`.
     Where that row is stated absent, no commit changed the file.
   - **Any other unit.** A line in the plan's shape *Owed outside this change's reach* names a
     product record the unit made false and could not edit. Each such line is a companion item on the
-    companion that holds that record (move 5), unless the record already says what the line asks. The
+    companion that holds that record (move 5), unless the record already says what the line asks, or
+    the line says the product has no threats file, or that its threats file states no trust boundaries
+    or no threat classes, which the one outcome of § *The threats file's trust boundaries and threat
+    classes* carries. The
     plan's other two correction shapes name files the unit opened itself, and are not yours. An absent
     plan or section is stated absent and is never a halt.
 - **The `Deferred:` lines.** A line of the developer's closing commit body that **begins** `Deferred:`
   is a task the run could not land, and it names the record whose owner can make the fix. A line that
   only mentions `Deferred:` in the middle is not one. Judge each line on its own: each gets its own
   routing, and the set never gets a single verdict. A line goes to one of three places. **(a)** A
-  `Raised from downstream` item on the companion of the product document that is wrong (move 5).
+  `Raised from downstream` item on the companion of the product document that is wrong (move 5; a
+  line saying the product has no threats file, or that its threats file states no trust boundaries or
+  no threat classes, is carried instead by the one outcome of § *The threats file's trust boundaries
+  and threat classes*).
   **(b)** A different spec in the next change, when the change's own spec or plan is what is wrong.
   Move 1 or move 2 carries a (b) line onto the route, and no other move does. Where the station the
   next change walks is a line on a seed, move 1 (modify a seed) carries it. Where that station is the
@@ -288,6 +352,239 @@ or `## Next moves` row comes from a non-occurrence row.
 **A `Deferred:` line stands on a measured failure.** The blocked case is the failure, so the routing to
 (a), (b) or (c) and the rule for a dependent line are unchanged. Where the fix a line asks for is wider
 than the blocked case, only the wider part is held to the rule for several forms above.
+
+## The threats file's trust boundaries and threat classes
+
+A standing check, made on every run and put to one file. It is not a sixth shape of § *What you are
+looking for*, whose questions are put to every seed and station. The security review reads the
+product's trust boundaries and threat classes from its threats file, `docs/threats.md`: the trust
+boundaries the file names are where it looks, and the threat classes it names are what it looks for.
+This check puts on record whether the file states them. Raising an item, where one is owed, is the
+whole action.
+
+**When.** Every run whose seed is resolved makes the check, whatever the unit's shape (sealed, halted
+or ad-hoc merge) and whatever the unit left, so a unit that touched nothing of security is checked
+all the same. A run that stops before its seed resolves makes no check, raises no item and records
+nothing from this section.
+
+**What it reads.** The threats file as `SKILL.md` Step 3 read it, with its line numbers. The NFDR is
+read for two facts only: whether it exists, and which companion is live. Each of the file's two parts,
+`## Trust boundaries` and `## Threat classes`, is in one of three states: **named**, **stated as
+none** or **not stated**. These are the security review's states, read by the tests that
+`<CORE>/../skills/senior-engineer/.claude/skills/development-security/SKILL.md` § *3. The code* gives
+under *First, decide which threats this product has.* This section points at those tests and does not
+copy them. A missing file is outcome 1 here, not a part state. A renamed heading is a missing one.
+Which members either part has is for whoever keeps the file to decide, and the check fixes none.
+
+**The outcome, recorded once.** Record the first of the six outcomes below that holds, in the one
+place it names and in no other. `{threats path}` is the threats file's repository-relative path, the
+product path followed by `/docs/threats.md`. Every outcome names it. The words are fixed, and each
+variable is described under its string.
+
+*Outcome 1 — the product has no threats file.* A line under `## Absent`. It holds whether or not the
+product has an NFDR, and for a product path holding no `docs/`:
+
+```
+- `{threats path}` — the product has no threats file, so nobody has looked at its trust boundaries and threat classes, and no item asking for them is owed.
+```
+
+*Outcome 2 — both parts are stated.* A `## Considered, not moved` row:
+
+```
+| `{threats path}` | The threats file states its trust boundaries and its threat classes, so no item asking for them is owed. A part holding `None.` is the product's decision. | {source} |
+```
+
+*Outcome 3 — a part is not stated, and the product has no NFDR.* A `## Considered, not moved` row,
+one of three by which part is not stated:
+
+```
+| `{threats path}` | The threats file does not state its trust boundaries or its threat classes. No item is raised: the product has no NFDR, so it has no companion to raise one on. | {source} |
+| `{threats path}` | The threats file does not state its trust boundaries. No item is raised: the product has no NFDR, so it has no companion to raise one on. | {source} |
+| `{threats path}` | The threats file does not state its threat classes. No item is raised: the product has no NFDR, so it has no companion to raise one on. | {source} |
+```
+
+*Outcome 4 — the threats file, the NFDR or its companion is held* (§ *The hold list*). A
+`## Considered, not moved` row:
+
+```
+| `{threats path}` | A chain in flight holds `{held path}`, so this run raises no item asking for the threats file's trust boundaries and threat classes. | `{state file}`, field `{field}` |
+```
+
+`{held path}` is the repository-relative path of the held document: the threats file, the NFDR or the
+NFDR's companion. `{state file}` is the chain's state file that holds it, and `{field}` the field in
+it that holds it, both as § *The hold list* reads them.
+
+*Outcome 5 — an item is already open.* A `## Considered, not moved` row:
+
+```
+| `{threats path}` | An item asking for the threats file's trust boundaries and threat classes is already open on the NFDR's companion, so this run raises no second one. | {item} |
+```
+
+`{item}` is the open item as `` `{companion path}` § {number} *{heading}* ``. `{companion path}` is
+the companion's repository-relative path, `{number}` the item's number as its heading writes it, such
+as `3.9`, and `{heading}` the rest of that heading's text, as written.
+
+*Outcome 6 — an item is raised.* A `## Moves` row, one of three by which part is not stated:
+
+```
+| raise a companion item | {on} | The threats file does not state its trust boundaries or its threat classes, so an item asks for both parts to be stated. | {source} | {commit} |
+| raise a companion item | {on} | The threats file does not state its trust boundaries, so an item asks for both parts to be stated. | {source} | {commit} |
+| raise a companion item | {on} | The threats file does not state its threat classes, so an item asks for both parts to be stated. | {source} | {commit} |
+```
+
+`{commit}` is the short hash of the commit that raised the item. `{on}` is one of two cells, by
+whether the companion was live or opened for this item, `{number}` being the raised item's number:
+
+```
+`{companion path}` § {number}
+`{companion path}` § {number}, opened from `architecture_open_issues_template.md`
+```
+
+**The `{source}` cell of outcomes 2, 3 and 6.** The cell is a list of the citations below, separated
+by `; `. Each citation is written as shown:
+
+```
+`{threats path}:{s}-{e}` names a trust boundary
+`{threats path}:{n}` holds `None.` under `## Trust boundaries`
+`{threats path}` has no `## Trust boundaries` heading
+`{threats path}:{s}-{e}` holds nothing under `## Trust boundaries`
+`{threats path}:{s}-{e}` names a threat class
+`{threats path}:{n}` holds `None.` under `## Threat classes`
+`{threats path}` has no `## Threat classes` heading
+`{threats path}:{s}-{e}` holds nothing under `## Threat classes`
+`{threats path}` cannot be read as text
+```
+
+For *names*, `{s}`–`{e}` are the first and last line of one place under that heading that names a
+member. For *holds nothing*, they are the section's lines, heading included. `{n}` is the line
+holding `None.`. Which citations a cell holds:
+
+- **Outcome 2:** one citation per part, the trust boundaries' first: *names* or *holds `None.`*.
+- **Outcome 3:** one citation per part not stated, the trust boundaries' first: *has no heading* or
+  *holds nothing*. Where the file cannot be read as text, the cell is that one citation alone.
+- **Outcome 6:** outcome 3's citations first, then the citation of outcome 2's form for the part that
+  is stated, where one part is.
+
+**What counts as open.** An item counts as open where its heading is one of the three fixed headings
+of the item below, in any section of the live companion, answered or not, until a fold removes it. A
+copy kept under `docs/trail/` does not count. An item raised before this check read the threats file,
+asking the NFDR for its trust boundaries or threat classes, does not count either, and it is left as
+it is.
+
+**The item.** It goes on the live companion: the `*_open_issues.md` whose `Companion to` line names
+`nfdr.md`. Where none is live, open one from
+`<CORE>/templates/product-templates/architecture_open_issues_template.md`, whose `Companion to` names
+`nfdr.md`. It goes in the companion's § *Raised from downstream*, in that template's item shape,
+numbered after the section's last item, and Step 5.4 of `SKILL.md` commits it. Its heading line is
+`### 3.{n} ` followed by one of three headings, by which part is not stated; `{n}` is the next free
+item number in that section. The fields come in the template's order, and the words are fixed:
+
+```
+The threats file does not state its trust boundaries or its threat classes
+The threats file does not state its trust boundaries
+The threats file does not state its threat classes
+```
+
+*Raised by:* `PM — {date}`, where `{date}` is the day the run raises it as `YYYY-MM-DD`.
+*Tracked by:* as move 5 gives it, the seed watching the item by its triple. *Answer:* the template's
+own form. *Which record:*
+
+```
+`threats.md`, its `## Trust boundaries` and its `## Threat classes`
+```
+
+*What it blocks:*
+
+```
+Nothing is blocked. The security review looks at the trust boundaries the threats file names, and looks for the threat classes the threats file names. Where the threats file does not state a part, the review reads that part off the product's artifact class.
+```
+
+*Where it shows.* Where the file cannot be read as text:
+
+```
+`threats.md` cannot be read as text.
+```
+
+In every other case the field is two sentences, one per part, the trust boundaries' sentence first,
+separated by one space, each part taking the one sentence below that fits its state:
+
+```
+`threats.md` states its trust boundaries under `## Trust boundaries`, lines {s}–{e}.
+`threats.md` has no `## Trust boundaries` heading.
+`threats.md` holds nothing under `## Trust boundaries`, lines {s}–{e}.
+`threats.md` states its threat classes under `## Threat classes`, lines {s}–{e}.
+`threats.md` has no `## Threat classes` heading.
+`threats.md` holds nothing under `## Threat classes`, lines {s}–{e}.
+```
+
+The first and fourth are for a part that is named or stated as `None.`. `{s}` and `{e}` are the first
+and last line of that part's section as the run read the file, heading included, the last being the
+line before the next heading or the file's last line.
+
+*If a document has to be written*, the ask:
+
+```
+None. The product's trust boundaries and threat classes are stated in `threats.md`, under `## Trust boundaries` and `## Threat classes`, each part naming its members or holding the one line `None.`. A trust boundary is stated by naming a place where data or control passes from a less-trusted side to a more-trusted one, and what crosses there. A threat class is stated by naming a class of attack the product must resist. This item proposes neither.
+```
+
+The item gives no change unit as its reason. It names no candidate trust boundary and no candidate
+threat class: it asks for them and proposes none. The file's own lines, cited in *Where it shows*,
+are the occurrence § *A gap is carried only where it occurs* requires.
+
+**One outcome carries every line.** Some inputs say the product has no threats file, or that its
+threats file states no trust boundaries or no threat classes: a security report's left line that the
+register does not read as `accepted`, such as either of the security review's two lines about the
+threats file, a `Deferred:` line, and a corrections-owed entry. The one outcome of this run carries
+each of them, and no move 5 is made for any. The accounting of each names its carrier. Where the
+carrier is the item, raised or found open, it is `{item}`, as outcome 5 writes it. Otherwise the
+carrier is the `## Absent` line or the `## Considered, not moved` row. In the `security report` row, a
+left line that is lapsed reads, by its carrier, one of:
+
+```
+{report} line {number}: lapsed. Record: {record}. Until: {date}. Carried by the companion item on the NFDR: {item}.
+{report} line {number}: lapsed. Record: {record}. Until: {date}. Carried by this report's `## Absent` line for `{threats path}`.
+{report} line {number}: lapsed. Record: {record}. Until: {date}. Carried by this report's `## Considered, not moved` row for `{threats path}`.
+```
+
+and a left line no record covers reads one of:
+
+```
+{report} line {number} is carried by the companion item on the NFDR: {item}.
+{report} line {number} is carried by this report's `## Absent` line for `{threats path}`.
+{report} line {number} is carried by this report's `## Considered, not moved` row for `{threats path}`.
+```
+
+`{report}` and `{number}` are the register's exact report path and starting line number. `{record}` and
+`{date}` are the covering record's path and last date of acceptance, copied from the register. A
+`Deferred:` line reads one of:
+
+```
+`{deferred}` — carried by the companion item on the NFDR: {item}.
+`{deferred}` — carried by this report's `## Absent` line for `{threats path}`.
+`{deferred}` — carried by this report's `## Considered, not moved` row for `{threats path}`.
+```
+
+`{deferred}` is the `Deferred:` line as the closing commit's body writes it. A corrections-owed entry
+reads one of:
+
+```
+`{entry}` — owed outside this change's reach, carried by the companion item on the NFDR: {item}.
+`{entry}` — owed outside this change's reach, carried by this report's `## Absent` line for `{threats path}`.
+`{entry}` — owed outside this change's reach, carried by this report's `## Considered, not moved` row for `{threats path}`.
+```
+
+`{entry}` is the correction as the corrections-owed source writes it: the plan's *Owed outside this
+change's reach* line, or the design's § *Records this change makes false* entry. The same sentence
+serves an item raised this run and one found open.
+
+**An accepted line.** A left line the register reads as `accepted` keeps its accepted string
+unchanged, is routed nowhere, and takes no carried-by words above, even where it concerns the threats
+file. The outcome is decided by the threats file alone and does not cite the accepted line.
+
+**Guards.** Never edit `docs/threats.md` or `docs/nfdr.md`. Write no trust boundary and no threat class
+into any file. For this gap no seed or station is amended and no recommendation is written, and no
+`## Next moves` row is written beyond what § *Name what comes next* already owes for a raised
+companion item. A run raises at most one item from this check.
 
 ## Companion over recommendation
 

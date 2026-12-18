@@ -35,7 +35,7 @@ from kensai_mcp.entrypoints.kensaiapp.server import (
     journey_tools,
     server_tools,
 )
-from server_test_support import INITIALIZE, SERVER_PLACE
+from server_test_support import INITIALIZE, SEED_ITEMS_COMMAND, SERVER_PLACE
 
 ROOT = "/some/instance"
 PROJECT = "demo"
@@ -157,6 +157,23 @@ def test_default_launchers_folder_is_beside_the_servers_core_and_not_canonicaliz
     )
     assert relative.is_absolute()
     assert relative == tmp_path / "core" / "launchers"
+
+
+def test_default_seed_items_program_is_the_program_four_folders_up_under_tools(tmp_path):
+    server_file = tmp_path / SERVER_PLACE
+
+    program = server_module.default_seed_items_program(server_file)
+
+    assert program == server_file.parents[4] / "tools" / "kensai" / "entrypoints" / (
+        "read_seed_items.py"
+    )
+
+
+def test_read_journeys_listed_description_names_the_stations_section_and_not_the_checklist_line():
+    description = _tool(_reader()).description
+
+    assert "checklist line" not in description
+    assert "## Stations" in description
 
 
 def test_the_input_schema_requires_the_project_holds_the_root_and_forbids_others():
@@ -384,6 +401,7 @@ def test_build_server_with_no_readable_working_directory_gives_no_default(tmp_pa
         diagnostics=io.StringIO(),
         launcher=tmp_path / "launcher.sh",
         launchers_folder=tmp_path / "launchers",
+        seed_items_command=SEED_ITEMS_COMMAND,
         skills_root=tmp_path,
         working_directory=None,
         role=None,

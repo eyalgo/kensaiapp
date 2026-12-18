@@ -75,7 +75,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-__version__ = "1.4.3"
+__version__ = "1.4.4"
 
 # What an agent loads in order to act. A record lives outside this set on purpose — see
 # WHERE IT LOOKS above.
@@ -220,7 +220,7 @@ def staged_markdown(repo) -> list[str]:
     """In-scope `.md` files added, copied or modified in the index — never a deletion.
 
     `--no-renames`: a staged rename then appears as its two halves, and the added path is
-    read on its own (`commit_builder.py` makes the same choice, for the same reason).
+    read on its own (`kensai/adapters/git.py`'s `staged_paths` makes the same choice).
     """
     out = subprocess.run(
         ["git", "diff", "--cached", "--name-only", "--diff-filter=ACM", "--no-renames", "-z"],

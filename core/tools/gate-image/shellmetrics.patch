@@ -1,0 +1,129 @@
+--- a/shellmetrics
++++ b/shellmetrics
+@@ -180,7 +180,117 @@
+   eval "$(pretty "$1")" | peel "$1" | parse "$1"
+ }
+ 
++syntax_lines() {
++  # The parser formats commands but preserves multiline data: classify only syntax bytes.
++  awk '
++    BEGIN { single = sprintf("%c", 39); double = sprintf("%c", 34); arithmetic_end = -1 }
++    {
++      if (doc_first < doc_last) {
++        candidate = $0
++        if (doc_tabs[doc_first]) sub(/^\t+/, "", candidate)
++        if (candidate == docs[doc_first]) doc_first++
++        print ""
++        next
++      }
++      header_level = level
++      result = (level ? sub_indent[level] : ""); was_continued = continued; continued = 0
++      for (i = 1; i <= length($0); i++) {
++        c = substr($0, i, 1); pair = substr($0, i, 2)
++        if (c == "\\" && quote != 1) {
++          if (i == length($0)) continued = 1
++          result = result "  "; i++; continue
++        }
++        if (quote == 1 || quote == 3) {
++          if (c == single) quote = 0
++          result = result " "; continue
++        }
++        if (pair == "$(") {
++          saved_quote[++level] = quote; saved_depth[level] = depth
++          saved_arithmetic[level] = arithmetic; saved_end[level] = arithmetic_end
++          match($0, /^[ \t]*/); sub_indent[level] = substr($0, 1, RLENGTH) "    "
++          quote = 0; depth = 0; header_level = level
++          arithmetic = (substr($0, i, 3) == "$(("); arithmetic_end = -1
++          if (!arithmetic && substr($0, i + 2) ~ /^[ \t]*(function )?[^ \t()]+_L[0-9]+[ \t]*\(\)/) {
++            if (result ~ /[^ \t]/) print result
++            result = sub_indent[level]
++          } else result = result "  "
++          i++; continue
++        }
++        if (quote == 2) {
++          if (c == double) quote = 0
++          result = result " "; continue
++        }
++        if (pair == "$" single) {
++          quote = 3; result = result "  "; i++; continue
++        }
++        if (c == single || c == double) {
++          quote = (c == single ? 1 : 2); result = result " "; continue
++        }
++        if (c == "#" && (i == 1 || substr($0, i - 1, 1) ~ /[ \t]/)) break
++        if (!arithmetic && pair == "<<" && substr($0, i, 3) != "<<<" &&
++            (i == 1 || substr($0, i - 1, 1) != "<")) {
++          rest = substr($0, i + 2); tabs = sub(/^-/, "", rest)
++          sub(/^[ \t]+/, "", rest)
++          delimiter = ""; delimiter_quote = ""; started = 0
++          for (j = 1; j <= length(rest); j++) {
++            d = substr(rest, j, 1)
++            if (delimiter_quote == "" && d ~ /[ \t;&|()<>]/) break
++            started = 1
++            if (d == "\\" && delimiter_quote != single) {
++              escaped = substr(rest, j + 1, 1)
++              if (delimiter_quote == "" || escaped ~ /[$`"\\]/) {
++                delimiter = delimiter escaped; j++; continue
++              }
++            }
++            if (d == delimiter_quote) { delimiter_quote = ""; continue }
++            if (delimiter_quote == "" && (d == single || d == double)) {
++              delimiter_quote = d; continue
++            }
++            delimiter = delimiter d
++          }
++          if (started) {
++            docs[doc_last] = delimiter; doc_tabs[doc_last++] = tabs
++            consumed = length(substr($0, i + 2)) - length(rest) + j + 1
++            result = result pair
++            for (j = 2; j < consumed; j++) result = result " "
++            i += consumed - 1; continue
++          }
++        }
++        if (c == ")" && level && depth == 0) {
++          quote = saved_quote[level]; depth = saved_depth[level]
++          arithmetic = saved_arithmetic[level]; arithmetic_end = saved_end[level--]
++          result = result " "; continue
++        }
++        if (c == "(") {
++          if (pair == "((" && !arithmetic) { arithmetic = 1; arithmetic_end = depth }
++          depth++
++        }
++        if (c == ")") {
++          depth--
++          if (arithmetic && depth == arithmetic_end) { arithmetic = 0; arithmetic_end = -1 }
++        }
++        result = result c
++      }
++      sub(/[ \t]+$/, "", result)
++      if (header_level && result ~ /^[ \t]*[^ \t]+_L[0-9]+[ \t]*\(\)[ \t]*\{.*\}/) {
++        sub(/^[ \t]*/, "", result)
++        header = result; sub(/[ \t]*\(\).*/, "", header)
++        body = result; sub(/^[^{]*\{[ \t]*/, "", body); sub(/[ \t]*\}.*/, "", body)
++        prefix = sub_indent[header_level]
++        print prefix header " ()"
++        print prefix "{"
++        print prefix "    " body
++        print prefix "}"
++      } else print (was_continued ? "" : result)
++    }
++  '
++}
++
+ parse() {
++  syntax_lines | parse_syntax "$@"
++}
++
++parse_syntax() {
+   base='' eof='' indent='' nindent=0 pindent=0 ccn=1 lloc=0
+   array indent func ccn lloc
+   repeat_string base "$1" "$INDENT" && bindent=${#base}
+@@ -203,7 +313,7 @@
+ 
+     while :; do
+       case $current in
+-        *\ "() {" | *"() {" | *" () " | *"()"           ) mark="*f "; break ;;
++        function\ *_L[0-9]*\ \(\) | *_L[0-9]*\ \(\)           ) mark="*f "; break ;;
+         "{ " | "{" | "}" | "} " | "};" | "} ;;" | "else") mark="   "; break ;;
+         "(" | ")" | ") ;;" | "" | *" &&" | *" ||" | ";;") mark="   "; break ;;
+         "(*)  ;;"                                       ) mark="   "; break ;;

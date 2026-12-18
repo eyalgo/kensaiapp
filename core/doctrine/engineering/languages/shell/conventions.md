@@ -1,12 +1,12 @@
 ---
-version: "1.3.0"
+version: "2.2.0"
 ---
 
 # Shell — conventions
 
-How bash is named and shaped here. Nothing in this file is enforced by a tool —
-`quality_gates.md` § What is not installed says why, and that is what makes these conventions rather
-than gates. What the code does at a failure or an event is `errors_logging.md`.
+How bash is named and shaped here. Nothing in this file but the file budget (§ *File and function
+budget*) is enforced by a tool — `quality_gates.md` § What is not installed says why, and that is what
+makes these conventions rather than gates. What the code does at a failure or an event is `errors_logging.md`.
 
 Every measurement below was taken on 2026-08-23 over the twenty tracked bash files: the eighteen
 `git ls-files '*.sh'` returns, plus `core/githooks/commit-msg` and `core/githooks/pre-commit`.
@@ -40,7 +40,7 @@ open this way, and nothing else sits between the shebang and the options line.
 - **Comments wrap at 100 columns; code does not wrap at all.** 2,922 of the 3,030 comment lines are
   within 100 columns and exactly one exceeds 120. Code is the opposite: 168 lines exceed 100, and
   **every one of them is a string literal or a heredoc body** — a `die` message, a fixed `claude --bg`
-  prompt, or the prompt text in `core/launchers/cold-read/launcher.sh`. Nothing wraps a command to
+  prompt, or the prompt text in `core/tools/kensai/entrypoints/cold_read/prompts.sh`. Nothing wraps a command to
   meet a column.
 - **A long command is broken with a trailing `\`, not with a temporary variable.** 165 continuations
   across 17 files. `core/tools/detach_watcher.sh` calls the watcher this way, and the launchers call
@@ -61,7 +61,7 @@ open this way, and nothing else sits between the shebang and the options line.
 - **`name() { … }`, never the `function` keyword.** 28 function definitions in the corpus and zero
   uses of `function`. All 28 are `snake_case`, and two carry a leading underscore to mark them
   file-internal — `_resolved_line` in `core/tools/launch-audit.sh` and `_commit_and_retry_block` in
-  `core/launchers/cold-read/launcher.sh`. Seventeen of the 28 are `die` (§ Naming below);
+  `core/tools/kensai/entrypoints/cold_read/prompts.sh`. Seventeen of the 28 are `die` (§ Naming below);
   `local` for a variable that is the function's own is used 23 times, concentrated in
   `core/tools/detach_watcher.sh` and `core/launchers/cold-read/launcher.sh`, the two files with real
   functions rather than a lone `die`.
@@ -137,3 +137,16 @@ Every file opens with one, and it is the largest single body of prose in the cor
   pipe", because a pipe capture "would block this launcher for the whole run it just backgrounded".
 - **A comment that says what the line does, rather than why, is the smell** — that rule is the floor's
   and is not restated here.
+
+## File and function budget
+
+A production file is at most 400 counted lines, and a function is at most 50 lines, counted as the definitions below say. Each is a ceiling: a file or a function at the number is within budget, and one line more is over.
+
+- A counted line is one physical line of the file, the count scc reports as `Lines`, which counts code, comment and blank lines alike. It is the same count for all six registered languages, so a reader checks it by counting the lines of the file.
+- A function is what ShellMetrics reports as a function, and its size is ShellMetrics' logical lines for it.
+- A test file is a file whose path has a folder named `tests/` at any depth; its content never decides. That covers a product's `tests/unit/` and `tests/e2e/` and the runner `tests/run.sh`.
+- A test file is at most 800 counted lines, counted as a production file's are, and a test file at 800 is within its budget. No line of test code counts toward a production file's size.
+- The budget binds every production file of this language in a product KensaiApp manages and in KensaiApp's own tree, its tools, launchers, hooks and scripts, wherever the house writes it. An adapter and a wrapper are such files, and they are measured and budgeted like any other. A file of no registered language has no budget: Markdown, YAML, JSON, TOML and a template are not counted.
+- **A copied-in third-party tool is outside the budget** — the owner's call, 2026-12-15. The tool is kept byte for byte as its upstream source plus the correction recorded for it, in a `vendor/` folder, as a data file with no extension. A file with no extension is of no registered language, so the size and complexity measures skip it. `core/tools/kensai/adapters/code_quality/vendor/shellmetrics` is such a file (`toolchain.md` § *Measuring shell*). The exception covers only those bytes. Shell the house writes is never moved into `vendor/` or renamed to leave the measures.
+
+What a unit and a split are is `developer_standards.md` § *One job, within a budget* and § *Topology and layout*. The `code-quality` step reports these sizes (`quality_gates.md` § *Measured, not gated*). Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget, fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that changes a production file or a test file and leaves it over its budget with no fewer counted lines than at its base. The rule it holds a commit to, and what the base is, are `developer_standards.md` § *One job, within a budget*. A function over its budget fails nothing.

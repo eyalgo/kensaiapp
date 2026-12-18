@@ -2,6 +2,7 @@
 #
 # launcher.sh (launch-eval-fix) — deterministic, pollution-proof launcher for the eval-fix pass.
 #
+# Version: 1.14.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.13.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
 # Version: 1.13.1 — launchers run on the locked Python
 # Version: 1.13.0 — the other six launchers run on the package's turn-on
@@ -99,10 +100,9 @@ SCRIPT_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
 # shellcheck source=/dev/null
 source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root launch-eval-fix "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 WATCHER="${LAUNCH_EVAL_FIX_WATCHER:-$CORE_DIR/tools/watch_agent.py}"
 NOTIFIER="${LAUNCH_EVAL_FIX_NOTIFIER:-${KENSAIAPP_NOTIFIER:-}}"
@@ -136,6 +136,7 @@ for arg in "${@:2}"; do
     --dry-run)    dry_run=1 ;;
     --keep-awake) keep_awake=1 ;;
     --force)      force=1 ;;
+    *)            die "$(pin_argument_refusal "$arg")" ;;
   esac
 done
 [ -n "$skill" ] || die "usage: launch-eval-fix <skill> [--dry-run] [--keep-awake] [--force]"

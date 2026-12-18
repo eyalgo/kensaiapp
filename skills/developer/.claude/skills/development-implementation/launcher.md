@@ -7,6 +7,7 @@ are stated in its own header.
 
 **Agent:** developer
 **Arguments:** <project> <key> [<after>] [<checked>]
+**Settings:** KENSAIAPP_RESUME_AFTER={after} KENSAIAPP_RESUME_CHECKED={checked}
 **Prompt:** invoke the development-implementation skill for the {project} project, change key {key}.[ Tasks 1–{after} are committed; start at task {after}+1.][ An earlier resumed run already checked tasks 1–{checked}; check tasks {checked}+1 to {after} only.]
 
 `<after>` is the number of the last task already committed. The chain fills it from one of two places
@@ -15,6 +16,7 @@ are stated in its own header.
 landing commits (`DiskReader.resume_after`). A first launch with no task landed gives none, and the
 bracketed segment is dropped whole, so the prompt is the one it always was. The launcher substitutes text and does not compute, so the prompt says
 `{after}+1` and the run reads the task number off it (`SKILL.md` § *Which prompt a run reads, and when*, and `prompts/resume.md`).
+The same values reach the run as `KENSAIAPP_RESUME_AFTER` and `KENSAIAPP_RESUME_CHECKED`, which `phase_prompt.py resume` reads.
 
 `<checked>` is the last landed task a resumed run has already checked, and only a launch with
 `<after>` gives it. The chain reads it off the branch (`DiskReader.checked_through`): a pause of `N`

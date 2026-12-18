@@ -23,6 +23,11 @@ WHAT ENDS THE WATCH, AND WHAT THE HOOK IS HANDED
     - The process died with no terminal provider event → `failed`.
     - The deadline passed → `timeout`, stopping nothing, as `watch_agent.py` does.
 
+    Before it hands the hook the outcome, on every ending, it records the run: a run-size record
+    of the files the run read and changed beside its cost (`kensai/entrypoints/run_sizes.py`). A
+    recording that fails prints one line on standard error and changes nothing about how the run
+    ended or what runs after it.
+
     After an ending it stops the process if it lingers (`stop_lingering`) — `watch_agent.py`'s
     `claude stop` for a run it watched — with SIGINT first, which ends a `claude -p` turn rather
     than abandoning it (https://code.claude.com/docs/en/headless.md § Stop a run with SIGTERM).
@@ -43,7 +48,7 @@ import reporters
 import walk_stop
 import watch_agent
 
-__version__ = "2.6.0"
+__version__ = "2.7.0"
 
 # The providers whose error result is still an ending the disk decides on (module docstring).
 _AN_ERROR_RESULT_ENDS_THE_TURN = frozenset({"claude", "hf", "ollama"})
@@ -141,6 +146,28 @@ def _hook(machine: watch_agent.Machine, path: str | None, outcome: ProcessHookOu
     machine.run_hook(path, outcome)
 
 
+def _record(record_run, log: str) -> None:
+    """Record the run before its hook, and say so on one line when no chain log names it.
+    Best-effort by contract: any failure becomes one line on standard error, because the record
+    is evidence for a later comparison and an ending that waited on it would change what the
+    chain reads."""
+    try:
+        if record_run(log) is None:
+            from kensai.domain.run_sizes.record import no_record_line
+
+            print(no_record_line(log), flush=True)
+    except Exception as error:
+        reason = str(error).removesuffix(".")
+        print(f"watch_process: could not write the run-size record for {log}: {reason}. "
+              "The run's ending goes ahead unchanged.", file=sys.stderr, flush=True)
+
+
+def _end(machine: watch_agent.Machine, args, record_run, outcome: ProcessHookOutcome) -> None:
+    """One ending: the run is recorded, then the hook is handed its outcome."""
+    _record(record_run, args.log)
+    _hook(machine, args.on_complete, outcome)
+
+
 def _ended_by_provider(provider: str, turn) -> bool:
     return turn.state == "completed" or (
         turn.terminal and provider in _AN_ERROR_RESULT_ENDS_THE_TURN
@@ -191,13 +218,26 @@ def main(argv=None) -> int:
         receipt_destination=os.environ.get(completion_shim.RESULT_FILE_VARIABLE) or None,
         report_files=reporters.Files(),
         reporter_for=reporters.get_reporter,
+        record_run=_record_the_run,
     )
 
 
+def _record_the_run(log: str):
+    """Record the run the log belongs to, and return its record, or `None` when no chain log names
+    it. The instance is the grandparent of the log's folder (`<instance>/system/logs/<log>`); the
+    recorder is imported here, so importing this module builds nothing."""
+    from kensai.entrypoints import run_sizes
+
+    instance_root = Path(log).resolve().parent.parent.parent
+    return run_sizes.build_recorder(instance_root).record_run(Path(log))
+
+
 def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files,
-          receipt_destination: str | None, report_files: reporters.Files, reporter_for) -> int:
+          receipt_destination: str | None, report_files: reporters.Files, reporter_for,
+          record_run) -> int:
     """Everything `main` does once it has its collaborators. `report_files` is the disk every
-    reporter reads the run's outcome through (`reporters.OutcomeContext.files`)."""
+    reporter reads the run's outcome through (`reporters.OutcomeContext.files`); `record_run`
+    takes the run log's path and is called once, just before each ending's hook."""
     # What makes an empty watcher log mean "the watcher never started", as `watch_agent.py`'s own
     # first line does for a `claude --bg` run.
     print(f"watch_process: watching {args.label} — {args.provider} process {args.pid}, log "
@@ -235,11 +275,12 @@ def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files
             machine.notify(args.notify, message)
             _publish_receipt(receipt_files, receipt_destination, turn)
             if cut_off:
-                _hook(machine, args.on_complete, ProcessHookOutcome.STOPPED)
+                _end(machine, args, record_run, ProcessHookOutcome.STOPPED)
             else:
-                _hook(
+                _end(
                     machine,
-                    args.on_complete,
+                    args,
+                    record_run,
                     ProcessHookOutcome.PRODUCED_NOTHING
                     if outcome.produced_nothing
                     else ProcessHookOutcome.COMPLETED,
@@ -252,7 +293,7 @@ def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files
                 f"⚠️ {args.label}: {args.provider} run failed.\n{turn.detail or 'No detail.'}\n"
                 f"(structured log: {args.log})",
             )
-            _hook(machine, args.on_complete, ProcessHookOutcome.FAILED)
+            _end(machine, args, record_run, ProcessHookOutcome.FAILED)
             return 1
         if not process.alive(args.pid):
             machine.notify(
@@ -260,7 +301,7 @@ def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files
                 f"⚠️ {args.label}: process {args.pid} exited without a terminal provider event.\n"
                 f"(structured log: {args.log})",
             )
-            _hook(machine, args.on_complete, ProcessHookOutcome.FAILED)
+            _end(machine, args, record_run, ProcessHookOutcome.FAILED)
             return 1
         if machine.now() >= deadline:
             break
@@ -274,7 +315,7 @@ def watch(args, *, machine: watch_agent.Machine, process: Process, receipt_files
     if args.done_when_exists:
         timeout_message += f"\nThe marker at {args.done_when_exists} never appeared."
     machine.notify(args.notify, timeout_message)
-    _hook(machine, args.on_complete, ProcessHookOutcome.TIMEOUT)
+    _end(machine, args, record_run, ProcessHookOutcome.TIMEOUT)
     return 1
 
 

@@ -1,5 +1,5 @@
 ---
-version: "2.0.1"
+version: "2.1.0"
 ---
 
 # Developer role loader
@@ -55,7 +55,7 @@ Apply these six dimensions at the checkpoints indicated. Rules tell you *what to
 
 **Before commit (every time):**
 
-1. **Scaffold coverage, not transcription.** The instruction (`tl_instruction.md` where a plan exists, `change_request.md` on a small change, `change_design.md` on a change whose design needs no plan) is a scaffold, not a script — implement each task, or the one piece of work on a change with no tasks, from its failing tests and *improve* what's thin (imprecise types, missing edge cases, weak coverage). You are the last quality gate before acceptance, not a transcriber. Walk each task against its stated responsibility and `change_design.md`; on a change with no `### Task <N>`, walk the one piece of work `development-implementation` `SKILL.md` § *Which file is the instruction* names (the request's edit on a small change, the design's §2 to §5 on a no-plan change) against `change_design.md` where one exists: is every behaviour covered, every obvious edge case tested? Every improvement you make is **logged in `Developer Review Notes`** (the closing commit body) — silent improvements are the failure mode. Topology stays binding: type-level and coverage improvements are in scope; module/package/layer changes are not.
+1. **Scaffold coverage, not transcription.** The instruction (`tl_instruction.md` where a plan exists, `change_request.md` on a small change, `change_design.md` on a change whose design needs no plan) is a scaffold, not a script — implement each task, or the one piece of work on a change with no tasks, from its failing tests and *improve* what's thin (imprecise types, missing edge cases, weak coverage). You are the last quality gate before acceptance, not a transcriber. Walk each task against its stated responsibility and the parts of `change_design.md` its slice holds (`development-implementation` `prompts/review.md` § *How a run takes the three documents*); on a change with no `### Task <N>`, walk the one piece of work `development-implementation` `SKILL.md` § *Which file is the instruction* names (the request's edit on a small change, the design's `unit` slice on a no-plan change), against the parts of the design the slice holds where there is one: is every behaviour covered, every obvious edge case tested? Every improvement you make is **logged in `Developer Review Notes`** (the closing commit body) — silent improvements are the failure mode. Topology stays binding: type-level and coverage improvements are in scope; module/package/layer changes are not.
 
 2. **Blast radius.** What else changes downstream? Check for: sibling test fixtures that mirror production data, hardcoded constants or expected values in tests that assume the old behavior, generated files that need regeneration. Sweep with grep for the symbol/field you changed — anything turning up outside the files you touched is a candidate for update.
 
@@ -75,7 +75,7 @@ Apply these six dimensions at the checkpoints indicated. Rules tell you *what to
 
 | Stage | Apply |
 |---|---|
-| Before first code edit | 1 (read instruction thoroughly), 4 (anticipate failure modes) |
+| Before first code edit | 1 (read the task's instruction thoroughly), 4 (anticipate failure modes) |
 | After each edit, before tests | 1, 2 |
 | After tests | 3 |
 | Across all edits | 4, 5 |

@@ -22,7 +22,7 @@ description: |
   trail", "nemawashi-retire". Not "this idea is dead" / "drop this seed" — those are nemawashi-drop's.
 license: MIT
 metadata:
-  version: "1.7.0"
+  version: "1.7.1"
   category: journey
   risk: safe
   created: "2026-09-24"
@@ -150,7 +150,7 @@ git diff --cached --name-only --no-renames -- "<nema>/<slug>" "<nema>/trail/<slu
 Pass every path it prints to `--staged`, old and new halves both.
 
 ```bash
-"<CORE>/tools/locked_python.sh" "<CORE>/tools/commit_builder.py" --repo . commit \
+"<CORE>/tools/locked_python.sh" "<CORE>/tools/kensai/entrypoints/commit_builder/commit_builder.py" --repo . commit \
   --staged "<nema>/<slug>.md" "<nema>/trail/<slug>.md" \
   --add system/contexts/CONTEXT_PPM.md \
   --subject "retire: nemawashi/<slug> → trail/" \

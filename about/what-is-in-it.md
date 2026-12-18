@@ -30,12 +30,18 @@ role that did not write the code. Two of them check the product. The third check
 | Check | Role | What it checks | Can it stop the change? |
 |---|---|---|---|
 | Prove | Senior engineer | The product: that the code does what the change intends. It adds the tests nobody wrote, corrects a test read off the code instead of the intent, and fixes the code where a correct test fails | Yes. A change whose proof fails does not reach the seal |
-| Security | Senior engineer | The product: its dependency audit, three scanners, `osv-scanner`, Semgrep and `gitleaks`, and the change's code read for security holes. It fixes what its rules allow and reports the rest | Only when a fix needs a move it is not allowed to make. It then stops once, with every such question for you |
+| Security | Senior engineer | The product: its dependency audit, three scanners, `osv-scanner`, Semgrep and `gitleaks`, and the change's code read for security holes, against the trust boundaries and threat classes the product's `docs/threats.md` names. It fixes what its rules allow and reports the rest | Only when a fix needs a move it is not allowed to make. It then stops once, with every such question for you |
 | Audit | Auditor | KensaiApp: how well each step of the pipeline did its job on this change. It reviews the spec, the design, the plan, the content where it ran, and the code, each in a run of its own, all at the same time. It looks for gaps a step left, a step working at the wrong level of detail, a departure nobody recorded, or new logic placed outside the part that owns it. It lists what it finds and never fixes it | No. It judges the pipeline's work, not the product, so the product's own checks decide whether the change goes on |
 
 Each audit finding is graded `blocking` or `non-blocking`, and tagged by what it is about:
 `change-local`, this change's output, or `skill-general`, a weakness in the skill that produced it. A
 `blocking` finding does not stop the change either. It is the first thing the PM's review deals with.
+
+Between Prove and Security, a program measures the code, with no agent: each file's size, each
+function's length and complexity, duplication, and ShellCheck's findings on Shell code. Only the size
+budget can fail it, where the product says so: a file the change touched and left over its budget,
+400 counted lines for a production file and 800 for a test file, and no smaller than before
+([Code quality](glossary.md#code-quality)). An analyzer that is not installed stops the walk there too.
 
 One more check runs after security: the close. A program runs the product's whole test suite once,
 on the change's final code. On a product with code that a person uses, every behaviour scenario QA

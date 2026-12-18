@@ -1,5 +1,5 @@
 ---
-version: "1.1.0"
+version: "1.6.0"
 ---
 
 # Swift — quality gates
@@ -220,3 +220,7 @@ and the gate reads both:
 
 A product that does take dependencies does not run this gate. It commits `Package.resolved` and
 resolves with `--force-resolved-versions` instead (`toolchain.md`).
+
+## Measured, not gated
+
+Swift source (`.swift`) is measured for per-file size by scc 4.1.0, for per-function size and cyclomatic complexity by Lizard 1.26.1, a function being what that collector natively counts, with a closure measured as Lizard defines it, and for duplication by jscpd 5.4.3 at its own default detection settings (exact clones of at least 5 lines and 50 tokens), which needs Node 18 or later. The Swift compiler (`swiftc`, 6.4.2) parses each file first, so a file Lizard did not fully read fails the step rather than reading as measured. These are reported by the `code-quality` program step (`flow/development_flow.md` § Stage 7q). A function's size, its cyclomatic complexity and a duplicated block never fail a build. Where the product's `code-quality.json` sets `"size_budget": "fail"`, a production file over its file budget, or a test file over its test file budget (`conventions.md` § *File and function budget*), fails the step when the change touched it and left it with no fewer counted lines than at the change's base. A file over its budget that the change did not touch is listed without failing, and so is every file over its budget where the setting is `"report"`. Whatever the setting reads, the size guard, which both of core's commit hooks run, refuses a commit that touches a production file or a test file over its budget and does not leave it with fewer counted lines than at its base (`<CORE>/doctrine/engineering/languages/developer_standards.md` § *One job, within a budget*). Every tool is required. One that is not installed leaves its measurements reported as not measured and fails the step, whatever the setting, except on a walk run with `--gate-owners-mac`. Where the setting is `"fail"`, a production file whose size was not measured fails the step, with the same exception. The command, the report schema and each counting definition belong to `core/tools/kensai/entrypoints/code_quality.py` and `core/tools/kensai/domain/code_quality/`, and this page does not restate them.

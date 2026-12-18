@@ -1,5 +1,5 @@
 ---
-version: "1.4.1"
+version: "1.6.0"
 ---
 
 # Rust — testing
@@ -21,7 +21,7 @@ five layers.
 
 | Layer | Tool | Location | Run command |
 |---|---|---|---|
-| 1 — Unit | `cargo test` | `#[cfg(test)] mod tests` inside the module's own file | `cargo test --locked --workspace --lib` |
+| 1 — Unit | `cargo test` | `<module>/tests.rs`, a child file beside the module file, declared from it as `#[cfg(test)] mod tests;` | `cargo test --locked --workspace --lib` |
 | 2 — Integration | `cargo test` | `tests/<area>.rs` in the library crate | `cargo test --locked -p <library-crate> --test <area>` |
 | 3 — Application | `cargo test` | `tests/<use_case>.rs` in the library crate | `cargo test --locked -p <library-crate> --test <use_case>` |
 | 4 — UI | none — see below | — | — |
@@ -36,7 +36,7 @@ that layer alone. Layer 5's own command is how a Rust product satisfies `testing
 second runner or a naming convention to remember. `cargo test --workspace --locked` runs every layer
 at once and is the release-time run rather than the change-time one.
 
-**A product's unit tier is the `#[cfg(test)] mod tests` in the module files of each library crate's
+**A product's unit tier is the `<module>/tests.rs` child files of each library crate's
 `src/`, and one command runs it alone: `cargo test --locked --workspace --lib`.** It is run from the
 product root and names no crate, so it is written as given. `--lib` is "Test the package's library",
 and "Passing target selection flags will test only the specified targets"
@@ -56,13 +56,15 @@ allowed to re-resolve dependencies is a run against a tree nobody reviewed.
 
 `testing_doctrine.md` § *A test at layer 2 or 5 waits on the event, and its only deadline is the suite's one hang limit* gives a test at layer 2 or 5 no deadline but the suite's one hang limit, set once for the whole suite. `cargo test`, which runs layers 2 and 5, cannot set a hang limit on the stable toolchain, where its `--ensure-time` flag is refused as "only accepted on the nightly compiler with -Z unstable-options" (measured 2026-11-24 with cargo 1.98.0). What stands in for it is the notice of libtest, the test harness `cargo test` runs, which a test still running after 60 seconds prints as "has been running for over 60 seconds" while the test goes on (the same measurement, where a test that slept past that point printed the notice and passed). The notice names the hanging test and stops nothing, so a hang lasts until whatever started `cargo test` stops it.
 
-Tier folders: none of the three tiers follows the folders. Layer 1 sits in `#[cfg(test)] mod tests` inside a module file of a library crate, where the unit command `cargo test --locked --workspace --lib` runs it, because unit tests go "in the src directory in each file with the code that they're testing" (https://doc.rust-lang.org/book/ch11-03-test-organization.html). Layer 2 sits in `tests/<area>.rs` in the library crate, and layer 5 in `tests/<flow>.rs` in the binary crate, because files in subdirectories of `tests/` "don't get compiled as separate crates" (same page), so a `tests/integration/` or `tests/e2e/` folder would hold no test crate. The crate, not a folder, is what separates layer 5 from layer 2, as "The crate is what separates layer 5 from the rest" says above.
+Tier folders: none of the three tiers follows the folders. Layer 1 sits in the child file `<module>/tests.rs` of a module of a library crate, declared from the module file as `#[cfg(test)] mod tests;`, where the unit command `cargo test --locked --workspace --lib` runs it, because a child module reaches the private items of its parent and a unit test needs no more than that (https://doc.rust-lang.org/book/ch11-03-test-organization.html), and because a file apart from the module's own keeps test lines out of the production file's budget (`conventions.md` § *File and function budget*). Layer 2 sits in `tests/<area>.rs` in the library crate, and layer 5 in `tests/<flow>.rs` in the binary crate, because files in subdirectories of `tests/` "don't get compiled as separate crates" (same page), so a `tests/integration/` or `tests/e2e/` folder would hold no test crate. The crate, not a folder, is what separates layer 5 from layer 2, as "The crate is what separates layer 5 from the rest" says above.
 
 ## The rules that make that table work
 
-- **Layer 1 lives beside the code and may reach private items.** Unit tests go "in the src
-  directory in each file with the code that they're testing", they "can test private interfaces",
-  and the `#[cfg(test)]` annotation "tells Rust to compile and run the test code only when you run
+- **Layer 1 lives in a child file beside the module and may reach private items.** The module file
+  `src/error.rs` declares `#[cfg(test)] mod tests;`, and Rust reads the body from `src/error/tests.rs`,
+  the non-`mod.rs` spelling `layout.md` § *Where a new module file goes* fixes. The tests reach the
+  module's private items as a child module: unit tests "can test private interfaces", and the
+  `#[cfg(test)]` annotation "tells Rust to compile and run the test code only when you run
   `cargo test`, not when you run `cargo build`"
   (https://doc.rust-lang.org/book/ch11-03-test-organization.html). So a layer-1 test costs nothing in
   the shipped artifact: "the tests are not included" (same page).
@@ -145,7 +147,7 @@ the code examples in your documentation as tests!", reported under a `Doc-tests`
 These are not a layer and they do not substitute for one. They exist to keep a public item's stated
 contract honest, which is why `conventions.md` requires the example on the item rather than requiring
 the test here. A doc test that grows assertions about behaviour has become a layer-1 test written in
-the wrong place, and it moves into `#[cfg(test)] mod tests`. The unit command above runs no doc
+the wrong place, and it moves into the module's `<module>/tests.rs`. The unit command above runs no doc
 test.
 
 ## Layers 6–7 — acceptance-time
@@ -183,3 +185,16 @@ layer needs no second runner.
 **Where the rule itself lives.** The content of a layer-6 or layer-7 rule is the product's, in its
 own `docs/nfdr.md`, and the entry there names the layer in its `verified by:` tail. This file says
 only what runs it.
+
+## The cycle rule (layer 6)
+
+The modules inside one unit form no import cycle (`arch_defaults.md` § *The modules inside one unit form no import cycle*). The required architecture test checks the rule for every unit of two or more modules (`testing_doctrine.md` § *The required architecture test*). In Rust the rule's words mean what follows.
+
+- **A unit** is a crate: one library or binary target of a Cargo package.
+- **A module** is every module the crate's module tree declares, the crate root included. A `#[cfg(test)]` module, and the file it declares, is not a module for this rule.
+- **One import edge** is a `use`, or a path through `crate::`, `super::` or `self::`, that names an item of another module of the crate.
+- **A unit's public items** are every item a path from the crate root reaches through `pub` alone.
+- **The cycle command is `cargo modules dependencies --lib --acyclic -p <crate>`**, with `--bin <name>` in place of `--lib` for a binary crate. It returns an error naming each cycle it finds. `cargo-modules` is installed at the version the product pins for it.
+- **It runs within the `Test command:`** through `tests/architecture.rs`, which runs the command as a child process and fails on its error.
+
+**cargo-modules is the required tool for the cycle rule, not one standing option among others.**

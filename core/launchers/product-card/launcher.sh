@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # product-card — the owner's one move after the foundation step settles: the card, then the skeleton.
 #
+# Version: 1.14.0 — apply one rule for instance-root and refuse stray launcher arguments
 # Version: 1.13.4 — the skeleton launcher builds a product with no SDD from its card alone, moves under core/tools/kensai/, and gives a product in its own repository the changelog union rule
 # Version: 1.13.3 — the card names the skeleton launcher from the core folder, as every launcher names a file
 # Version: 1.13.2 — a launched run's seat is read, not judged — the launcher stamps it and every seat gate checks it
@@ -73,10 +74,9 @@ source "$CORE_DIR/tools/pin_run.sh"
 pin_enter "$CORE_DIR" "$SCRIPT_PATH" "$@" || exit $?
 SKILLS_ROOT="${LAUNCH_PRODUCT_CARD_SKILLS_ROOT:-${CORE_DIR%/core}}"   # the host root: a satellite holds no skills of its own
 
-INSTANCE_ROOT="$PWD"
-[ "${1:-}" = "--instance-root" ] && { INSTANCE_ROOT="$2"; shift 2; }
-cd "$INSTANCE_ROOT"
-INSTANCE_ROOT="$PWD"   # re-resolved absolute, even when --instance-root was given relative
+source "$CORE_DIR/tools/kensai/domain/pin_arguments.sh"
+pin_instance_root product-card "$@" || exit 1   # sets INSTANCE_ROOT, absolute, and stands in it
+shift "$PIN_INSTANCE_ROOT_TAKEN"
 
 # The deterministic half. An override so the suite can put a recording stub in its place; the default
 # is the real launcher, named from the core folder as every launcher names a file.
@@ -100,9 +100,8 @@ die() { echo "product-card: $*" >&2; exit 1; }
 USAGE="usage: <CORE>/launchers/product-card/launcher.sh <project> [--dry-run] [--keep-awake]"
 
 # --- args ----------------------------------------------------------------------------------------
-#   An unknown argument is REFUSED rather than ignored. The sibling launchers fall through a `case`
-#   with no default branch, which is the defect the `launchers` seedbed records as "an unknown flag
-#   is accepted in silence"; a new file has no reason to inherit it.
+#   An unknown argument is REFUSED rather than ignored, and so is an empty one: left to the `*)`
+#   arm, an empty word would be taken as the project and a later word would silently replace it.
 project=""
 dry_run=""
 keep_awake=""
@@ -110,6 +109,7 @@ for arg in "$@"; do
   case "$arg" in
     --dry-run)    dry_run=1 ;;
     --keep-awake) keep_awake=1 ;;
+    "")           die "$(pin_argument_refusal "$arg")" ;;
     -*)           die "unknown argument '$arg'. $USAGE" ;;
     */*)          die "'$arg' looks like a path; this takes a project name — a bare directory name under system/projects/. $USAGE" ;;
     *)

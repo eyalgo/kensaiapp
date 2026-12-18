@@ -37,8 +37,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
-from kensai_mcp.domain.journey.launcher_call import LauncherEnding
-from kensai_mcp.ports.journey import LauncherProcess
+from kensai_mcp.domain.journey.launcher_call import LauncherEnding, LauncherProcess
 
 LAUNCHERS: tuple[str, ...] = ("walk", "change", "build-idea", "product-docs", "prd-and-finish-line")
 

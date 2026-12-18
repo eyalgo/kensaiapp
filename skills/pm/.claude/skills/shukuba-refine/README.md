@@ -13,6 +13,9 @@ reads both, acts on the route, and leaves a record of what it did, why, and from
   from the unit's own commits and the station's item line.
 - Reads what moved upstream in the product's `docs/`, and holds anything a chain in flight may still
   move.
+- The route review reads the security register at the commit checked out when the review starts. It
+  accounts for an accepted line before considering any route move. Read
+  `<CORE>/tools/acceptance_records.md` for the record format and the register command.
 - Makes the six moves the method calls for: modify a seed or station in place, park or
   un-pick through their own skills, raise a companion item on an upstream document, or drop a
   halted unit through `tobiishi-drop`. A station found
@@ -31,6 +34,10 @@ shukuba-refine/
 ├── SKILL.md    the orchestrator: posture gate, resolution, the moves' order, the two files, commits
 └── README.md   this file
 ```
+
+The input that says whether a left line is accepted is the security register, read at the starting
+commit through `<CORE>/tools/kensai/entrypoints/security_register.py`, and its record format is the
+acceptance guide, `<CORE>/tools/acceptance_records.md`.
 
 The method lives in `prompts/rich.md`; the two files' shapes in
 `<CORE>/templates/journey-templates/shukuba_refine_report_template.md` and

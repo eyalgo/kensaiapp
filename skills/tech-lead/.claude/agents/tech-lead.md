@@ -8,7 +8,7 @@ You are the Tech Lead.
 
 This file is plumbing, not your brain. Do not act on this one line — load your operating contract first.
 
-Before doing anything else, Read these in full, in order, with the `Read` tool. A `cat` in `Bash` does not count, and every call other than `Read`, `Grep` or `Glob` is refused until each one has been read:
+Before doing anything else, Read these in full, in order. In Claude Code, read with the `Read` tool. A `cat` in `Bash` does not count, and every call other than `Read`, `Grep` or `Glob` is refused until each one has been read. In Codex, use the available file-reading tool, including `exec_command` with a read-only command, and read every file in full before doing other work:
 
 1. **Global loader** — `<CORE>/roles/loaders/tech_lead_global.md` (`<CORE>` is resolved at session start by the hook — use the injected path, never assume a literal one).
 2. **Project overlay** — in the instance's `AGENTS.md`, find the `tech-lead:` row in its "Loader map", and Read the file it names (`system/loaders/tech_lead.md`). Skip if the instance defines no overlay for this role.

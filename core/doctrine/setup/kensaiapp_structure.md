@@ -1,5 +1,5 @@
 ---
-version: "3.58.0"
+version: "3.90.0"
 ---
 
 # kensaiapp-instance structure manifest
@@ -208,7 +208,9 @@ Consumed by whatever stamps a kensaiapp:
 Project-scoped configuration (**not** `~/.claude`) — harmless per the design principle above: it is the
 project's *own* `.claude/`, never the user's global config.
 
-- `.claude/settings.json` — `[create]` — committed project config: the hooks wiring, and nothing else.
+- `.claude/settings.json` — `[create]` — committed project config: the hooks wiring, and nothing else. The wiring includes the developer
+  prompt read guard, `core/tools/kensai/entrypoints/prompt_read_guard.py`, run behind
+  `core/tools/locked_python.sh` as a `PreToolUse` hook on `Read|Grep|Bash`.
   Permissions and the `worktree` setting are the machine owner's own, and go in
   `.claude/settings.local.json` — the owner's call, 2026-10-08. Drift-reported (see `setup_scope.md`).
   Setup never overwrites it. A satellite's is the exception: `core/tools/link_satellite.py` writes it
@@ -266,7 +268,10 @@ project's *own* `.claude/`, never the user's global config.
   default, because every satellite runs this file from the host.
 - `.claude/hooks/context_cap.py` — `[create]` — PostToolUse/`Bash` hook, vendored stdlib-only: once
   a run's current context is over `$KENSAIAPP_CONTEXT_CAP`, tells it to finish the task in progress,
-  make the pause commit and end, so a chain can relaunch a fresh developer after that task. Silent
+  make the pause commit and end, so a chain can relaunch a fresh developer after that task. When the
+  run carries `KENSAIAPP_PHASE_LEDGER` it also adds one cap-fired line to that ledger, in the format
+  `core/tools/kensai/domain/phase_ledger.py` owns, so the phase prompt program can hand the run its
+  `pause` prompt. Silent
   when the variable is unset or not a positive integer, which is every session but the chain's
   implementation step. Reads the gauge through the telemetry gateway (`telemetry_gateway.py`) in the
   resolved core, never a path beside itself. Where the Python running it cannot import the telemetry
@@ -292,7 +297,9 @@ project's *own* `.claude/`, never the user's global config.
 > `core/tools/link_satellite.py` writes each of its commands with the host's absolute `core/` and
 > `.claude/hooks/` paths in place of `${CLAUDE_PROJECT_DIR}/core/` and
 > `${CLAUDE_PROJECT_DIR}/.claude/hooks/`, because a satellite holds no hook scripts and no `core/` of
-> its own. A satellite's hooks therefore run on the host's pinned Python.
+> its own. A satellite's hooks therefore run on the host's pinned Python. A hook added from now on has
+> its module where the Python packet's `layout.md` § *Where a new file goes* puts a new hook's, and
+> its command names that path in the same form.
 >
 > **Init vs Audit for this layer.** **Audit** enumerates these paths and gap-reports a missing/dangling
 > layer today. **Init auto-creation** of the `.claude/` layer (stamping `settings.json`, vendoring the
@@ -372,7 +379,7 @@ The repair of a red `main` (1) — not a step of the chain's tables; a Senior En
 Shared by every producer skill, in `<CORE>` rather than in a skills root (Read on demand):
 - `<CORE>/doctrine/governance/commit_via_builder.md` — the producer-commit-through-the-builder recipe, beside `commit_format.md`. The audit checks the file itself, since the citing skills break without it.
 
-  (The `--no-ff` merge format that `merge-format.md` used to carry retired 2026-07-08 into `core/tools/commit_builder.py merge` — the merge/seal callers now build their merge directly through the builder, so there is no shared merge prose file.)
+  (The `--no-ff` merge format that `merge-format.md` carried until it retired on 2026-07-08 is in `core/tools/kensai/domain/commit_builder/message_format.py` — the merge/seal callers now build their merge directly through the builder (`core/tools/kensai/entrypoints/commit_builder/commit_builder.py merge`), so there is no shared merge prose file.)
 
 The journey ops — folder-based journey maintenance (6), grouped by destination:
 - `skills/scrum-master/.claude/skills/shukuba-retire/` — close a **reached** 宿場 Shukuba station: move it into its sibling `trail/`, tick the item it was opened from on the active Nemawashi seed, and report whether any item is still unchecked. It asks nothing about what comes next — the next station is `shukuba-open`'s, and the idea's retire is `nemawashi-retire`'s, which this skill names as owed once no checklist item remains. **Gated to Scrum Master posture.** Project-level only — the instance's **router** station (§1) is a different kind and is moved to its `trail/` by hand. Grouped, so a session reaches it after `--add-dir` / `/add-dir` on `skills/scrum-master/`, and a Claude Code session started at the host root reaches it with no directory added, through its link in the host's `.claude/skills/`; a run started by `<CORE>/launchers/skill/launcher.sh` is granted that group by the launcher. A session asked to close a reached station runs `shukuba-retire` through the `scrum-master` agent without first asking the user whether to, and then tells the user that the Scrum Master ran it and what the run did.
@@ -657,12 +664,21 @@ Do not read that criterion as *"would two copies conflict"*. A tool that collide
 copy has hardcoded what it should have been given; that is a defect to fix by injection, never a reason
 to move it out of this layer.
 
-- `core/tools/commit_builder.py` — `[create]` — the one commit-message builder: assembles a commit's
-  trailers in canonical order and runs the git op, so no caller re-implements the format. Before a
+- `core/tools/kensai/entrypoints/commit_builder/commit_builder.py` — `[create]` — the one commit-message builder: assembles a commit's
+  trailers in canonical order and hands the git op to `core/tools/kensai/domain/commit_builder/`,
+  which runs it on the `Git` port for `commit`, `merge` and `advance`, so no caller re-implements the format. Before a
   feature-branch commit lands, it also refuses marker movement against local `main`, while allowing
   a marker-preserving rename, a new artifact at `1.0.0`, and a new file at another version whose
   bytes equal a file at a source declared with `--copied-from`. Landing bumps remain the merge
   path's.
+- `core/tools/kensai/entrypoints/commit_builder/__init__.py` — `[create]` — the package of the commit builder's command: its docstring holds the reasons the command is shaped as it is, and it carries the package's one version marker. It imports and re-exports nothing.
+- `core/tools/kensai/entrypoints/commit_builder/arg_parser.py` — `[create]` — builds the command-line parser the builder reads every operation's options with, and declares every subcommand except `commit`.
+- `core/tools/kensai/entrypoints/commit_builder/arg_parser_commit.py` — `[create]` — declares the `commit` subcommand's options.
+- `core/tools/kensai/entrypoints/commit_builder/arg_parser_attribution.py` — `[create]` — declares the attribution options that the `commit`, `merge` and `advance` subcommands share.
+- `core/tools/kensai/entrypoints/commit_builder/commit_builder_commit.py` — `[create]` — runs the `commit` operation's command steps, from the body to the report.
+- `core/tools/kensai/entrypoints/commit_builder/effort_levels.py` — `[create]` — names the reasoning-effort levels the builder admits, which `commit_format.md`'s Shape line names too.
+- `core/tools/kensai/entrypoints/commit_builder/body_file.py` — `[create]` — handles the file `--body-file` names, from its read to its removal.
+- `core/tools/kensai/entrypoints/commit_builder/program_path.py` — `[create]` — the one place that says where a core holds the builder's runner and program: `builder_command` and `builder_program`. Every Python caller that runs the builder asks it.
 - `core/tools/verify_commit_msg.py` — `[create]` — the pure, stdlib-only trailer checker (home-of-record
   here): presence-checks the required trailer keys (commit → `Role:`, `Surface:`; `--no-ff` merge →
   `Merge-Authorized:`, `Surface:`) and exits non-zero naming any missing key. Its consumer is the
@@ -704,6 +720,161 @@ to move it out of this layer.
   writing one line for each mark each such file carries and exiting 1, and it refuses when git cannot
   be read or started. `core/githooks/pre-commit`, `core/githooks/pre-merge-commit` (§ Git-native
   hooks, below) and the tools suite run it.
+- `core/tools/kensai/domain/name_status.py` — `[create]` — reads the listing of `git diff --name-status -z` into records, one for each changed path: its status, its path and, for a rename or a copy, its new path. It answers `None` for a listing that ends inside a record, and asks nothing of git or the disk.
+- `core/tools/kensai/domain/porcelain_entries.py` — `[create]` — judges which porcelain status records of a checkout a merge may not meet: `parse_entries`, `refusing_entries` and the `Entry` and `Cause` they answer in. It reaches nothing.
+- `core/tools/kensai/domain/porcelain_code.py` — `[create]` — names what a porcelain status code says git holds uncommitted about a path.
+- `core/tools/kensai/domain/template_metadata.py` — `[create]` — strips a core template's leading metadata comments from its body.
+- `core/tools/kensai/domain/skeleton_unit_paths.py` — `[create]` — judges what a unit path in a product's SDD names, for the product-skeleton launcher's refusals.
+- `core/tools/kensai/domain/commit_builder/__init__.py` — `[create]` — the package of the decisions the commit builder makes apart from its command: its docstring names that one responsibility and it carries the package's one `__version__`. It re-exports nothing.
+- `core/tools/kensai/domain/commit_builder/role_tables.py` — `[create]` — states which identities may author a commit and which may authorize a merge: `AGENT_ROLE`, the actor -> `Role:` map, `MERGE_AUTHORIZER`, the narrower allowlist of who may authorize a merge to `main`, and `INTERACTIVE_MERGE_AUTHORIZERS`, the closed set an interactive merge may claim. The comment above each table, which says what it leaves out on purpose, sits above it.
+- `core/tools/kensai/domain/commit_builder/message_format.py` — `[create]` — words the message of one commit, merge or advance: `build_message`, with the lookups that derive the `Role:` and `Merge-Authorized:` values from `role_tables.py` and refuse an actor or an authorizer no table admits. Callers still build a commit or a merge through `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`. It imports only the standard library and `role_tables.py`.
+- `core/tools/kensai/domain/commit_builder/body_file_text.py` — `[create]` — words what the builder says about a body file it could not use or remove.
+- `core/tools/kensai/domain/commit_builder/moved_files.py` — `[create]` — decides which deleted path of a branch is which added path, moved.
+- `core/tools/kensai/domain/commit_builder/own_paths_commit.py` — `[create]` — the judgment behind the `commit` op of `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`, from the call's first staging to its commit. It decides whether a declaration covers a path and whether the staged-set guard refuses, with the guard's refusal text. It also decides whether `--only` cannot run, with that refusal's text. Without `--take-index` or `--only`, it makes the commit from a private index holding `HEAD`'s tree with each declared path set to what the shared index holds for it when that index is built, so a path the call did not declare stays out of the commit. When a call is refused, fails or is interrupted after its staging began, and makes no commit, it puts back each index entry the call's own `--rm` and `--add` changed, and writes nothing else. A call killed by any other signal puts nothing back, and may still land its commit, as `core/doctrine/governance/commit_format.md` states under "A call killed from outside puts nothing back". It reaches git only through the `Git` port handed to it.
+- `core/tools/kensai/domain/commit_builder/refused_put_back_text.py` — `[create]` — words what a caller can do when git refuses to put back a failed `commit` call's own staging. The message it writes quotes git's refusal. Where it lists at least one path the call could not put back, it says whether those paths are known to still hold the call's staging, and gives two ways as whole shell commands, each value passed as one argument: one unstages the listed paths, and the other unstages them and runs the call again through the builder. What the message says in each case is stated in `core/doctrine/governance/commit_format.md`, under "A call that fails puts back its own staging". It imports only the standard library.
+- `core/tools/kensai/domain/commit_builder/version_source.py` — `[create]` — answers what the three version resolvers ask of a source file: the version its frontmatter declares, and the last commit that touched a path, asked at `HEAD` or, where the root is a pin, in the host the pin records at the commit it records. It reaches the machine only through the ports it is handed: the disk, the git port, the pinned source and the skill folders.
+- `core/tools/kensai/domain/commit_builder/skill_version.py` — `[create]` — turns a skill's name into the `Skill-Version:` trailer value, `<name>@<semver> <sha>`, or no value. Callers still build a commit through `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`.
+- `core/tools/kensai/domain/commit_builder/prompt_version.py` — `[create]` — turns a prompt's name, bare or `<skill>/<prompt>`, into the `Prompt-Version:` trailer value, `<name>@<semver> <sha>`, or no value.
+- `core/tools/kensai/domain/commit_builder/workflow_version.py` — `[create]` — turns a saved workflow's name into the `Workflow-Version:` trailer value, `<name>@<semver> <sha>`, or no value. It reads the `// Version: x.y.z` comment, and never asks for a pin.
+- `core/tools/kensai/domain/commit_builder/directional_line.py` — `[create]` — judges the shape of a `--directional` line: the one referent that has to resolve (`directional_referent`), and the refusal for a `Shukuba:` or `Finish-line:` line that puts a reading where its station or project belongs (`unnamed_referent_refusal`), with that refusal's text. It touches no tree. Callers still build a commit through `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`.
+- `core/tools/kensai/domain/commit_builder/directional_check.py` — `[create]` — decides whether a `--directional` line's referent refuses the commit: a `Finish-line:` project, a `Michi:` Way or a `Shukuba:` station that is not in the tree (`commit_directional_refusal`), with the refusal's text. It reaches the tree only through the `ReferentTree` port it is handed.
+- `core/tools/kensai/domain/commit_builder/version_patterns.py` — `[create]` — states the line forms a version is written in: the frontmatter `version:`, the workflow `// Version:`, the Python `__version__` and the shell `# Version:`, each once, for the trailers and the marker code to read.
+- `core/tools/kensai/domain/commit_builder/marker_location.py` — `[create]` — finds a text's live version marker in the five forms `versioning.md` names, and answers its form, its line and its version, or no marker.
+- `core/tools/kensai/domain/commit_builder/marker_at_ref.py` — `[create]` — finds a file's marker as it stood at a commit, through the git port, and refuses a ref that names no commit with `UnknownRefError`.
+- `core/tools/kensai/domain/commit_builder/kensaiapp_paths.py` — `[create]` — decides whether a path is one of kensaiapp's own artifacts: the work tree's top holds `kensaiapp.md` and the path sits under `core/`, `.claude/`, `skills/` or `system/`.
+- `core/tools/kensai/domain/commit_builder/marker_report.py` — `[create]` — words what the `markers` operation prints: a path's marker, or the markers that moved since a ref.
+- `core/tools/kensai/domain/commit_builder/version_note.py` — `[create]` — derives the note a shell bump writes after `# Version: x.y.z —`: the merge's description less what the vendor-neutrality check would report in that file.
+- `core/tools/kensai/domain/commit_builder/marker_bump.py` — `[create]` — moves a file's marker one level up: `merge --bump`'s refusal before the merge, and its rewrite and staging after it.
+- `core/tools/kensai/domain/commit_builder/branch_reads.py` — `[create]` — answers what a branch is measured against: the landing base, `main`, the merge base the branch left it at, the changes the branch made since, and the branch that is checked out, each asked of the `Git` port and each answering "no answer" where git gives none.
+- `core/tools/kensai/domain/commit_builder/copy_check.py` — `[create]` — judges whether a file's bytes equal a file at a declared copy source: matched, no match, or a source that does not resolve. It asks the `Git` port for the source's blobs and compares the raw bytes, and it words the hint a refusal ends with.
+- `core/tools/kensai/domain/commit_builder/copy_declaration.py` — `[create]` — keeps the copy sources a branch declares with `--copied-from`: it resolves each source to an absolute path and a commit, refuses one that cannot be declared, records the declaration in git's configuration and reads it back. It asks the `Git` port and the `ReferentTree` port.
+- `core/tools/kensai/domain/commit_builder/marker_observer.py` — `[create]` — gives the branch marker guard its answers about the repository and its working tree: `GitMarkerObserver`, whose every method composes decisions of this package over the `Git` and `MarkerFiles` ports it is handed.
+- `core/tools/kensai/domain/commit_builder/moved_file_renames.py` — `[create]` — lists a file the branch moved and grew as the rename git did not pair, by what its two paths hold, asking the observer for the texts.
+- `core/tools/kensai/domain/commit_builder/branch_marker_guard.py` — `[create]` — decides whether the marker edits a branch made refuse its commit, and words the refusal: the landing commit owns version movement, and a rename that keeps its marker, a new artifact at `1.0.0`, a package submodule dropping its marker and a verified copy are let through. It asks everything of the observer it is handed.
+- `core/tools/kensai/domain/commit_builder/branch_observer.py` — `[create]` — answers what a branch carries since it left a base, from committed git objects only: `GitBranchObserver`, whose `changes`, `added_line_numbers` and `branch_file_lines` ask the `Git` port it is handed and answer `None` where git gives none. A git program that did not start is not "no answer": the error goes through.
+- `core/tools/kensai/domain/commit_builder/changelog_contract.py` — `[create]` — decides whether a merge into `main` is refused for its changelog: it refuses a merge that adds no entry under `## [Unreleased]` in a `CHANGELOG.md` and declares no `--user-invisible` reason, and a reason that is blank or holds a line break, with each refusal's text. It asks everything of the `GitBranchObserver` it is handed.
+- `core/tools/kensai/domain/commit_builder/git_relay.py` — `[create]` — the git steps the builder runs for a commit, and the relay of what git printed: each step runs on the `Git` port, and its standard output and standard error are shown through the `Terminal` it is handed, in the order the runs were made.
+- `core/tools/kensai/domain/commit_builder/commit_report.py` — `[create]` — says how a `commit` call ended through the `Terminal` it is handed: git's output as git wrote it, and why no commit was made with the exit status.
+- `core/tools/kensai/domain/commit_builder/ref_reads.py` — `[create]` — what the merge and advance operations ask of git about refs, on the `Git` port, each answering "no answer" where git gives none.
+- `core/tools/kensai/domain/commit_builder/merge_text.py` — `[create]` — the refusals and the conflict-resume hints of the `merge` and `advance` operations, word for word.
+- `core/tools/kensai/domain/commit_builder/merge_op.py` — `[create]` — the git steps of the `merge` operation, with or without `--bump`, and the roll-back of a bump whose commit does not land.
+- `core/tools/kensai/domain/commit_builder/advance_op.py` — `[create]` — the git steps of the `advance` operation: its refusals, the resume test, the nothing-to-take test, the message and the merge with its closing commit.
+- `core/tools/tests/unit/test_git_committed_reads.py` — `[create]` — its tests of the two reads of committed objects on the `Git` port, over a checked `ProcessRunner`: the exact git call, the failures and the two decodings.
+- `core/tools/tests/unit/test_branch_observer.py` — `[create]` — its tests of `GitBranchObserver` over a checked `Git` port: what it asks, what reads as `None`, and how it numbers lines.
+- `core/tools/tests/unit/test_changelog_contract.py` — `[create]` — its tests of the changelog contract over a checked observer: when it asks nothing, what it refuses and the text of each refusal.
+- `core/tools/tests/integration/test_adapters_git_committed_reads.py` — `[create]` — its tests of the two reads of committed objects on real git, in repositories it makes under a temporary folder.
+- `core/tools/tests/unit/test_git_process.py` — `[create]` — its tests of `GitProcess`, the environment a git process is given, over a checked `ProcessRunner`.
+- `core/tools/tests/unit/test_git_merging.py` — `[create]` — its tests of the five calls of the merging git port: the port read off its class and the adapter's argv.
+- `core/tools/tests/unit/test_terminal.py` — `[create]` — its tests of the `Terminal` port and of its two adapters, over in-memory streams and a recording write.
+- `core/tools/tests/unit/test_git_relay.py` — `[create]` — its tests of the git steps the builder runs for a commit, over checked `Git` and `Terminal` ports.
+- `core/tools/tests/unit/test_ref_reads.py` — `[create]` — its tests of the ref reads of the merge and advance operations, each answering "no answer" where git raises.
+- `core/tools/tests/unit/test_merge_text.py` — `[create]` — its tests of the refusal texts that need a git no repository gives.
+- `core/tools/tests/integration/test_adapters_git_merging.py` — `[create]` — its tests of the five calls of the merging git port on real git, in repositories it makes under a temporary folder.
+- `core/tools/tests/integration/test_commit_builder_no_answer.py` — `[create]` — its tests of the commit builder where git gives it no answer: what it prints, on which stream, and the exit status.
+- `core/tools/tests/unit/test_commit_builder_arg_parser.py` — `[create]` — its tests of the builder's argument parser: the reasoning-effort levels each operation admits, and the defaults of the staging and hatch flags.
+- `core/tools/tests/integration/test_commit_builder_effort_levels.py` — `[create]` — its tests that the reasoning-effort levels the builder admits are the ones `commit_format.md`'s Shape line names.
+- `core/tools/tests/integration/test_deliver_change_default_builder.py` — `[create]` — its test that a delivery given no `--builder` lands its merges through the builder's program file.
+- `core/tools/tests/integration/test_spawn_satellite_settings_local.py` — `[create]` — its tests of the satellite's own `settings.local.json`.
+- `core/tools/tests/unit/test_commit_builder_program_path.py` — `[create]` — its tests of where `program_path` puts the runner and program under a core.
+- `core/tools/tests/unit/test_porcelain_entries.py` — `[create]` — its tests of which porcelain records a merge may not meet.
+- `core/tools/tests/unit/test_chain_development_repair.py` — `[create]` — its tests of how a walk launches the repair of a red that is `main`'s and reads its end.
+- `core/tools/tests/unit/test_install_behave_starter_refusal_reason.py` — `[create]` — its tests of the reason read from a builder's captured output.
+- `core/tools/tests/e2e/test_githooks_judged_commit.py` — `[create]` — its tests that the size guard judges the commit git is making.
+- `core/tools/tests/e2e/test_tobiishi_seal_delivery_audit_cleanup.py` — `[create]` — its tests that the audit cleanup removes only the worktrees it was handed.
+- `core/tools/tests/architecture/test_commit_builder_has_one_home.py` — `[create]` — its test that the builder's command has one home: no tracked file at the old path, none that names it, and each of `main`, `_main` and `build_arg_parser` defined once.
+- `.claude/hooks/tests/unit/test_development_bash_approve_walk_dry_run.py` — `[create]` — its tests that the bash-approve hook allows the walk launcher's dry run and nothing else of it.
+- `core/tools/kensai/ports/pinned_source.py` — `[create]` — the pinned-source port: `PinnedSources`, which answers where a pinned core was copied from, the host folder and the commit the pin records, or nothing when the core is in no pin.
+- `core/tools/kensai/ports/skill_folders.py` — `[create]` — the skill-folders port: `SkillFolders`, which answers which one folder a skill's name names under a root, relative to it, or nothing.
+- `core/tools/kensai/ports/git_merging.py` — `[create]` — the five calls the commit builder asks of git beyond the rest of the git port, in `MergingGit`, the base class `Git` subclasses: `merge`, `commit_staged`, `is_ancestor`, `short_id` and `one_line_log`.
+- `core/tools/kensai/ports/terminal.py` — `[create]` — the terminal port: `Terminal`, which shows text on standard output and on standard error and adds no newline.
+- `core/tools/kensai/ports/referent_tree.py` — `[create]` — the referent-tree port: `ReferentTree`, which answers whether a path is a file, whether it is a directory, what a directory lists, a file's text, and a path resolved.
+- `core/tools/kensai/ports/marker_files.py` — `[create]` — the marker-files port: `MarkerFiles`, which reads a file's text with its newlines translated, writes it back keeping a link and a mode, and answers whether a path is a file or is there at all.
+- `core/tools/kensai/ports/neutrality_check.py` — `[create]` — the neutrality-check port: `NeutralityCheck`, which answers whether a path is one the vendor-neutrality check scans, which projects a work tree holds, whether a text written into a path would be reported, and the text with its reported names removed.
+- `core/tools/kensai/adapters/pinned_source.py` — `[create]` — the real pinned source: the one call to `pin.of_core`, mapped to the host folder and the recorded commit.
+- `core/tools/kensai/adapters/skill_folders.py` — `[create]` — the real skill folders: the one call to `skill_path.resolve_skill_dir`, whose found folder it answers relative to the root.
+- `core/tools/kensai/adapters/terminal.py` — `[create]` — the real terminals: `StandardStreams` writes to the two text streams it is handed, and `FileDescriptors` to the process's descriptors 1 and 2 through the write it is handed.
+- `core/tools/kensai/adapters/referent_tree.py` — `[create]` — the real referent tree: it answers the `ReferentTree` port from the disk and decides nothing.
+- `core/tools/kensai/adapters/marker_files.py` — `[create]` — the real marker files: it answers the `MarkerFiles` port from the disk and decides nothing.
+- `core/tools/kensai/adapters/neutrality_check.py` — `[create]` — the real neutrality check: it answers the `NeutralityCheck` port from the rules of `core/tools/check_vendor_neutrality.py` and decides nothing.
+- `core/tools/kensai/domain/size_guard.py` — `[create]` — the judgment behind the size guard: it
+  judges the production files and test files a commit or a branch changes against their budgets, a
+  production file against its language's file budget and a test file against its test file budget.
+  Whether a file over its budget fails is one rule in
+  `core/tools/kensai/domain/code_quality/budget.py`, which the `code-quality` step's judgment calls
+  too. Both commit hooks, `pre-commit` and `pre-merge-commit`, run the check.
+- `core/tools/kensai/domain/staged_change.py` — `[create]` — it reads what a commit or a branch
+  changes from its base. For a commit, it reads the production files and test files whose content
+  the commit changes from the last commit and that also differ from the base, each with its kind and
+  its counted lines at the base and in the commit, which paths each side holds, and a file's text on
+  either side when asked. For a branch, it reads the same between the merge base of `main` and the
+  branch's tip, and refuses a repository with no `main` or a branch git cannot read. The size guard
+  and the moved-tests check, which both commit hooks run, read a commit through it, and their
+  `--branch` commands read a branch through it. It reaches git only through the `Git` port handed to
+  it.
+- `core/tools/kensai/entrypoints/check_size_guard.py` — `[create]` — the size guard as a command,
+  `--staged --repo <repo>` or `--branch <name> --repo <repo>`, never both. With `--staged` it
+  refuses a production file or a test file whose content the commit changes from the last commit,
+  and which differs from the base, that ends the commit over its budget and no smaller than at the
+  base: a production file's budget is its language's file budget, and a test file's is its test file
+  budget. A file whose content the commit leaves as the last commit holds it is not judged, whatever
+  earlier commits on the branch did to it. With `--branch` it judges what that branch's merge into
+  `main` would be judged on: every file whose content differs between the branch's tip and its merge
+  base with `main`, measured at each. It writes one line for each refused file, with its counted
+  lines at the base and in the commit or at the tip and its budget, then once what those lines hold
+  a person to, and exits 1. A file moved byte for byte with nothing left at its old path is not
+  changed, and one moved and edited counts as created at its new path, with 0 lines at the base. The
+  base is the merge base of `main` and the commit being made, a merge's other parent included. For a
+  commit made on `main`, and in a repository with no `main`, the base is the last commit, so a merge
+  landing on `main` is judged on every file the branch changed. A `--branch` run in a repository
+  with no `main`, or on a branch git cannot read, is refused with one message. On a branch with no
+  commit yet there is no base. The repository's top-level `code-quality.json` decides which files
+  are production files and which are test files where it exists, and each registered language's test
+  patterns decide where it does not. A file it excludes is never judged. The command also refuses
+  when git cannot be read or started, and when that `code-quality.json` cannot be read and the
+  commit touches a file it would classify. Its judgment is `core/tools/kensai/domain/size_guard.py`,
+  and `core/tools/kensai/domain/staged_change.py` reads the commit through the `Git` port.
+  `core/githooks/pre-commit` and `core/githooks/pre-merge-commit` (§ Git-native hooks, below) run it
+  in whichever repository is committing, whatever a product's `size_budget` setting reads. The rule
+  it holds a commit to is `developer_standards.md` § *One job, within a budget*.
+- `core/tools/kensai/adapters/code_quality/base_sizes.py` — `[create]` — reads a file's counted
+  lines at a base revision through git, for the `code-quality` step's judgment of a file over its
+  budget. A file the base does not hold reads as 0 lines there.
+- `core/tools/kensai/domain/top_level_names.py` — `[create]` — lists the names a source file defines
+  at its top level, in each registered language but Shell, for which it lists none. It reads only
+  the text it is handed. The moved-tests check uses it to find a piece moved out of a production
+  file.
+- `core/tools/kensai/domain/mirror_tests.py` — `[create]` — names the test file that mirrors a
+  production file, by its name and never by what a test file imports: in Python `test_<stem>.py`, or
+  `test_<folder>_<stem>.py` where that name was taken; in JavaScript `<stem>.test.js`, `.test.mjs`
+  or `.test.cjs`; in TypeScript `<stem>.test.ts` or `<stem>.test.tsx`; in Swift `<Stem>Tests.swift`;
+  in Rust `tests.rs` in the folder named for the module beside it. It names none for a Shell file.
+  The moved-tests check uses it.
+- `core/tools/kensai/domain/moved_tests.py` — `[create]` — the judgment behind the moved-tests
+  check. A commit moves a piece when a top-level definition a production file holds at the base and
+  in the last commit is gone from it in the commit, and a production file of the same language that
+  the base does not hold defines it. A branch moves a piece when the definition is gone from the old
+  file at the branch's tip and a production file the base does not hold defines it there. For each
+  such piece whose name the old file's test file named at the base, it refuses the move when that
+  test file still names it, or when the commit or the branch creates or changes no test file of the
+  piece's new file. Each refusal names the tests to move, by the name each test's definition gives
+  it, a mention outside every test by its line, and the test file they move into. It reads the
+  commit or the branch through `core/tools/kensai/domain/staged_change.py`.
+- `core/tools/kensai/entrypoints/check_moved_tests.py` — `[create]` — the moved-tests check as a
+  command, `--staged --repo <repo>` or `--branch <name> --repo <repo>`, never both. With `--staged`
+  it refuses a commit that moves a piece out of a production file, when the old file's test file
+  named the piece at the base and still names it in the commit, or when the commit creates or
+  changes no test file of the piece's new file. A commit is judged only on the pieces it moves
+  itself. With `--branch` it judges every piece moved between the branch's merge base with `main`
+  and its tip, as that branch's merge into `main` would be judged. It writes one line for each
+  refused move, naming the tests to move and the test file they move into, then once what those
+  lines hold a person to, and exits 1. A piece the old file's test file did not name at the base is
+  not judged, and a Shell file is never judged. Which files are test files, and what the base is,
+  are decided as the size guard decides them. It refuses when git cannot be read or started, and
+  when the repository's top-level `code-quality.json` cannot be read and the commit touches a file
+  it would classify. Its judgment is `core/tools/kensai/domain/moved_tests.py`.
+  `core/githooks/pre-commit` and `core/githooks/pre-merge-commit` (§ Git-native hooks, below) run it
+  in whichever repository is committing, whatever a product's `size_budget` setting reads. The rule
+  it holds a commit to is `testing_doctrine.md`, "A moved piece's tests move with it".
 - `core/tools/kensai/domain/test_server_marks.py` — `[create]` — the layer-1 tests of
   `server_marks.py`: which files the check refuses as the server's below `core/tools/kensai/`, which
   pass, and what it asks of git. Both commit hooks and the tools suite run the check they cover.
@@ -716,6 +887,83 @@ to move it out of this layer.
   while the check refuses a file of the server below `core/tools/kensai/` there. It proves on
   disposable clones that the check fails on a planted file and passes beside untracked bytecode. Both
   commit hooks run the same check.
+- `core/tools/kensai/domain/seed_items.py` — `[create]` — the one statement of a seed's checklist
+  item, in words in the module's own opening text: where an item stands in a seed, how it starts and
+  wraps, how its tick, name, clause, note and slug are read, and the six ways it is malformed.
+  `parse_items` reads every item of a seed's text and never fails, and `check_items` returns the
+  malformed ones. It takes a slug's characters from `core/tools/journey_names.py`. The seed
+  template, `core/templates/journey-templates/nemawashi_template.md`, states the same grammar in
+  short and names this module as its owner. The seed-item check judges commits by it.
+- `core/tools/kensai/domain/seed_item_text.py` — `[create]` — splits an item's first paragraph into
+  its name and its clause, at its first em dash with whitespace on both sides, and reads the item's
+  slug from its name. `seed_items.py` is its only caller.
+- `core/tools/kensai/domain/seed_positions.py` — `[create]` — names the seed a repository path
+  holds, if it holds one: a `<name>.md` file other than `README.md`, or a `<name>/seed.md` file, in
+  an instance's or a project's seedbed, or in that seedbed's `unpicked/`, `trail/` or `drop/`
+  folder. A path under `system/archive/` holds no seed. The seed-item check judges only the files it
+  names.
+- `core/tools/kensai/domain/walk_end_hook.py` — `[create]` — reads which project a walk's end hook
+  hands back to build-idea: the word after the build-idea launcher's path, split as the engine
+  splits the hook. A piece lifted out of `core/tools/chain_board.py`, which is its only caller.
+- `core/tools/kensai/domain/indented_block.py` — `[create]` — finds the lines a parent line's
+  indented block holds. A piece lifted out of `core/tools/setup_seed.py`, which is its only caller.
+- `core/tools/kensai/domain/labelled_line.py` — `[create]` — reads the value of a labelled line, read
+  past its indent, list dash or backticks. A piece lifted out of `core/tools/seed_route.py`, which is
+  its only caller.
+- `core/tools/kensai/domain/consumer_skills.py` — `[create]` — names the entries of a consumer's
+  skills folder that are no journey seat's skill. A piece lifted out of
+  `core/tools/check_satellites.py`, which is its only caller.
+- `core/tools/kensai/domain/satellite_roster.py` — `[create]` — reads the rows of a satellites
+  roster's text, each with the kind its section gives it. A piece lifted out of
+  `core/tools/check_satellites.py`, which is its only caller.
+- `core/tools/kensai/ports/satellite_tree.py` — `[create]` — the satellite tree port,
+  `SatelliteTree`: what the satellites checker reads off the machine. It serves
+  `core/tools/check_satellites.py`.
+- `core/tools/kensai/ports/satellite_linker.py` — `[create]` — the satellite linker port,
+  `SatelliteLinker`: the linker's check of one satellite, and the seat links a consumer is owed. It
+  serves `core/tools/check_satellites.py`.
+- `core/tools/kensai/adapters/satellite_tree.py` — `[create]` — the real satellite tree,
+  `DiskSatelliteTree`, which reads the paths off the disk. It serves
+  `core/tools/check_satellites.py`.
+- `core/tools/kensai/adapters/satellite_linker.py` — `[create]` — the real satellite linker,
+  `LinkSatelliteLinker`, which asks `core/tools/link_satellite.py` in check mode. It serves
+  `core/tools/check_satellites.py`.
+- `core/tools/kensai/domain/seed_item_judgment.py` — `[create]` — decides which items of one
+  committed seed the seed-item check refuses. An item already committed passes when the commit
+  leaves it unchanged or only ticks it from `[ ]` to `[x]`, its seed found at the same path or, where
+  the seed was moved, under the same name at another seed position. An item stamped from one of the
+  three setup seed templates passes. Every other item is refused when it is malformed, or when
+  `shukuba-open` cannot read its first line.
+- `core/tools/kensai/domain/seed_item_refusal_text.py` — `[create]` — writes each refused item as
+  the one line a refused commit is told, `<seed path>:<line>: <reason>`, the seeds in the byte order
+  of their paths, with each control character from a path or a box written as `\xNN`.
+- `core/tools/kensai/domain/seed_item_commit.py` — `[create]` — gathers the seeds a commit adds or
+  changes, with each one's counterpart in the last commit and in every commit being merged, and
+  hands each seed to the judgment. It reaches git only through the `Git` port handed to it, and
+  gives git no seed path as an argument.
+- `core/tools/kensai/entrypoints/check_seed_items.py` — `[create]` — the seed-item check as a
+  command, `--staged --repo <repo>`, given `--merging` at a one-step merge so that it reads the
+  commits being merged from the names git merges. It refuses an item a commit adds to a seed's
+  station checklist, or changes other than by ticking it, when the item is malformed or
+  `shukuba-open` cannot read it, writing one line for each such item, then once what those lines
+  hold a writer to, and exiting 1. It refuses when git cannot be read or started, when a one-step
+  merge's commits cannot be found, and when a seed it judges is not UTF-8 text. It reads the three
+  setup seed templates from the core it runs from. `core/githooks/pre-commit` and
+  `core/githooks/pre-merge-commit` (§ Git-native hooks, below) run it.
+- `core/tools/kensai/entrypoints/read_seed_items.py` — `[create]` — the item grammar's reading of a
+  seed's text as one JSON array, for a program that cannot import the grammar. It reads the text on
+  standard input and writes one object for each item `seed_items.py` returns, in its order: the
+  item's tick, name and slug. It refuses a text that is not UTF-8 with one line on standard error
+  and exit 1. It restates no rule of the grammar. The journey server's adapter runs it.
+- `core/tools/testing/seed_item_lines.py` — `[create]` — the shared set of item lines the tests of
+  the item grammar read: a wrapped item, a bold name, a numbered bold name, a note after a blank
+  line, a dash at the line's end and a `[~]` box, each copied as written from a sealed seed git
+  tracks and marked as copied, naming no seed, and one item written for the set for each way an item
+  is malformed, marked as written. A test of another reader of items may read it too.
+- `core/tools/testing/start_checks_scenes.py` — `[create]` — the scenes, launches and checks the two
+  test files of the start-of-run list in `pin_run.sh` share:
+  `core/tools/tests/integration/test_start_checks.py` and
+  `core/tools/tests/e2e/test_start_checks_end_to_end.py`.
 - `core/tools/empty_home.py` — `[create]` — the stdlib-only environment a test runs in when it may
   see nothing of the owner's home: the empty home, the `XDG_*` folders dropped, each toolchain's
   folders kept, and on macOS the real `git` put first on PATH. Two consumers, so they cannot drift
@@ -837,6 +1085,115 @@ to move it out of this layer.
 - `core/tools/testing/test_server_package_imports_no_kensai.py` — `[create]` — the layer-6 test that
   no module of the server's package under `core/mcp/kensai_mcp/` reaches `kensai`, directly or
   through another module, which the server-mark check cannot see. The tools suite runs it.
+- `core/tools/kensai/domain/phase_ledger.py` — `[create]` — the one owner of the line format of a
+  developer run's phase ledger: it renders a handed-phase line and a cap-fired line, and reads a
+  ledger's text into the phases handed, in order, and whether the cap fired. It does no I/O.
+- `core/tools/kensai/domain/phase_prompts.py` — `[create]` — decides whether a phase's prompt may be
+  handed to a developer run in a given state, and which phase each developer commit kind needs. It
+  holds the nine phases and the refusal lines, and reaches nothing outside the state it is handed.
+- `core/tools/kensai/entrypoints/phase_prompt.py` — `[create]` — the command a launched developer run
+  asks for each phase's prompt. It prints the prompt whole and adds a handed line to the run's ledger
+  when the run's state allows the phase, and prints one refusal line otherwise. Above the review
+  prompt it prints the language lines: a counting saved result's block, or else the packets picked
+  from the project card's `Languages:` line. Where no result counts and the card declares no
+  language, the prompt stands alone. A prompt that holds the closing commit's slot line is printed
+  with that phase's part of the closing commit's forms and record in its place: the forms and the
+  record come with the close, and each other phase gets the part it uses.
+- `core/tools/kensai/domain/closing_text.py` — `[create]` — reads the marked source of the closing
+  commit's text, picks the pieces a phase is handed, takes a kept piece out of the skill's
+  `SKILL.md`, and fills a prompt's slot line. It does no I/O.
+- `core/tools/kensai/domain/relabel.py` — `[create]` — owns the words that relabel a small change
+  full, which the chain and its tests read. It does no I/O.
+- `core/tools/kensai/domain/review_result.py` — `[create]` — the one owner of the record a saved
+  review result carries of the documents it was made from: it renders the record and decides whether a
+  saved result still counts. It also says where the saved language block ends, for the programs that
+  hand that block on. It does no I/O.
+- `core/tools/kensai/domain/language_registry.py` — `[create]` — reads the language registry's table:
+  each language's packet folder and file extensions. `core/tools/gate_suite.py` and
+  `phase_prompt.py` both read the table through it, and so does the packet-image command. It does no
+  I/O.
+- `core/tools/kensai/domain/declared_packets.py` — `[create]` — reads the languages a project card's
+  `Languages:` line declares and matches each to its packet's `README.md`. It does no I/O.
+- `core/tools/kensai/domain/review_hand_over.py` — `[create]` — words what stands above a developer
+  run's review prompt: the saved language block, or the picked packets. It does no I/O.
+- `core/tools/kensai/domain/packet_image.py` — `[create]` — finds the first container image a
+  packet's gate-environment text names under `## Provisioning`, with the line and the sentence that
+  name it. It does no I/O.
+- `core/tools/kensai/entrypoints/packet_image.py` — `[create]` — the command that prints, for each
+  asked-for language, the image its packet names, so a developer run need not open `environment.md`.
+  It writes no file.
+- `core/tools/kensai/entrypoints/review_result.py` — `[create]` — the command a developer run asks for
+  the saved review result's standing, or for the record to save with a new one. It hands out no prompt,
+  reads no ledger and writes no file.
+- `core/tools/kensai/domain/document_parts.py` — `[create]` — cuts one cited part out of a Markdown
+  document's bytes, by heading text or rule identifier. It does no I/O.
+- `core/tools/kensai/domain/task_slice.py` — `[create]` — decides what one task's slice of a change
+  holds, or why it cannot be cut. It does no I/O.
+- `core/tools/kensai/domain/design_coverage.py` — `[create]` — decides which pieces of a design's
+  numbered parts no citation reaches, as the `Design coverage:` line. It does no I/O.
+- `core/tools/kensai/entrypoints/task_slice.py` — `[create]` — the command a developer run asks for
+  one task's slice of the change's documents. It also hands the plan's task list. It writes no file
+  and makes no commit.
+- `core/tools/kensai/entrypoints/check_phase_commit.py` — `[create]` — the check `core/githooks/commit-msg`
+  runs after the trailer check: it refuses a developer task, deferral, pause or closing commit whose
+  phase prompt the run's ledger does not hold.
+- `core/tools/kensai/entrypoints/prompt_read_guard.py` — `[create]` — the `PreToolUse` hook that
+  denies a developer run's direct reads of the `development-implementation` prompts, wired in
+  `.claude/settings.json`.
+- `core/tools/kensai/entrypoints/run_settings.py` — `[create]` — adds `NAME=VALUE` entries to the
+  `env` of a run's settings document, keeping every other key; `core/launchers/skill/launcher.sh`
+  calls it.
+- `core/tools/kensai/entrypoints/skill_launch/` — `[create]` — the shell files
+  `core/launchers/skill/launcher.sh` sources, with no `__init__.py`: `declaration.sh` reads and judges
+  a skill's `launcher.md` fields, and `render.sh` renders the run's prompt and settings.
+- `core/tools/kensai/entrypoints/cold_read/` — `[create]` — the shell file `core/launchers/cold-read/launcher.sh` sources, with no `__init__.py`: `prompts.sh` composes the fixed prompts a cold-read's readers are handed, one for each file under judgment and one for the seam reader, each ending with the same commit instruction and retry rule.
+- `core/tools/kensai/entrypoints/run_sizes.py` — `[create]` — the run-size recorder as a command.
+  `record --run-log <path>` writes one run-size record for the run that wrote that provider log.
+  `record --all --logs-dir <dir>` writes one for every run a chain log in that folder names, so past
+  runs whose logs are still on this machine are covered, and running it twice on the same logs writes
+  the same records. `compare --records-dir <dir>` reads the records and answers whether the runs that
+  touched a production file over its budget spent more tokens, and went over 250,000 tokens of
+  context more often, than the runs whose production files were all within budget. `compare --json`
+  prints the same figures as one JSON object. The run watcher records each run through this
+  command's composition of the recorder.
+- `core/tools/kensai/domain/run_sizes/` — `[create]` — the run-size recorder's rules, with no reach
+  into the machine. It reads a run's launch out of its chain log, and the files the run read and the
+  files it changed out of the run's own provider log. It sizes each of those files at the revision
+  the run saw. It also holds the comparison `compare` prints.
+- `core/tools/kensai/domain/run_sizes/effects.py` — `[create]` — what the run-size recorder asks of
+  the machine: the chain logs and run logs, the run-size record store, and a Claude run's token use.
+- `core/tools/kensai/adapters/run_sizes.py` — `[create]` — the local chain logs, run logs and
+  run-size record store, and a Claude run's token use read through the telemetry gateway
+  (`telemetry_gateway.py`).
+- `core/tools/kensai/entrypoints/sealed_sizes.py` — `[create]` — the sizes of a project's sealed
+  changes as a command. `--project <project>` lists the biggest first, ten unless `--limit <n>` says
+  otherwise: each change's files, the new ones among them, its lines and its kind. With
+  `--whole-instance` it lists every project's changes. Where the project has sealed nothing that can
+  be measured, it lists the other projects' without being asked, and says so. It writes nothing. The PM runs it from `core/prompts/pm_right_size.md` § *The PM's size
+  check*.
+- `core/tools/kensai/domain/sealed_sizes/` — `[create]` — the rules behind that command, with no
+  reach into the machine: which changes a project sealed, which merges on `main` brought each one,
+  what counts toward its size, and the text the command prints.
+- `core/tools/kensai/domain/seal_merge.py` — `[create]` — the one reading of a seal merge's subject
+  line: the key of the change it sealed, or none. The run-size recorder and the sealed sizes use it.
+- `core/tools/kensai/ports/product_home.py` — `[create]` — the product-home port: `ProductHome`,
+  which answers the repository a project's card says its product has of its own, or none.
+- `core/tools/kensai/adapters/product_home.py` — `[create]` — the real product home: the one call to
+  `development_path.resolve`.
+- `core/tools/kensai/adapters/git_process.py` — `[create]` — the git adapter's process plumbing: `GitProcess`, the base class `CommandLineGit` takes, which runs git through the `ProcessRunner` it is handed.
+- `core/tools/kensai/adapters/git_changes.py` — `[create]` — the git adapter's reading of what many
+  commits each changed, in one run of git.
+- `core/tools/kensai/adapters/git_text.py` — `[create]` — the git adapter's reading and writing of git's
+  text: the records of a `-z` listing, a path quoted for an index, and output decoded with every byte kept.
+- `system/logs/run-sizes/` — one run-size record per pipeline run, as JSON, keyed by the run's
+  telemetry run ID. It is local to this machine and never committed, like the rest of `system/logs/`.
+  A record lists the files the run read and the files it changed as two lists. Each file of a
+  registered language carries its population, production or test, and its counted lines as the
+  change's line of work held it when the run began, or when the run ended for a file that line did
+  not yet hold. A file that could not be sized carries its reason in place of a size, never `0`. The
+  record also holds the run's tokens in each class its provider reports, never summed across
+  classes, its peak context, and whether that peak went over 250,000 tokens. Where the cost could
+  not be read it carries the reason and no figure.
 - `<CORE>/tools/agent_session.py` — `[create]` — the persistent-conversation layer above `agent_run.py`.
   It starts a turn, captures the durable provider identity (Claude background-agent ID, Codex thread
   ID, or Gemini conversation ID), resumes that identity on a later turn, and normalizes inspection into starting / running / idle /
@@ -880,7 +1237,10 @@ to move it out of this layer.
   disk decides, as an idle `--bg` session did; a Codex failed turn and a process that died with no
   terminal event are `failed`; a `--multi-turn` run that ends without its marker is `stopped`. It
   carries `watch_agent.py`'s refusal note, names the run's session and any permission denials, and
-  stops a process that outlives its ending through `walk_stop.py`'s `stop_lingering`.
+  stops a process that outlives its ending through `walk_stop.py`'s `stop_lingering`. At each run's
+  ending, before its completion hook, it writes that run's run-size record. A recording that fails
+  prints one line on its error output and changes nothing about how the run ended or what runs after
+  it.
 - `<CORE>/tools/detached_run.sh` — `[create]` — the launch half of that process path, sourced by the
   three chain launchers for either provider: `start_detached_run` hands `agent_run.py --background`
   its command with the launcher-scope variables a chain sets (`DETACH_WATCHER_ON_COMPLETE`,
@@ -931,12 +1291,23 @@ to move it out of this layer.
   saved; a hook that fails is one message to the owner and never a change to the end, and
   `product-docs` passes the flag through.
 - `core/tools/providers.py` — `[create]` — the one reader of the provider file, and the rule a launch follows. The provider file is `.providers.toml` at the root of the instance a launch is for (§ Root, `.providers.toml.example`), and it names the provider every chain launch, instance skill launcher and kaizen tool script (`launch-apply-packet.sh`, `launch-audit.sh`, `launch-fix-author.sh`) goes to. It names one for each member of the three engines — `[documents]` (`chain.py`'s registry), `[steps]` (the change and walk launchers' steps, one entry per step for both), `[build-idea]` (the queue's skill rows) and `[owed-items]` (`no-document`, the product chain's launch for an owed item that names no document) — and for the launchers: `[launchers]` (one entry per instance skill launcher, keyed by its folder name, and one per kaizen tool script, keyed by its name without `.sh`). The module owns the file's name, its format, the member names and the rule: the provider a walk was forced onto (`--provider`), else the file's entry for the launch's member, else a refusal naming the entry or the file — never a default. A missing file is refused naming its path and `cp .providers.toml.example .providers.toml`, and the example is never read in its place. The instance root is the one an engine was started or described with (`--instance-root`), or the one a launcher resolved and hands to `providers.py launcher --instance-root`. No file under `<CORE>` is read for a provider, so a satellite's launch reads the satellite's own file, and a walk running from a pin reads the live instance file. An unforced start checks every member the engine can launch, and each launch reads the file again as it stands then, so an edit reaches a walk that is already running. An entry no engine asks for is ignored.
+- `core/tools/kensai/domain/close_suite.py` — `[create]` — reads one run of the change's whole suite
+  into the close's verdict: the run's failing tests, its last line, the red it reports and the
+  refusal that stops the walk at the close. It reads only the run it is handed.
+  `core/tools/chain_development.py` calls it at the close.
+- `core/tools/kensai/domain/branch_route.py` — `[create]` — decides whether a branch refusal from
+  the size guard or the moved-tests check goes back to the developer or halts the walk, and words
+  both. A walk has two go-back points, in front of the `code-quality` step and at the close, and
+  each has one repair. A seal that ends without sealing spends the close's repair. A refusal at a
+  point whose repair is spent halts `branch-refused`, and a branch the checks cannot read halts
+  `branch-check-unavailable`. It reaches nothing of the machine. `core/tools/chain_development.py`
+  calls it.
 - `core/tools/chain_development.py` — `[create]` — the change chain engine: walks the
   change pipeline's thirteen steps (specs, spec-review, spec-fold, red-behaviour, design, plan, content, implementation, changelog, code-integrity,
   security, the
   `development-audit` fan-out — four runs, or five when the change publishes text, and one fewer when the design reads `Needs a plan: no` — seal) as one detached `claude --print` run per step, each started through
   `core/launchers/skill/launcher.sh` from that skill's own `launcher.md`, and advanced by the
-  completion event. The `plan` step runs only when the design's `Needs a plan:` line reads `yes`. It is passed with no launch on `no`, and the walk halts `missing-plan-verdict` before any launch on any other reading. Before it launches the audit or the seal, in every walk that reaches either, it runs the close itself, which is not one of the thirteen steps: on a card whose `Behave:` line reads `behave`, it runs every scenario under the product's `.behave` on the change branch's tip in a throwaway copy, and it stops the walk when a developer commit changed that folder, when a scenario is not reported `passed`, or when none is reported. The close launches no run, needs no provider entry and writes nothing. **It decides a step is done from disk, never from a message a run returns**,
+  completion event. The `plan` step runs only when the design's `Needs a plan:` line reads `yes`. It is passed with no launch on `no`, and the walk halts `missing-plan-verdict` before any launch on any other reading. Before it launches the audit or the seal, in every walk that reaches either, it runs the close itself, which is not one of the thirteen steps: on a card whose `Behave:` line reads `behave`, it runs every scenario under the product's `.behave` on the change branch's tip in a throwaway copy, and it stops the walk when a developer commit changed that folder, when a scenario is not reported `passed`, or when none is reported. The close launches no run, needs no provider entry and writes nothing. The close, and the walk in front of the `code-quality` step, first judge the change branch in the code repository as its merge into `main` will be judged, by the size guard and the moved-tests check with `--branch`. A refusal from either sends the walk back to the developer through its re-entry, once at each of the two points, and the walk goes on from the developer's landing. A seal run that ends without sealing on a branch the checks refuse goes back through the close, spending the close's repair. A refusal at a point whose repair is spent halts the walk `branch-refused`, and a branch the checks cannot read halts it `branch-check-unavailable`. A fresh start of the walk has both repairs again. **It decides a step is done from disk, never from a message a run returns**,
   because a detached run returns none: the artifact on the change branch, the developer's closing marker
   read the way `tobiishi-seal` reads it, each audit's findings file on its own audit branch, and the
   change folder under `trail/` on `main`. A run that ends without its artifact halts the walk, pointing
@@ -950,11 +1321,14 @@ to move it out of this layer.
   there — and adds a `Git` port and an exclusive `flock` on its state file, because four or five audit runs can
   end within a second of each other. Its state file is its own,
   `system/logs/chain-change-<project>-state.json`, so a change walk can run beside a document
-  chain on the same project. Beside it the engine keeps one ask record per change,
-  `system/logs/chain-qa-<project>-<key>.json`, which counts the runs of QA's step and holds every ask
-  it has answered, across every walk of the change and both step tables. It moves each answered ask
-  out of the change folder to `system/logs/chain-qa-<project>-<key>.ask-<n>.md`, numbered from 1 in
-  the order the asks were answered. Each run's completion shim is `completion_shim.py`'s. Its suite,
+  chain on the same project. Beside it the engine keeps two ask records per change.
+  `system/logs/chain-qa-<project>-<key>.json` counts the runs of QA's step and holds every ask of QA
+  it has answered, across every walk of the change and both step tables.
+  `system/logs/chain-architect-<project>-<key>.json` holds every ask of the architect it has answered,
+  and the one it accepted, across every walk of the change. The engine moves each answered ask out of
+  the change folder. An ask of QA goes to `system/logs/chain-qa-<project>-<key>.ask-<n>.md`, and an
+  ask of the architect to `system/logs/chain-architect-<project>-<key>.ask-<n>.md`. Each is numbered
+  from 1 in the order its record's asks were answered. Each run's completion shim is `completion_shim.py`'s. Its suite,
   `core/tools/test_chain_development.py`, drives a whole walk through injected fakes and exercises the
   real `Git` port and lock against a scratch repository. `core/launchers/change/` is its
   entry command. Beside `--start` and `--advance` it has a third entry, `--describe`, which answers
@@ -1149,8 +1523,8 @@ to move it out of this layer.
   [--dry-run]` from the instance root. Built through `ad-hoc-implementation`, created 2026-09-02 in
   § Owner-run launcher folder under the same bare-identity folder name, and moved here by the queue's
   rule 1.
-- `core/tools/kensai/entrypoints/product-skeleton/test_product_skeleton.py` — `[create]` — its
-  contract-test suite, flat beside the launcher. Named for the identity rather than
+- `core/tools/tests/e2e/test_product_skeleton.py` — `[create]` — its
+  contract-test suite in the end-to-end layer. Named for the identity rather than
   `test_launcher.py`, by the rule § Owner-run launcher folder states that test-file names must be
   globally unique. Builds its own fake project card, `docs/SDD.md` and skeleton-templates tree per
   test, except the tests that read a real tree through the pin (the Rust tree by a card's spelling
@@ -1170,8 +1544,8 @@ to move it out of this layer.
   and that no model is ever spawned.
 
 > **Tests ship alongside, but are not the shipped tools.** `core/tools/` also carries each tool's pytest
-> suite (`test_agent_run.py`, `test_agent_session.py`, `test_agent_turn.py`, `test_intelligence.py`, `test_model_assignment.py`, `test_commit_builder.py`,
-> `test_verify_commit_msg.py`, `test_watch_agent.py`, `test_reporters.py`,
+> suite (`test_agent_run.py`, `test_agent_session.py`, `test_agent_turn.py`, `test_intelligence.py`, `test_model_assignment.py`, `tests/integration/test_commit_builder_*.py` with their shared `test_commit_builder_support.py`, `tests/integration/test_codex_model_attribution.py`,
+> `tests/integration/test_verify_commit_msg.py`, `test_watch_agent.py`, `test_reporters.py`,
 > `test_watch_process.py`, `test_detach_watcher.py`, `test_detach_process_watcher.py`, `test_detached_run.py`,
 > `test_keep_awake_binding.py`, `test_launch_fix_author.py`,
 > `test_launch_apply_packet.py`, `test_launch_audit.py`,
@@ -1248,8 +1622,20 @@ kensaiapp server.
   handed to it. `mcp_stdio.py` and `server.py` import it.
 - `core/mcp/kensai_mcp/domain/journey/journey_reading.py` — `[create]` — reads one project's
   journey from an instance's files (the picked seed's stations, the trail's entries, each open
-  station's reached-when) and returns it as data. It reaches the disk only through one port handed
-  to it, and it only reads. `server.py` imports it.
+  station's reached-when) and returns it as data. It takes the picked seed's items through the
+  abstraction of `seed_item_reading.py` handed to it, and reads the stations from what that gives:
+  an item whose tick is open or ticked is a station, named by its slug, else by its name. It states
+  no rule of the item grammar. It reaches the disk only through one port handed to it, and it only
+  reads. `server.py` imports it.
+- `core/mcp/kensai_mcp/domain/journey/seed_item_reading.py` — `[create]` — what the reader is
+  handed to read a seed's items: the abstraction `SeedItems`, which returns the item grammar's
+  reading of a seed's text, the record of one item's reading, its tick, name and slug, the three
+  ticks an item can have, and the error raised when that reading cannot be had. It holds the
+  contract only. The adapter that runs the program that reads the items is in
+  `core/mcp/kensai_mcp/adapters/journey.py`, and the program is
+  `core/tools/kensai/entrypoints/read_seed_items.py`. It knows nothing of stations or seeds.
+  `journey_reading.py` and `core/mcp/kensai_mcp/adapters/journey.py` import it, and `server.py`
+  wires the one to the other.
 - `core/mcp/kensai_mcp/domain/journey/change_step_reading.py` — `[create]` — reads the steps one
   project's change walk is waiting on from the two state files a change walk is kept in,
   `system/logs/chain-change-<project>-state.json`, the change launcher's, and
@@ -1309,8 +1695,9 @@ kensaiapp server.
 - `core/mcp/kensai_mcp/ports/journey.py` — `[create]` — the server's six ports, each a plain class
   that names its methods and holds no logic: the marks of an instance root, which asks of one folder
   whether it is one; the journey's files; a walk's state file; a skill's `launcher.md`; the process
-  that runs one program, a launcher or git; and a served skill's files. It imports nothing that
-  reaches the machine. `instance_root.py`, `journey_reading.py`, `change_step_reading.py`,
+  that runs one program, a launcher or git; and a served skill's files. The abstraction that reads a
+  seed's items is not among them: it is in the domain, in `seed_item_reading.py`, as the ending of a
+  run is in `launcher_call.py`. It imports nothing that reaches the machine. `instance_root.py`, `journey_reading.py`, `change_step_reading.py`,
   `walk_states_reading.py`, `refine_reports_reading.py`, `journey_moves.py`, `owner_launchers.py`,
   `skill_serving.py` and `core/mcp/kensai_mcp/adapters/journey.py` import it.
 - `core/mcp/kensai_mcp/adapters/` — `[create]` — the adapters layer. Its `__init__.py` holds a
@@ -1319,7 +1706,9 @@ kensaiapp server.
   `core/mcp/kensai_mcp/ports/journey.py` from the machine: the disk for the instance-root marks,
   the journey's files, a walk's state file, a skill's `launcher.md` and a served skill's files, each
   a regular file reached through no link and with no second hard link, tested again on every read,
-  and a subprocess for the launchers and for git. A folder is an instance root when it holds a file
+  and a subprocess for the launchers, for git and for the item grammar's reader, the program
+  `core/tools/kensai/entrypoints/read_seed_items.py`, which answers the abstraction of
+  `seed_item_reading.py`. A folder is an instance root when it holds a file
   `AGENTS.md` and a folder `system/projects/`, so a main checkout, each change worktree of one and a
   satellite each are one, and no folder inside one of them is. `server.py` imports it, and no other
   module does.
@@ -1330,7 +1719,7 @@ kensaiapp server.
   server reports, and nothing else.
 - `core/mcp/kensai_mcp/entrypoints/kensaiapp/server.py` — `[create]` — the MCP server's main
   module. It offers three reading tools: `read_journey`, which returns a project's journey as data,
-  `read_change_step`, which returns the steps a project's change walk is waiting on, and
+  its stations coming from the item grammar's reader, `read_change_step`, which returns the steps a project's change walk is waiting on, and
   `read_walk_states`, which returns where each of a project's four walks stands and the next moves
   of its latest refine report. It also offers one move tool for each move it can ask for on the list
   in `journey_moves.py`, such as `ask_shukuba_retire`. Seven launcher tools run the owner's five
@@ -1365,11 +1754,14 @@ kensaiapp server.
   `server/discover` tells a session when to use it. The server's own process writes nothing in any
   journey folder. It is the composition root that wires `journey_reading.py`,
   `change_step_reading.py`, `walk_states_reading.py`, `refine_reports_reading.py`,
-  `journey_moves.py`, `owner_launchers.py`, `launcher_call.py`, `mcp_stdio.py`, `skill_serving.py`,
-  `instance_root.py`, `core/mcp/kensai_mcp/ports/journey.py` and
+  `journey_moves.py`, `owner_launchers.py`, `launcher_call.py`, `seed_item_reading.py`,
+  `mcp_stdio.py`, `skill_serving.py`, `instance_root.py`, `core/mcp/kensai_mcp/ports/journey.py` and
   `core/mcp/kensai_mcp/adapters/journey.py` to the process's standard input and output. It builds
   the adapters, and no other module imports one. Its header gives the lines that add the server to a
   session.
+- `core/mcp/kensai_mcp/entrypoints/kensaiapp/server_move_descriptions.py` — `[create]` — the
+  description of each move tool, kept by the move's skill name, which `server.py` reads when it
+  lists the move tools. It holds the words and no logic. `server.py` imports it.
 - `core/mcp/conftest.py` — `[create]` — the bootstrap of every pytest run under `core/mcp/`. It puts
   `core/mcp/` and `core/mcp/tests/` first on Python's import path and appends `core/tools/`. It then
   applies, by name, what `core/tools/conftest.py` applies to every test: the guardrail fixtures and
@@ -1388,6 +1780,10 @@ kensaiapp server.
   path a test needs, derived once from the package's and this module's own place, and every helper
   and fixture more than one test file uses. A helper only one test file uses stays in that file. It
   holds no test.
+- `core/mcp/tests/server_path_check_support.py` — `[create]` — what the server's path check needs:
+  what a path is in a passage of the server's header and files, and where it is looked for, so that
+  each path they name is found in the tree, made at run time, or dead. It holds no test, and the
+  tests of the path check import it.
 - `core/mcp/tests/unit/` — `[create]` — layer 1: the tests that touch nothing real, as
   `core/doctrine/engineering/testing_doctrine.md` § *A unit test hands its unit fakes and touches
   nothing real* states it. `uv run --locked pytest core/mcp/tests/unit/` runs this layer alone.
@@ -1415,7 +1811,9 @@ separate homes under `core/`. Audit enumerates these paths; Init auto-creation f
 later-increment posture as the `.claude/` layer.
 
 Each folder is `core/launchers/<identity>/` holding `launcher.sh` (the script itself is named for its
-role, the folder carries the identity) plus its contract-test suite flat beside it.
+role, the folder carries the identity). Its contract-test suite is filed in its layer's folder under
+`core/launchers/tests/` (the Python packet's `layout.md` § *Two trees*), and a suite still beside its
+launcher moves there as that section says.
 
 **The folder name is the bare identity — no `launch-` prefix** (owner decision, 2026-07-28). The parent
 folder already says these are launchers, so the prefix only restates it: `core/launchers/cold-read/`, not
@@ -1438,7 +1836,7 @@ reaches `<CORE>/tools/watch_agent.py` correctly from `core/launchers/<identity>/
 below `core/launchers/`. A move between depths changes no path at all —
 the failure mode this used to name (a wrong default leaving the watcher unspawned while the launch still
 succeeds, so only the absent completion notification shows it) is what the depth-independent resolution
-exists to close. `core/launchers/test_core_resolution.py` pins it as a cross-launcher contract; each
+exists to close. `core/launchers/tests/e2e/test_core_resolution.py` pins it as a cross-launcher contract; each
 launcher's own suite additionally pins its own default with a test that unsets the watcher env override
 on purpose.
 
@@ -1454,7 +1852,7 @@ or `uv.lock` at its root, differ from the pin's copies — "differ" as that file
 new pin of the host instead. A run started either way keeps the version it started on: a live edit to
 those trees or those three files made after the launch has already copied them cannot reach it. A launcher the run itself starts through `pin_enter` inherits the run's pin rather than making its
 own; a `build-idea` it starts takes a new pin when the host has changed.
-Once the pin is decided, both entries run the start-of-run list, `pin_start_checks` in the same file, once per launch: in the pin's own copy after a re-exec, or in the host's copy on a `--dry-run` return that makes no pin. The list runs before the launcher reads its other arguments, so a stop leaves through the `|| exit $?` on the launcher's own entry call before any agent starts or anything is written into a product. Its one check today is the Behave check. For a launch that names a project, the check reads the `**Behave:**` line of that project's card and never writes to the card. A card that has not made the call stops the launch with status `1` and a message naming the Principal Architect's `product-architecture` run. A `behave` card over a product folder that holds nothing named `.behave` installs the Behave starter there and commits it on `main`, and one over a `.behave` holding a path its work tree has not committed, or a commit git refuses, stops the launch with status `1` (§ *Templates layer*). A `product-card`, `product-docs` or `prd-and-finish-line` launch is never checked, because the call is made in those runs (the owner's ruling, 2026-11-10). Nor is a `companion-self-answer` or `product-skeleton` launch for the project that such a launch named, which takes the exemption through `KENSAIAPP_DEFINITION_RUN`. The header of `core/tools/pin_run.sh` owns which launches name a project, the check's other cases and the launches it skips, and `core/tools/test_start_checks.py` holds that list of launches to every launcher's own usage. The Claude adapter
+Once the pin is decided, both entries run the start-of-run list, `pin_start_checks` in the same file, once per launch: in the pin's own copy after a re-exec, or in the host's copy on a `--dry-run` return that makes no pin. The list runs before the launcher reads its other arguments, so a stop leaves through the `|| exit $?` on the launcher's own entry call before any agent starts or anything is written into a product. Its one check today is the Behave check. For a launch that names a project, the check reads the `**Behave:**` line of that project's card and never writes to the card. A card that has not made the call stops the launch with status `1` and a message naming the Principal Architect's `product-architecture` run. A `behave` card over a product folder that holds nothing named `.behave` installs the Behave starter there and commits it on `main`, and one over a `.behave` holding a path its work tree has not committed, or a commit git refuses, stops the launch with status `1` (§ *Templates layer*). A `product-card`, `product-docs` or `prd-and-finish-line` launch is never checked, because the call is made in those runs (the owner's ruling, 2026-11-10). Nor is a `companion-self-answer` or `product-skeleton` launch for the project that such a launch named, which takes the exemption through `KENSAIAPP_DEFINITION_RUN`. The header of `core/tools/pin_run.sh` owns which launches name a project, the check's other cases and the launches it skips, and `core/tools/tests/integration/test_start_checks.py` holds that list of launches to every launcher's own usage. The Claude adapter
 (`core/tools/agent_run.py`) then carries that pin into the `claude` process it builds — a plugin
 linking the flat skills, the instance's own skills and every workflow, plus only the skill groups
 the run is granted, and merged settings whose hooks point into the pin. A launcher grants the skill
@@ -1471,7 +1869,7 @@ A launcher that reads anything else under `<CORE>` — a prompt, a lens, a doctr
 path to rewrite, and that one is *not* silent: it is guarded and dies loudly on the first invocation. The
 watcher path is the one a migration can get wrong without noticing; both still have to be walked.
 
-- `core/launchers/test_core_resolution.py` — `[create]` — the cross-launcher contract suite, at the
+- `core/launchers/tests/e2e/test_core_resolution.py` — `[create]` — the cross-launcher contract suite, at the
   root of `core/launchers/` beside `conftest.py` rather than inside a launcher folder, because it
   asserts a property of the *set* — every `launcher.sh` in either launcher home,
   `core/launchers/` and `core/tools/kensai/entrypoints/`, and the `CORE_DIR` resolution mechanism
@@ -1499,8 +1897,7 @@ watcher path is the one a migration can get wrong without noticing; both still h
   core-shared contract as its neighbours (`--instance-root` defaults to `$PWD`, `KENSAIAPP_NOTIFIER`
   for the notifier); invoked `<CORE>/launchers/cold-read/launcher.sh <skill> --project <project>` from
   the instance root.
-- `core/launchers/cold-read/test_cold_read.py` — `[create]` — its contract-test suite, flat beside the
-  launcher. Named for the identity rather than `test_launcher.py`, per the uniqueness rule above.
+- `core/launchers/tests/e2e/test_cold_read_*.py` — `[create]` — its contract-test suite, in the launchers' layer folder, four files, with the stubs, helpers and `run` fixture they share in `test_cold_read_support.py` beside them. Named for the identity rather than `test_launcher.py`, per the uniqueness rule above.
 - `core/launchers/launch-eval-fix/launcher.sh` · `core/launchers/launch-skill-evals/launcher.sh` —
   `[create]` — the eval-fix and skill-evals run launchers. Both carry the `launch-` prefix and are the
   two predating folders named above.
@@ -1550,8 +1947,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   invoked `<CORE>/launchers/companion-self-answer/launcher.sh <project> <document>` from the
   instance root. Rebuilt 2026-08-30 under the same bare-identity name v1 held before its
   deletion — no relocation, so no provenance sentence.
-- `core/launchers/companion-self-answer/test_companion_self_answer.py` — `[create]` — its
-  contract-test suite, flat beside the launcher. Named for the identity rather than
+- `core/launchers/tests/e2e/test_companion_self_answer.py` — `[create]` — its
+  contract-test suite in the end-to-end layer. Named for the identity rather than
   `test_launcher.py`, per the uniqueness rule above. Pins the `<project> <document>` resolution
   (both positionals required, an unknown flag / trailing prose refused, the `Product path:` line
   read through its trailing HTML comment, external-vs-internal `--add-dir`, the document
@@ -1583,8 +1980,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   name, invoked
   `<CORE>/launchers/product-docs/launcher.sh <project> [--provider claude|codex|gemini|hf|ollama] [--on-end <command>] [--dry-run] [--keep-awake]`
   or `<CORE>/launchers/product-docs/launcher.sh <project> --stop` from the instance root.
-- `core/launchers/product-docs/test_product_docs.py` — `[create]` — its contract-test suite, flat
-  beside the launcher. Pins the guards, the four `Product path:` forms, the `--start` invocation's
+- `core/launchers/tests/e2e/test_product_docs.py` — `[create]` — its
+  end-to-end suite. Pins the guards, the four `Product path:` forms, the `--start` invocation's
   required arguments, the notifier layering, `--dry-run` and `--keep-awake`; the spine literal
   reaching the engine as argv, committed in the script, and holding every document in `chain.py`'s
   registry, upstream first; that every skill the walk starts resolves to a
@@ -1604,8 +2001,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   bare-identity folder name, invoked
   `<CORE>/launchers/prd-and-finish-line/launcher.sh <project> [--provider claude|codex|gemini|hf|ollama] [--on-end <command>] [--dry-run] [--keep-awake]`
   or `<CORE>/launchers/prd-and-finish-line/launcher.sh <project> --stop` from the instance root.
-- `core/launchers/prd-and-finish-line/test_prd_and_finish_line.py` — `[create]` — its contract-test suite, flat
-  beside the launcher. It drives the real `launcher.sh` against a stub engine that records its argv,
+- `core/launchers/tests/e2e/test_prd_and_finish_line.py` — `[create]` — its
+  end-to-end suite. It drives the real `launcher.sh` against a stub engine that records its argv,
   and never starts the real engine. It pins the spine literal and the chain-name literal three ways
   each: reaching the engine as argv, committed in the script, and unchanged by an exported
   environment value. It also pins that both spine documents are ones the engine knows and that each
@@ -1633,8 +2030,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   or `<CORE>/launchers/change/launcher.sh <project> --stop` from the instance root.
   `--provider` is the same force `walk` takes, below; its
   `--dry-run` names the provider each step would run on.
-- `core/launchers/change/test_change.py` — `[create]` — its
-  contract-test suite, flat beside the launcher, named for the identity per the uniqueness rule
+- `core/launchers/tests/e2e/test_change.py` — `[create]` — its
+  contract-test suite in the end-to-end layer, named for the identity per the uniqueness rule
   above. The engine's own suite is `core/tools/test_chain_development.py`, a different basename.
   Pins the guards, the four `Product path:` forms, every `--start` flag the engine requires with its
   resolved value, the state file being its own, no `--spine` and no `--chain-name`, the notifier
@@ -1696,8 +2093,9 @@ watcher path is the one a migration can get wrong without noticing; both still h
   Same bare-identity folder name, invoked
   `<CORE>/launchers/walk/launcher.sh <project> [--provider claude|codex|gemini|hf|ollama] [--dry-run] [--keep-awake] [--context-cap <tokens>]`
   or `<CORE>/launchers/walk/launcher.sh <project> --stop` from the instance root.
-- `core/launchers/walk/test_walk.py` — `[create]` — its contract-test
-  suite, flat beside the launcher, named for the identity per the uniqueness rule above. Pins the guards, the `Product path:` forms, every `--start` flag with
+- `core/launchers/tests/e2e/test_walk.py` — `[create]` — its contract-test
+  suite in the end-to-end layer, named for the identity per the uniqueness rule above. Pins the
+  guards, the `Product path:` forms, every `--start` flag with
   its resolved value, the state file being neither sibling's, `--steps walk` with still no
   `--spine`, the notifier layering with no real notifier invoked, and the dry run — asking
   `--describe` and never `--start`, naming the change and the entry step, printing `(none yet)`
@@ -1741,8 +2139,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   Same bare-identity folder name, invoked
   `<CORE>/launchers/build-idea/launcher.sh <project> [<unit-key>] [--provider claude|codex|gemini|hf|ollama] [--dry-run] [--keep-awake] [--context-cap <tokens>] [--chain-ended <end>]`
   or `<CORE>/launchers/build-idea/launcher.sh <project> --stop` from the instance root.
-- `core/launchers/build-idea/test_build_idea_launcher.py` — `[create]` — its contract-test suite,
-  flat beside the launcher. **Named `test_build_idea_launcher.py`, not for its identity**, on the
+- `core/launchers/tests/e2e/test_build_idea_launcher.py` — `[create]` — its contract-test suite,
+  in the launchers' layer folder. **Named `test_build_idea_launcher.py`, not for its identity**, on the
   uniqueness rule above: `core/tools/test_build_idea.py` already holds `test_build_idea.py`, and
   pytest imports test modules by basename. Pins the guards, the `--start` flags with their resolved
   values, an optional unit key and a second positional dying, the notifier layering with no real
@@ -1770,8 +2168,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   skeleton only where there is none*, 2026-09-05, held as a report because `product-skeleton`
   already never overwrites and leaves a built frame whole. An unknown argument is refused rather than ignored, which the siblings'
   default-less `case` does not do.
-- `core/launchers/product-card/test_product_card.py` — `[create]` — its suite, flat beside it per
-  § Owner-run launcher folder's naming rule. Layer 5 throughout: a fake `claude` on `PATH` and a
+- `core/launchers/tests/e2e/test_product_card.py` — `[create]` — its end-to-end suite, named by
+  § Owner-run launcher folder's naming rule. A fake `claude` on `PATH` and a
   stub skeleton launcher reached through `LAUNCH_PRODUCT_CARD_SKELETON`, both recording argv, so
   the order and the already-framed skip are asserted on invocation counts rather than on a disk that
   looks the same either way. No case pays for a model run.
@@ -1780,7 +2178,7 @@ watcher path is the one a migration can get wrong without noticing; both still h
   the skill's directory through `core/tools/skill_path.py`, and reads that directory's `launcher.md`
   (§ *Skills — vendored skill definitions*) for what differs per skill — `**Agent:**`,
   `**Arguments:**`, the fixed
-  `**Prompt:**`, and the optional `**Reporter:**` with the `**Reads:**` it needs (`product`, `project` or `instance`), and the optional `**Requires:**` naming the programs the run cannot do without. The file's grammar, and what an argument
+  `**Prompt:**`, and the optional `**Reporter:**` with the `**Reads:**` it needs (`product`, `project` or `instance`), the optional `**Requires:**` naming the programs the run cannot do without, and the optional `**Settings:**` naming `NAME={argument}` tokens, each given to the run as an environment variable when the caller supplied its argument. Every run carries `KENSAIAPP_PHASE_LEDGER`, a file beside its run log named by the log's path with `.jsonl` replaced by `.phases.jsonl`; `launcher.sh` sources `core/tools/kensai/entrypoints/skill_launch/declaration.sh` and `render.sh` for the reading of the declaration and the rendering of the prompt and settings. The file's grammar, and what an argument
   name means (`project` resolves a project and grants its product best-effort, `*path` must exist,
   `reason` is bounded free text for a quoted prompt value, anything else is a bare word), are stated once in this launcher's header. The model and effort a run goes at are
   not in `launcher.md` — a `**Model:**` or `**Effort:**` line there is a declaration defect — but in
@@ -1814,8 +2212,8 @@ watcher path is the one a migration can get wrong without noticing; both still h
   [--keep-awake]` from
   the instance root. Created 2026-09-15 under the bare-identity name — no relocation, so no provenance
   sentence.
-- `core/launchers/skill/test_skill.py` — `[create]` — its contract-test suite, flat beside the
-  launcher, named for the identity per the uniqueness rule above. Every fixture writes its own
+- `core/launchers/tests/e2e/test_skill.py` — `[create]` — its end-to-end suite, named for the
+  identity per the uniqueness rule above. Every fixture writes its own
   `launcher.md` into a `tmp_path` instance; tests read the shipped
   `skills/pm/.claude/skills/tobiishi-open/launcher.md`, `seed-pick`'s, `nemawashi-unpick`'s,
   `tobiishi-drop`'s, `shukuba-refine`'s, `shukuba-retire`'s, `project-finish-line`'s, `nemawashi-drop`'s and
@@ -1841,23 +2239,26 @@ watcher path is the one a migration can get wrong without noticing; both still h
 
 ### Git-native hooks — commit-time enforcement via `core.hooksPath`
 
-`[create]` — git-native hooks that run on every commit-creating operation, whichever surface (a human, Codex, or Claude) runs `git commit` or `git merge`: a `commit-msg` hook that presence-checks the required commit trailers, a `pre-commit` hook that blocks a commit whose staged content carries a written-forward violation, a test that reads the machine it runs on, a line added to a record that names the machine committing, a step back from the queue of unmoved modules, or a file of the server below `core/tools/kensai/`, and a `pre-merge-commit` hook that blocks a step back from that queue, or such a file of the server below `core/tools/kensai/`, in the commit a one-step `git merge` makes. Distinct from the `.claude/hooks/` layer above: those are Claude Code harness hooks; these
+`[create]` — git-native hooks that run on every commit-creating operation, whichever surface (a human, Codex, or Claude) runs `git commit` or `git merge`: a `commit-msg` hook that presence-checks the required commit trailers and then refuses a developer task, deferral, pause or closing commit whose phase prompt the run was never handed, a `pre-commit` hook that blocks a commit whose staged content carries a written-forward violation, a test that reads the machine it runs on, a line added to a record that names the machine committing, a step back from the queue of unmoved modules, a file of the server below `core/tools/kensai/`, a touched production file or test file left over its budget and no smaller than at its base, a piece moved out of a production file while its tests stay in the old file's test file, or a seed's checklist item that breaks the item grammar or that `shukuba-open` cannot read, and a `pre-merge-commit` hook that blocks a step back from that queue, such a file of the server below `core/tools/kensai/`, such a touched file, such a moved piece, or such a checklist item, in the commit a one-step `git merge` makes. Distinct from the `.claude/hooks/` layer above: those are Claude Code harness hooks; these
 are git's own. Audit enumerates these paths; Init auto-creation follows the same later-increment
 posture as the `.claude/` layer.
 
 - `core/githooks/commit-msg` — `[create]` — git-native hook shim (bash): self-locates core from its
-  own directory and execs `core/tools/locked_python.sh` with the checker and git's message-file path.
-  So the checker runs on the Python that `.python-version` names at the root of the instance holding
-  that `core/`, whichever repository is committing.
+  own directory and runs `core/tools/locked_python.sh` with the trailer checker, then with
+  `core/tools/kensai/entrypoints/check_phase_commit.py`, each given git's message-file path, and the
+  commit is refused when either refuses. So the checkers run on the Python that `.python-version`
+  names at the root of the instance holding that `core/`, whichever repository is committing.
 - `core/tools/verify_commit_msg.py` — the trailer checker the shim runs through the runner; enumerated
   in the shared-tools layer above (its home-of-record).
-- `core/githooks/pre-commit` — `[create]` — git-native hook shim (bash), beside `commit-msg`: self-locates core the same way, resolves the committing repo separately via `--show-toplevel` (the two roots differ whenever a satellite commits), and runs `core/tools/locked_python.sh` with `written_forward.py`, then `core/tools/testing/check_test_isolation.py`, then `check_record_privacy.py`, then `core/tools/kensai/entrypoints/check_unmoved_modules.py`, then `core/tools/kensai/entrypoints/check_server_marks.py`, each in `--staged` mode; all five run, and any one refusing refuses the commit. The fourth, the queue checker, holds the queue of unmoved modules, `core/tools/unmoved_modules.md`, to the commit: it refuses a module the queue misses, an entry, a count or a total that does not match the commit, more entries than the last commit's queue holds or an entry it lacks, and a listed module whose content a file the commit adds or changes carries off the queue, except the one carrier the queue's opening rules exempt. A listed module changed in place is not refused. The queue checker judges a commit only when the commit or the last commit holds the queue. The fifth, the server-mark check, refuses a file of the server below `core/tools/kensai/`, whether or not the commit adds or changes it; the marks it judges by are described in the entry for `core/tools/kensai/domain/server_marks.py` (§ Shared-tools layer). Git runs this hook on every commit `git commit` makes, the commit that concludes a two-step merge included, and not on the commit a one-step `git merge` makes, which meets `pre-merge-commit` instead.
+- `core/tools/kensai/entrypoints/check_phase_commit.py` — the phase-prompt check the shim runs after the
+  trailer checker; enumerated in the shared-tools layer above (its home-of-record).
+- `core/githooks/pre-commit` — `[create]` — git-native hook shim (bash), beside `commit-msg`: self-locates core the same way, resolves the committing repo separately via `--show-toplevel` (the two roots differ whenever a satellite commits), and runs `core/tools/locked_python.sh` with `written_forward.py`, then `core/tools/testing/check_test_isolation.py`, then `check_record_privacy.py`, then `core/tools/kensai/entrypoints/check_unmoved_modules.py`, then `core/tools/kensai/entrypoints/check_server_marks.py`, then `core/tools/kensai/entrypoints/check_size_guard.py`, then `core/tools/kensai/entrypoints/check_moved_tests.py`, then `core/tools/kensai/entrypoints/check_seed_items.py`, each in `--staged` mode; all eight run, and any one refusing refuses the commit. The fourth, the queue checker, holds the queue of unmoved modules, `core/tools/unmoved_modules.md`, to the commit: it refuses a module the queue misses, an entry, a count or a total that does not match the commit, more entries than the last commit's queue holds or an entry it lacks, and a listed module whose content a file the commit adds or changes carries off the queue, except the one carrier the queue's opening rules exempt. The queue checker does not refuse a listed module changed in place. The queue checker judges a commit only when the commit or the last commit holds the queue. The fifth, the server-mark check, refuses a file of the server below `core/tools/kensai/`, whether or not the commit adds or changes it; the marks it judges by are described in the entry for `core/tools/kensai/domain/server_marks.py` (§ Shared-tools layer). The sixth, the size guard, refuses a production file or a test file whose content the commit itself changes, and which differs from its base, when the commit leaves it over its budget and no smaller than at its base. On `main` the last commit is the base, so the commit that concludes a two-step merge there is judged on every file the branch changed. Its entry in § Shared-tools layer says what it reads and what the base is. The seventh, the moved-tests check, refuses a piece the commit itself moves out of a production file, when the old file's test file named the piece at the base and still names it, or when the commit creates or changes no test file of the piece's new file; its entry in § Shared-tools layer says what it counts as a moved piece and as its tests. The eighth, the seed-item check, refuses an item a commit adds to a seed's station checklist, or changes other than by ticking it, when the item breaks the item grammar or `shukuba-open` cannot read it; what it judges is described in the entry for `core/tools/kensai/entrypoints/check_seed_items.py` (§ Shared-tools layer). Git runs this hook on every commit `git commit` makes, the commit that concludes a two-step merge included, and not on the commit a one-step `git merge` makes, which meets `pre-merge-commit` instead.
 - `core/tools/written_forward.py` — the written-forward checker the shim runs through the runner;
   enumerated in the shared-tools layer above (its home-of-record).
 - `core/tools/testing/check_test_isolation.py` — the test-isolation checker the shim runs through the
   runner; enumerated in the shared-tools layer above (its home-of-record).
 - `core/tools/check_record_privacy.py` — the record-privacy checker the shim runs through the runner; enumerated in the shared-tools layer above (its home-of-record).
-- `core/githooks/pre-merge-commit` — `[create]` — git-native hook shim (bash), beside `pre-commit`: self-locates core and resolves the committing repo the same way, and runs `core/tools/locked_python.sh` with `core/tools/kensai/entrypoints/check_unmoved_modules.py`, the queue checker, then with `core/tools/kensai/entrypoints/check_server_marks.py`, the server-mark check, each in `--staged` mode. It runs none of `pre-commit`'s other three checkers and uses no `exec`: both run whatever the other answers, and it exits 1 if either refused. The server-mark check refuses a file of the server below `core/tools/kensai/`. Git runs it before the commit of every `git merge` that commits by itself, the one-step merge `core/tools/commit_builder.py merge` makes with no `--bump` among them, and not for `git merge --no-commit`. A refusal stops the merge's commit and leaves the merge in progress. The commit that concludes a two-step merge meets `pre-commit` instead. The queue checker judges a merge only when its commit or the last commit holds the queue. `commit-msg` also runs at every merge, the one-step merge and the commit that concludes a two-step merge alike, and checks the merge's trailers, in a repository that holds the queue and in one that holds none, a satellite whose `core.hooksPath` routes here included.
+- `core/githooks/pre-merge-commit` — `[create]` — git-native hook shim (bash), beside `pre-commit`: self-locates core and resolves the committing repo the same way, and runs `core/tools/locked_python.sh` with `core/tools/kensai/entrypoints/check_unmoved_modules.py`, the queue checker, then with `core/tools/kensai/entrypoints/check_server_marks.py`, the server-mark check, then with `core/tools/kensai/entrypoints/check_size_guard.py`, the size guard, then with `core/tools/kensai/entrypoints/check_moved_tests.py`, the moved-tests check, each in `--staged` mode, then with `core/tools/kensai/entrypoints/check_seed_items.py`, the seed-item check, in `--staged` mode with `--merging`. It runs none of `pre-commit`'s other three checkers and uses no `exec`: all five run whatever the others answer, and it exits 1 if any refused. The server-mark check refuses a file of the server below `core/tools/kensai/`. The size guard refuses a production file or a test file the branch changed that the merge leaves over its budget and no smaller than at its base, the base on `main` being the last commit. The moved-tests check refuses a piece the branch moved out of a production file, when the old file's test file named the piece at the base and still names it, or when the merge creates or changes no test file of the piece's new file. The seed-item check counts the commits being merged among the commits a checklist item may already stand in, so at a merge it refuses only an item the merge commit itself writes. Git runs it before the commit of every `git merge` that commits by itself, the one-step merge `core/tools/kensai/entrypoints/commit_builder/commit_builder.py merge` makes with no `--bump` among them, and not for `git merge --no-commit`. A refusal stops the merge's commit and leaves the merge in progress. The commit that concludes a two-step merge meets `pre-commit` instead. The queue checker judges a merge only when its commit or the last commit holds the queue. `commit-msg` also runs at every merge, the one-step merge and the commit that concludes a two-step merge alike, and checks the merge's trailers, in a repository that holds the queue and in one that holds none, a satellite whose `core.hooksPath` routes here included.
 
 > **Wired by `resolve_core.py`, because the clone cannot carry it.** `core.hooksPath` is **local,
 > untracked** git config, so no clone brings it and until it is set the hook is inert — a commit with no
@@ -1967,7 +2368,7 @@ such as `../development-plan/prompts/plan.md` from `ad-hoc-plan`. That path reso
 seat's skills are read, because the copy the agent runner fetches from the journey server, the
 repository and a pin each hold a seat's skills side by side, one folder per skill. A skill of another
 seat sits in another group, so it names the prompt through `<CORE>` instead, as
-`development-design`'s `SKILL.md` and `development-implementation`'s `prompts/build.md` cite
+`development-design`'s `prompts/design.md` and `development-implementation`'s `prompts/build.md` cite
 `<CORE>/../skills/tech-lead/.claude/skills/development-plan/prompts/plan.md`. A prompt under `core/prompts/` sits in no skill
 folder, so the journey server does not serve it. The Tech Lead's planning body is the prompt this
 exception was made for.
@@ -2015,14 +2416,16 @@ and returns nothing today. Stated
 - `skills/content-manager/.claude/skills/experience-voice/prompts/rich.md` — Content Manager lens for an **instance's**
   verbal experience layer, read by `experience-voice`. Instance-subject like the one above it. Its seat
   is delivery-tier rather than executive, as the four PM lenses below it are.
-- `core/prompts/pm_right_size.md` — the PM's **sizing test**, and only that: read by `tobiishi-open`
-  sizing the change that reaches an open station, and by `stations-from-seed`'s prompt sizing a station, which
-  quotes the test rather than rewording it. It carried the no-station proposal logic — read-first
+- `core/prompts/pm_right_size.md` — the PM's **sizing test**, and only that, in two sections. § *Right-size to one
+  honest merge* is read by `tobiishi-open` sizing the change that reaches an open station, by `stations-from-seed`'s
+  prompt sizing a station, and by `development-specs` checking that a request is one change. § *The PM's size check*
+  says what the PM does with an answer of `core/doctrine/flow/delivery_size.md`, with the comparison to sealed
+  changes that settles *not shown*, and binds the first two alone. It carried the no-station proposal logic — read-first
   inputs, a short menu of candidate changes, and the stop that waited on the owner — until 2026-09-06,
   when that run stopped proposing and the sections describing it were cut rather than left to
   reinstate the stop. Renamed from `pm_next_change.md` in the same change, because a file named for
   the next change described the run that was cut out of it. **The one prompt in `core/prompts/` whose name has no
-  artifact slot** — the `<role_file>_<verb>_<artifact>` form its core neighbours take would need one noun, and its two
+  artifact slot** — the `<role_file>_<verb>_<artifact>` form its core neighbours take would need one noun, and its
   callers size different ones (a station, a change unit); the test holds for both, so naming either
   in the filename or the section would narrow it. **No live machinery cites the old path** — the only
   occurrence outside a record is the sentence above, naming the rename. Everything else that still spells
@@ -2033,10 +2436,10 @@ and returns nothing today. Stated
   guarantee no record elsewhere names it.
 - `skills/pm/.claude/skills/stations-from-seed/prompts/rich.md` — PM seed-splitting lens, read by `stations-from-seed`: what a station
   is and is not, why the checklist a seed arrives with is a proposal, how one seed becomes 1 to N
-  stations, the reached-when that a fresh session can check, the six defects the loader names, the
+  stations, the changes each station would take and their size, the reached-when that a fresh session can check, the six defects the loader names, the
   divergence log, what the split does not write, and the four cases it stops on. The PM's second lens,
   and the two sit at different moves — this one settles a picked seed's whole route, `pm_right_size.md`
-  sizes each unit that route is walked in, and this file is one of the two that read it.
+  sizes each unit that route is walked in, and this file is one of those that read it.
 - `skills/pm/.claude/skills/shukuba-refine/prompts/rich.md` — PM review lens for a sealed or halted unit, read by `shukuba-refine`: what a
   unit's records are read for, the six shapes a finding takes, the hold list, which of the six
   moves each finding owes, companion over recommendation, what the run never does, and the what / why
@@ -2313,6 +2716,10 @@ Product changelog (`core/templates/product-templates/`, model-read — authored 
   release cut are § 3 Product's *The changelog — one file per product path records what changed for
   a user of a fresh clone*.
 
+Product threats file (`core/templates/product-templates/`, model-read — authored from, never stamped):
+- `product-templates/threats_template.md` — the shape of `<product>/docs/threats.md`. Where the file
+  sits, and who reads it, are § 3 Product.
+
 Product skeleton trees (`core/templates/skeleton-templates/`) — **script-facing**, copied wholesale
 (never read by a model) by `core/tools/kensai/entrypoints/product-skeleton/launcher.sh`, matching
 `core/templates/README.md`'s consumer split: `__PROJECT__` is the one substitution token, and each
@@ -2321,6 +2728,18 @@ folder per language a project card's `Languages:` may declare — the six langua
 manifest owes are `javascript/`, `python/`, `rust/`, `shell/`, `swift/` and `typescript/`, each a real tree.
 The launcher skips a language folder holding only its own `README.md`, reporting the skip, rather than copying
 it or refusing the run over it.
+
+Code-quality support (`core/templates/code-quality/`) — **script-facing**:
+- `tools.json` — the shape of a product's `code-quality-tools.json` analyzer pin manifest.
+- `code-quality.json` — the default configuration: the shape of a product's `code-quality.json`,
+  less its language roots, and what the `code-quality` step measures a product by when the
+  product holds none. The instance root's `code-quality.json` stands in first only for the
+  instance's own machinery, a product inside the instance not under `products/`.
+- `instructions.md` — the product's `docs/code-quality.md` standalone-command instructions.
+- `prerequisites.sh` — the explicit installation commands embedded in generated CI.
+- `prerequisites-macos.sh` — the macOS (Apple silicon) installation commands the generated
+  `docs/code-quality.md` gives beside the Linux ones.
+- `workflow.yml` — the shape of the product's `.github/workflows/code-quality.yml` job.
 
 Behave starter (`core/templates/behave-starter/`) — **script-facing**, one folder a product
 receives whole, as `.behave` directly under the product folder, every file at the same relative path
@@ -2335,7 +2754,7 @@ installs it. When a launch names a project whose card reads `**Behave:** behave`
 `.behave` sits directly under the product folder the card's `Product path:` names, the check hands
 the install to `core/tools/install_behave_starter.py`. That tool writes every file of the starter,
 from the core the launch runs on, into `.behave`, and commits those files and nothing else on `main`
-through `core/tools/commit_builder.py`, with `Surface: behave-check`. Every other staged entry stays
+through `core/tools/kensai/entrypoints/commit_builder/commit_builder.py`, with `Surface: behave-check`. Every other staged entry stays
 staged and is in no commit. The check stops the launch with status `1` in two cases. When `.behave`
 is already there and a path in it is untracked, staged, modified, deleted or ignored in the git work
 tree holding the product folder, the tool names each such path and writes nothing; what the
@@ -2398,8 +2817,8 @@ the drift it would catch, and Audit diffs a subfolder as readily as a file.
 - `core/doctrine/governance/` — how the instance governs itself: commit format, single source,
   model assignment, AI responsibility, doctrine structure, versioning, system anatomy,
   written-forward, where taste appears.
-- `core/doctrine/flow/` — the change pipeline: its stages, change classification, folder-state
-  handoff, and the step outcome contract each stage returns.
+- `core/doctrine/flow/` — the change pipeline: its stages, change classification, delivery size,
+  folder-state handoff, and the step outcome contract each stage returns.
 - `core/doctrine/engineering/` — how code is built and proven: architecture defaults, the testing
   layer model and its Python implementation, skill evidence, and the `languages/` practice family.
 - `core/doctrine/setup/` — how an instance, a project and a role come to exist: this manifest, setup
@@ -2518,10 +2937,12 @@ folder** in the canonical instance:
   and what shape a record takes are stated in `<CORE>/tools/acceptance_records.md`.
 
 - `system/tests/` — the instance's **own checks over its own tree** — `[user]`. A test belongs here,
-  not beside the tool it exercises, when what it checks is true of this instance only: its journey
+  not in the tool's own suite under `core/`, when what it checks is true of this instance only: its
+  journey
   records, its project set, the allowlists tuned to them, its own `system/` files. `core/` ships to
   every instance and a release, where those records are absent, so a check of them under `core/`
-  fails there for a reason that is no defect of the tool. The test of the tool stays beside it, on
+  fails there for a reason that is no defect of the tool. The test of the tool stays in that suite, in
+  its layer's folder, on
   inputs it builds itself; the check of this instance's tree is here, importing the tool by the
   `conftest.py` beside it. A file here is named `test_instance_<subject>.py`: pytest imports a test
   module by its bare name, so one sharing a name with a tool's suite breaks collection of both. Run
@@ -2571,7 +2992,7 @@ the definition chain a project starts with, stamped rather than hand-written.
   stamped from `templates/context_template.md`. Holds **one item**: this project's current change from the
   PM's view (scope / FDR-fit / product-fit) — PM memory, **not** a journey mirror. Sits below the two PM
   loader layers as a project-scoped read; kept fresh by the change lifecycle (`tobiishi-open` overwrites,
-  `tobiishi-seal` marks it done), never hand-edited. The **only** per-role context setup stamps (§1 *Role layer*) — the
+  or `ad-hoc-plan` for a change opened by hand; `tobiishi-seal` marks it done), never hand-edited. The **only** per-role context setup stamps (§1 *Role layer*) — the
   other fourteen roles are stamped with none.
 - `system/projects/<name>/finish_line.md` — the project's **finish line declaration** (MANDATORY — the
   product's "done", set by CPO) — `[create]`, stamped from `templates/project-templates/finish_line_template.md`. A *declaration*,
@@ -2714,6 +3135,10 @@ external product is clean. **Mapped 1:1 to a project.**
 - `<product>/docs/what_left.md` — the **what-left file**, listing what the product's finish line and PRD
   want that its code does not do — `[user]`, never created by the stamper. Its shape and the rules
   for changing it are below.
+- `<product>/docs/threats.md` — the **threats file**, naming the product's trust boundaries and threat
+  classes, which `development-security` reads on the change's branch and `shukuba-refine` checks at the
+  start of its run for whether it states both parts — `[user]`, never created by the
+  stamper. Its shape is `core/templates/product-templates/threats_template.md`.
 - `<product>/…` — the product's own code + tests — `[user]`.
 
 The stamper does **not** create product folders or decision records (user- / pipeline-authored).

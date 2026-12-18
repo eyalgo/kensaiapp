@@ -17,7 +17,7 @@ from kensai_mcp.domain.journey.owner_launchers import (
     LauncherRefused,
     LauncherRunner,
 )
-from kensai_mcp.ports.journey import LauncherProcess
+from kensai_mcp.domain.journey.launcher_call import LauncherProcess
 
 FIVE = ("walk", "change", "build-idea", "product-docs", "prd-and-finish-line")
 EXTRA_ARGUMENTS = {

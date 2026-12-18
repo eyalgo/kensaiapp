@@ -28,27 +28,36 @@ MACHINE_METHODS = ("list_agents", "stop_agent", "git_head", "notify", "run_hook"
                    "refusal_of", "now", "sleep", "stamp")
 
 # The running test's collaborators, set by the autouse `observed` fixture.
-_WATCH = SimpleNamespace(machine=None, process=None, destination=None)
+_WATCH = SimpleNamespace(machine=None, process=None, destination=None, record=None)
+
+
+def _record_a_run(log: str) -> None:
+    """The shape of the recorder `watch` is handed: it takes the run log's path."""
 
 
 @pytest.fixture(autouse=True)
 def observed(tmp_path):
     """What the watcher sent, which hook value it handed on, and which pids it stopped."""
-    record = {"sent": [], "hooks": [], "stopped": []}
+    record = {"sent": [], "hooks": [], "stopped": [], "order": [], "recorded": []}
     real = watch_agent.Machine(run=subprocess.run, projects_dir=str(tmp_path))
     machine = create_autospec(watch_agent.Machine, spec_set=True, instance=True)
     for name in MACHINE_METHODS:
         getattr(machine, name).side_effect = getattr(real, name)
     machine.notify.side_effect = lambda path, msg: record["sent"].append(msg)
-    machine.run_hook.side_effect = lambda path, value: record["hooks"].append(value)
+    machine.run_hook.side_effect = lambda path, value: (
+        record["hooks"].append(value), record["order"].append("hook"))
     machine.refusal_of.side_effect = lambda session_id: None
     process = create_autospec(watch_process.Process, spec_set=True, instance=True)
     process.inspect.side_effect = watch_process.Process().inspect
     process.alive.side_effect = lambda pid: True
     process.stop_lingering.side_effect = lambda pid: record["stopped"].append(pid)
+    recorder = create_autospec(_record_a_run, spec_set=True)
+    recorder.side_effect = lambda log: (record["recorded"].append(log),
+                                        record["order"].append("record"))
     _WATCH.machine, _WATCH.process, _WATCH.destination = machine, process, None
+    _WATCH.record = recorder
     yield record
-    _WATCH.machine = _WATCH.process = _WATCH.destination = None
+    _WATCH.machine = _WATCH.process = _WATCH.destination = _WATCH.record = None
 
 
 def watch(argv, *, receipt_files=None):
@@ -57,7 +66,7 @@ def watch(argv, *, receipt_files=None):
         watch_process.parse_args(argv), machine=_WATCH.machine, process=_WATCH.process,
         receipt_files=receipt_files or completion_shim.DiskReceiptFiles(),
         receipt_destination=_WATCH.destination, report_files=reporters.Files(),
-        reporter_for=reporters.get_reporter)
+        reporter_for=reporters.get_reporter, record_run=_WATCH.record)
 
 
 def _args(tmp_path: Path, *extra):
@@ -415,6 +424,108 @@ def test_the_watch_says_it_started_before_anything_else(tmp_path, observed, caps
 
     first = capsys.readouterr().err.splitlines()[0]
     assert first.startswith("watch_process: watching demo — claude process 77, log ")
+
+
+# ── The run-size record, written before the hook ──
+
+def test_the_run_is_recorded_before_the_hook(tmp_path, observed):
+    (tmp_path / "run.jsonl").write_text('{"type":"turn.completed"}\n')
+
+    watch(_args(tmp_path, "--on-complete", "/hook"))
+
+    assert observed["order"] == ["record", "hook"]
+    assert observed["recorded"] == [str(tmp_path / "run.jsonl")]
+
+
+def _ends_as_completed(tmp_path):
+    (tmp_path / "run.jsonl").write_text('{"type":"turn.completed"}\n')
+    return _args(tmp_path, "--on-complete", "/hook")
+
+
+def _ends_as_stopped(tmp_path):
+    _claude_log(tmp_path, _result())
+    return _claude_args(tmp_path, "--on-complete", "/hook", "--multi-turn",
+                        "--done-when-exists", str(tmp_path / "never"))
+
+
+def _ends_as_failed(tmp_path):
+    (tmp_path / "run.jsonl").write_text('{"type":"turn.failed","error":{"message":"bad"}}\n')
+    return _args(tmp_path, "--on-complete", "/hook")
+
+
+def _ends_as_a_dead_process(tmp_path):
+    (tmp_path / "run.jsonl").write_text('{"type":"thread.started","thread_id":"t"}\n')
+    _WATCH.process.alive.side_effect = lambda pid: False
+    return _args(tmp_path, "--on-complete", "/hook")
+
+
+def _ends_as_timeout(tmp_path):
+    (tmp_path / "run.jsonl").write_text('{"type":"thread.started","thread_id":"t"}\n')
+    return _args(tmp_path, "--on-complete", "/hook", "--timeout-seconds", "0")
+
+
+@pytest.mark.parametrize("ending, expected_hook", [
+    (_ends_as_completed, "completed"), (_ends_as_stopped, "stopped"),
+    (_ends_as_failed, "failed"), (_ends_as_a_dead_process, "failed"),
+    (_ends_as_timeout, "timeout"),
+])
+def test_every_ending_records_once(tmp_path, observed, ending, expected_hook):
+    argv = ending(tmp_path)
+
+    watch(argv)
+
+    assert observed["hooks"] == [expected_hook]
+    assert observed["order"] == ["record", "hook"]
+
+
+def test_an_ending_with_no_hook_still_records(tmp_path, observed):
+    (tmp_path / "run.jsonl").write_text('{"type":"turn.completed"}\n')
+
+    watch(_args(tmp_path))
+
+    assert observed["order"] == ["record"]
+
+
+def test_a_recorder_failure_leaves_the_outcome(tmp_path, observed, capsys):
+    log = tmp_path / "run.jsonl"
+    log.write_text('{"type":"turn.completed"}\n')
+    _WATCH.record.side_effect = OSError("disk full.")
+
+    result = watch(_args(tmp_path, "--on-complete", "/hook"))
+
+    assert result == 0
+    assert observed["hooks"] == ["completed"]
+    lines = [line for line in capsys.readouterr().err.splitlines()
+             if line.startswith("watch_process: could not write")]
+    assert lines == [f"watch_process: could not write the run-size record for {log}: disk full. "
+                     "The run's ending goes ahead unchanged."]
+
+
+def test_a_run_no_chain_log_names_is_said_on_one_line(tmp_path, observed, capsys):
+    """CP-2499: a run no chain log names gets no record, and the recorder says so on one line —
+    `change_text.md`'s "no record" line, with the run log the watcher was given."""
+    log = tmp_path / "run.jsonl"
+    log.write_text('{"type":"turn.completed"}\n')
+    _WATCH.record.side_effect = lambda path: observed["order"].append("record")
+
+    result = watch(_args(tmp_path, "--on-complete", "/hook"))
+
+    assert result == 0 and observed["hooks"] == ["completed"]
+    said = [line for line in capsys.readouterr().out.splitlines() if "run-size record" in line]
+    assert said == [f"No chain log on this machine names the run log {log}, "
+                    "so the run gets no run-size record."]
+
+
+def test_a_recorded_run_prints_nothing_more(tmp_path, observed, capsys):
+    """A run the recorder recorded leaves the watcher's output as it was: no line of its own."""
+    log = tmp_path / "run.jsonl"
+    log.write_text('{"type":"turn.completed"}\n')
+    _WATCH.record.side_effect = lambda path: object()
+
+    watch(_args(tmp_path, "--on-complete", "/hook"))
+
+    captured = capsys.readouterr()
+    assert "run-size record" not in captured.out + captured.err
 
 
 # ── The final-message receipt, published before the hook ──
