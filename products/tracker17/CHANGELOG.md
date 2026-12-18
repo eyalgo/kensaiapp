@@ -11,6 +11,7 @@ Each entry records a change to what a user of a fresh clone installs, runs, type
 
 ### Added
 
+- **tracker17** — `products/tracker17/code-quality.json` names what a walk's `code-quality` step measures here and which analyzer versions it runs, the ones `core/templates/code-quality/tools.json` pins. Install those analyzers before a walk reaches the step: `/bin/bash onboarding/doctor.sh --help` lists them. (`18937094a`)
 - **tracker17** — You can filter a project's task list by status, priority, assignee, label, due-date range or Overdue. Apply keeps your choices in the controls and in the page's address, and Clear shows every task again. A filter that matches nothing says so. (`819f5b37b`)
 - **tracker17** — You can sort a project's task list by due date, priority, created time or title, in either direction, whether the list is filtered or not. (`e5eaf28b6`)
 - **tracker17** — The All tasks page lists the tasks of every project, with a Project column and the same filter and sort controls a project's list has. Every page's header links to it. (`9f74b3d50`)
